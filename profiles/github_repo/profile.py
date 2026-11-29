@@ -73,6 +73,7 @@ from ...backend import _host
 import logging
 import os
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -261,6 +262,26 @@ def _repo_root(tree: Path) -> Path:
     if tree.exists():
         return tree
     return parent if parent.exists() else tree
+
+
+def _shell_quoted(path: str | os.PathLike[str]) -> str:
+    """*path* as one argument of the operator's shell: POSIX quoting, else Windows'.
+
+    The same rule as Kiro Crew's ``shell_quoting.shell_quoted``, kept here because the
+    hosts this app supports predate that module. On Windows a path holding any
+    whitespace is double-quoted with ``subprocess.list2cmdline``'s escaping, because
+    PowerShell also ends a bare word at a non-ASCII space.
+    """
+    text = os.fspath(path)
+    if not platform_compat.IS_WINDOWS:
+        return shlex.quote(text)
+    quoted = subprocess.list2cmdline([text])
+    if quoted.startswith('"') or not any(ch.isspace() for ch in text):
+        return quoted
+    # list2cmdline quotes only for a space or a tab. Inside the quotes added here, a
+    # closing run of backslashes is doubled, as list2cmdline doubles it.
+    closing = "\\" * (len(quoted) - len(quoted.rstrip("\\")))
+    return f'"{quoted}{closing}"'
 
 
 def _run(
@@ -1186,9 +1207,8 @@ class PytestBugRunner:
         """The exact test command the gate itself uses, handed to the fix-authoring
         agent. Without it the agent burns ~20 minutes per candidate hunting for an
         interpreter that has the dependencies — this one already does."""
-        return (
-            f"cd {_repo_root(Path(worktree) / 'src')} && {sys.executable} -m pytest -q <test_path>"
-        )
+        root = _shell_quoted(_repo_root(Path(worktree) / "src"))
+        return f"cd {root} && {_shell_quoted(sys.executable)} -m pytest -q <test_path>"
 
 
 # ── ③ the edit allowlist: source in, tests-of-record out ────────────────────
