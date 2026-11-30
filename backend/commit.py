@@ -181,7 +181,9 @@ def materialize_queued_diff(
     # Host-side, in the clone the agent edits: `apply` reads the index (spawning
     # `core.fsmonitor`) and converts files through `filter.<name>.clean`/`smudge`
     # (measured on git 2.47), so it carries the same pins and attributes pin as
-    # every other call here rather than a bare argv.
+    # every other call here rather than a bare argv. `--whitespace=nowarn` keeps the
+    # queued change byte for byte: the operator's `apply.whitespace=error` refuses a
+    # line that ends in a space, and `fix` strips it.
     require_pinned(clone)
     apply_proc = subprocess.run(
         [
@@ -192,6 +194,7 @@ def materialize_queued_diff(
             *hook_off_args(clone),
             "apply",
             "--index",
+            "--whitespace=nowarn",
             "-",
         ],
         # Binary stdin preserves patch newlines on Windows; surrogateescape

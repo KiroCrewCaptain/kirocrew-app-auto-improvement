@@ -243,8 +243,9 @@ def _git(
         timeout=timeout,
         cwd=cwd,
         # The export diffs below carry DIFF_PAYLOAD_ARGS so the saved patch is appliable;
-        # GIT_DIFF_OPTS has no command-line override, so strip it here too. No other git
-        # call this helper runs reads it, so dropping it is a no-op for them.
+        # the variables `payload_env` drops have no command-line override, so strip them
+        # here too. No other call here diffs or passes a pathspec, so dropping them
+        # changes nothing for those.
         env=payload_env(),
     )
 
@@ -1443,8 +1444,12 @@ class PRWatcherRegistry:
             # uncommitted door rather than the failed-diff door D-100 closed. `git status
             # --porcelain` is the check that tells "produced nothing" apart from "produced
             # uncommitted work" (it lists tracked edits AND untracked new files), the same
-            # "no work vs cannot tell" distinction, retained-on-uncertainty.
-            status = _git("-C", clone, "status", "--porcelain", timeout=60)
+            # "no work vs cannot tell" distinction, retained-on-uncertainty. The untracked
+            # mode is named because the operator's `status.showUntrackedFiles=no` hides new
+            # files, and a clone holding only those would read as empty and be deleted.
+            status = _git(
+                "-C", clone, "status", "--porcelain", "--untracked-files=normal", timeout=60
+            )
             if status.returncode != 0:
                 self._log(
                     st,

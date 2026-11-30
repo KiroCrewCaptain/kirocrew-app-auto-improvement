@@ -155,19 +155,48 @@ DIFF_PAYLOAD_ARGS: tuple[str, ...] = (
 )
 
 
-def payload_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """A copy of *env* (default ``os.environ``) with ``GIT_DIFF_OPTS`` removed.
+#: Variables a payload diff, or a git whose path list is parsed, must not inherit. None has a
+#: command-line override. ``GIT_DIFF_OPTS`` sets the diff context (``-u0``), and no
+#: ``--unified`` beats it (measured: the pinned diff still emits zero context and ``git
+#: apply`` exits 1). The four pathspec variables change what every pathspec matches:
+#: ``LITERAL`` turns ``:(exclude)uv.lock`` into a path named that, ``NOGLOB`` stops
+#: ``**/uv.lock`` matching ``pkg/uv.lock``, ``GLOB`` stops ``*.pyc`` crossing ``/`` and
+#: ``ICASE`` folds case, so the payload's excludes and discovery's ``ls-files "*.py"`` match
+#: other files than written (measured: the payload carried ``uv.lock``, ``.venv/`` and
+#: caches, and its apply exited 1 on a clone holding ``uv.lock``).
+_PAYLOAD_ENV_DROPPED: tuple[str, ...] = (
+    "GIT_DIFF_OPTS",
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+)
 
-    ``GIT_DIFF_OPTS`` sets the diff context (``-u0``), and no command-line ``--unified``
-    overrides it, so a diff whose text is applied as a patch must not inherit the operator's
-    value (measured: with ``GIT_DIFF_OPTS=-u0`` in the environment the pinned diff still
-    emits zero context and ``git apply`` exits 1). The environment reaches a payload diff
-    only when the caller passes this; the external differ named by ``GIT_EXTERNAL_DIFF`` is
-    closed by :data:`DIFF_PAYLOAD_ARGS`'s ``--no-ext-diff`` instead.
+
+def payload_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """A copy of *env* (default ``os.environ``) without :data:`_PAYLOAD_ENV_DROPPED`.
+
+    For a diff whose text is applied as a patch, and for a git whose path list or pathspec
+    match this app reads back. The environment reaches such a call only when the caller
+    passes this; the external differ named by ``GIT_EXTERNAL_DIFF`` is closed by
+    :data:`DIFF_PAYLOAD_ARGS`'s ``--no-ext-diff`` instead.
     """
     out = dict(os.environ if env is None else env)
-    out.pop("GIT_DIFF_OPTS", None)
+    for name in _PAYLOAD_ENV_DROPPED:
+        out.pop(name, None)
     return out
+
+
+#: ``-c`` pairs for a host-side git whose printed PATH LIST this app parses (the edit
+#: fence, the RED base, discovery's focus lists, the authored-test adoption, the removal of
+#: a refused candidate's new files). With the default ``core.quotePath`` git prints a
+#: non-ASCII path quoted with octal escapes (``"d\303\274r/x.py"``), which matches no glob,
+#: no scope entry (``scope.scoped_relpaths`` pins the same value) and no file on disk, so
+#: every one of those readers dropped or rejected the path. ``false`` prints it as raw
+#: UTF-8, which the callers' UTF-8 decode reads back exactly. A path holding a quote, a
+#: backslash or a control character is still quoted under any setting. Goes BEFORE the
+#: subcommand.
+PATH_LIST_CONFIG: tuple[str, ...] = ("-c", "core.quotePath=false")
 
 
 #: What gets written to ``.git/info/attributes``.

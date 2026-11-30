@@ -296,10 +296,10 @@ class TestProvisionalCommitFailsClosed:
         # check.
         real_git = drv_mod._git
 
-        def _git_fail_commit(args, cwd):
+        def _git_fail_commit(args, cwd, **kwargs):
             if args and args[0] == "commit":
                 return subprocess.CompletedProcess(args, 1, "", "simulated commit rejection")
-            return real_git(args, cwd)
+            return real_git(args, cwd, **kwargs)
 
         monkeypatch.setattr(drv_mod, "_git", _git_fail_commit)
 
@@ -362,10 +362,10 @@ class TestProvisionalCommitFailsClosed:
         # hook-independent equivalent.
         real_git = drv_mod._git
 
-        def _git_fail_commit(args, cwd):
+        def _git_fail_commit(args, cwd, **kwargs):
             if args and args[0] == "commit":
                 return subprocess.CompletedProcess(args, 1, "", "simulated commit rejection")
-            return real_git(args, cwd)
+            return real_git(args, cwd, **kwargs)
 
         monkeypatch.setattr(drv_mod, "_git", _git_fail_commit)
 

@@ -45,7 +45,7 @@ from .contracts import (
     Proposal,
     TargetProfile,
 )
-from .git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
+from .git_safety import GIT_SAFE_CONFIG, PATH_LIST_CONFIG, hook_off_args, require_pinned
 
 redact_via_context = _host.need("platform.context", "redact_via_context")
 rmtree_force = _host.need("platform_compat", "rmtree_force")
@@ -77,9 +77,13 @@ def _changed_paths(worktree: Path, base_sha: str) -> list[str]:
     # Stage first so NEW (untracked) files count — a bug fix's reproducing test is a new
     # file, and a bare ``git diff --name-only base`` omits untracked paths. We diff the
     # index (``--cached``) against base after ``git add -A`` so adds are included.
+    # ``--no-renames``: the RED base restores every listed path to base, and a detected
+    # rename lists only its destination, so the renamed-away source would be missing there.
     subprocess.run(_git_argv(worktree, "add", "-A"), capture_output=True, **UTF8_TEXT)
     r = subprocess.run(
-        _git_argv(worktree, "diff", "--cached", "--name-only", base_sha),
+        _git_argv(
+            worktree, *PATH_LIST_CONFIG, "diff", "--cached", "--name-only", "--no-renames", base_sha
+        ),
         capture_output=True,
         **UTF8_TEXT,
     )
@@ -91,10 +95,22 @@ def _changed_status_paths(worktree: Path, base_sha: str) -> list[tuple[str, str]
     the git change letter (``A`` added, ``M`` modified, ``D`` deleted, ``R`` renamed).
     Lets the allowlist distinguish an ADDED reproducing test (allowed on the bug track)
     from a MODIFIED existing test (gate-gaming, always forbidden). ``--diff-filter`` is
-    not used; we parse ``--name-status`` so all change kinds are visible."""
+    not used; we parse ``--name-status`` so all change kinds are visible.
+
+    ``--find-renames`` keeps a rename one ``R`` change whatever the operator's
+    ``diff.renames`` says: read as ``D`` + ``A``, its destination would pass as an addition,
+    which the scope and the added-test carve-out exempt."""
     subprocess.run(_git_argv(worktree, "add", "-A"), capture_output=True, **UTF8_TEXT)
     r = subprocess.run(
-        _git_argv(worktree, "diff", "--cached", "--name-status", base_sha),
+        _git_argv(
+            worktree,
+            *PATH_LIST_CONFIG,
+            "diff",
+            "--cached",
+            "--name-status",
+            "--find-renames",
+            base_sha,
+        ),
         capture_output=True,
         **UTF8_TEXT,
     )

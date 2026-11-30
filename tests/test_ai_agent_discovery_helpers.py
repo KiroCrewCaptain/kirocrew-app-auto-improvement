@@ -151,7 +151,7 @@ class TestDependents:
         patterns: list[str] = []
 
         def _git(args: list[str], cwd: Path, timeout: float = 60.0) -> str:
-            patterns.append(args[2])
+            patterns.append(args[args.index("-lE") + 1])
             return "src/pkg/a.py\nsrc/pkg/user.py\nsrc/pkg/tests/t.py\nsrc/pkg/notes.txt\n"
 
         monkeypatch.setattr(ad, "_git", _git)

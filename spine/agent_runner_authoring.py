@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 
-from .git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
+from .git_safety import GIT_SAFE_CONFIG, PATH_LIST_CONFIG, hook_off_args, require_pinned
 
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
@@ -215,10 +215,16 @@ def author_bug_fix(
     # any staged fix → a real fix was dropped as "no diff produced". ``git status
     # --porcelain`` reports every change kind (modified, added, staged, untracked), so it
     # is the correct presence check.
+    #
+    # The listed names are parsed below, so they are printed raw (``PATH_LIST_CONFIG``) and
+    # every untracked FILE is listed (``--untracked-files=all``): the default collapses a
+    # new directory into one ``tests/regress/`` line, and the operator's
+    # ``status.showUntrackedFiles=no`` hides the new test altogether.
     require_pinned(worktree)
     where = str(Path(worktree).absolute())
     st = subprocess.run(
-        ["git", "-C", where, *_GIT_SAFE_CONFIG, *hook_off_args(where), "status", "--porcelain"],
+        ["git", "-C", where, *_GIT_SAFE_CONFIG, *hook_off_args(where), *PATH_LIST_CONFIG]
+        + ["status", "--porcelain", "--untracked-files=all"],
         capture_output=True,
         cwd=where,
         **UTF8_TEXT,
@@ -376,10 +382,13 @@ def author_perf_fix(
         return False
     require_pinned(worktree)
     # ``cwd=`` beside ``-C``, the same absolute path for both: the child's working
-    # directory must be the worktree, not whatever the gateway inherited.
+    # directory must be the worktree, not whatever the gateway inherited. The untracked
+    # mode is named because the operator's ``status.showUntrackedFiles=no`` hides a fix
+    # that only adds a file.
     where = str(Path(worktree).absolute())
     st = subprocess.run(
-        ["git", "-C", where, *_GIT_SAFE_CONFIG, *hook_off_args(where), "status", "--porcelain"],
+        ["git", "-C", where, *_GIT_SAFE_CONFIG, *hook_off_args(where)]
+        + ["status", "--porcelain", "--untracked-files=normal"],
         capture_output=True,
         cwd=where,
         **UTF8_TEXT,

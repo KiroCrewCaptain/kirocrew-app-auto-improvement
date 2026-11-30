@@ -62,7 +62,12 @@ from .agent_runner_gate import (
     _tool_permitted,
     shell_command_refusal,
 )
-from .git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned  # noqa: F401
+from .git_safety import (  # noqa: F401
+    GIT_SAFE_CONFIG,
+    PATH_LIST_CONFIG,
+    hook_off_args,
+    require_pinned,
+)
 
 _facade_mirror = _host.need_module("_facade_mirror")
 KiroCrewConfig = _host.need("config", "KiroCrewConfig")

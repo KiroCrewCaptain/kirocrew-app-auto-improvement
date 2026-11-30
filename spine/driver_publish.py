@@ -388,8 +388,11 @@ def _push_with_rebase(
         # out *rev* detached and replays it, so BOTH ends are immutable object ids and nothing
         # that rewrites a ref in between can substitute either one. There is no no-argument
         # form any more: *src* is required, so the branch is never the thing replayed.
+        # `--merge` names git's default backend explicitly: the operator's
+        # `rebase.backend=apply` would replay through `git apply` instead, where
+        # `apply.whitespace=error` refuses a line that ends in a space and `fix` strips it.
         reb = _git(
-            ["rebase", base, src],
+            ["rebase", "--merge", base, src],
             self.clone,
             config=("-c", f"user.name={pin_name}", "-c", f"user.email={pin_email}"),
         )

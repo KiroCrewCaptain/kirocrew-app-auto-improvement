@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 from . import pr_description as D
 from .contracts import Proposal
 from .driver_git import _full_head_id, _git
-from .git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
+from .git_safety import GIT_SAFE_CONFIG, PATH_LIST_CONFIG, hook_off_args, require_pinned
 from .push_policy import normalize_branch
 
 redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
@@ -47,9 +47,22 @@ def _apply_argv(clone: Path, extra: list[str]) -> list[str]:
     (spawning ``core.fsmonitor``) and passes file content through
     ``filter.<name>.clean``/``smudge`` (both measured on git 2.47). It takes stdin, so it
     cannot go through ``_git``; it carries the same pins as ``_git`` instead.
+
+    ``--whitespace=nowarn`` applies the verified diff byte for byte: the operator's
+    ``apply.whitespace=error`` refuses a candidate whose lines end in a space, and ``fix``
+    strips them, so the committed file would differ from the one the gate verified.
     """
     require_pinned(clone)
-    return ["git", "-C", str(clone), *GIT_SAFE_CONFIG, *hook_off_args(clone), "apply", *extra]
+    return [
+        "git",
+        "-C",
+        str(clone),
+        *GIT_SAFE_CONFIG,
+        *hook_off_args(clone),
+        "apply",
+        *extra,
+        "--whitespace=nowarn",
+    ]
 
 
 def _git_apply(clone: Path, extra: list[str], diff: str) -> tuple[int, str]:
@@ -141,7 +154,11 @@ def _discard_staged(self: Driver, why: str) -> None:
     index, before the reset) and removed individually — a targeted cleanup rather
     than a blanket ``git clean``, which would also delete unrelated build output.
     """
-    added = _git(["diff", "--cached", "--name-only", "--diff-filter=A"], self.clone)
+    added = _git(
+        ["diff", "--cached", "--name-only", "--diff-filter=A"],
+        self.clone,
+        config=PATH_LIST_CONFIG,
+    )
     paths = [p for p in (added.stdout or "").splitlines() if p.strip()]
     reset = _git(["reset", "--hard", "HEAD"], self.clone)
     if reset.returncode != 0:

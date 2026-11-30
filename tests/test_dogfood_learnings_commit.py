@@ -206,6 +206,7 @@ class TestQueuedDiffTransport:
                 "hook.planted.enabled=false",
                 "apply",
                 "--index",
+                "--whitespace=nowarn",
                 "-",
             ]
             return subprocess.CompletedProcess(argv, 0, b"", b"")

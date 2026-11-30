@@ -58,7 +58,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 
-from .git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
+from .git_safety import (
+    GIT_SAFE_CONFIG,
+    PATH_LIST_CONFIG,
+    hook_off_args,
+    payload_env,
+    require_pinned,
+)
 
 _extract_json_of_type = _host.need("llm_helpers", "_extract_json_of_type")
 ensure_directory = _host.need("owner_only_files", "ensure_directory")
@@ -129,15 +135,29 @@ def _git(args: list[str], cwd: Path, timeout: float = 60.0) -> str:
     child's working directory would otherwise be inherited from the gateway, which is the
     one thing about a host-side spawn that must never be ambient. Both name the SAME
     absolute path: ``-C`` is resolved by git against the child's cwd, so a relative
-    ``cwd`` handed to both would be applied twice."""
+    ``cwd`` handed to both would be applied twice.
+
+    Every caller reads a path list back (``diff --name-only``, ``ls-files``, ``grep -l``),
+    so the names are printed raw (:data:`PATH_LIST_CONFIG`) and the pathspec variables
+    are dropped (:func:`payload_env`); otherwise a non-ASCII file, or every file under
+    ``GIT_LITERAL_PATHSPECS``, falls out of the focus list."""
     require_pinned(cwd)
     where = str(Path(cwd).absolute())
     try:
         proc = subprocess.run(
-            ["git", "-C", where, *_GIT_SAFE_CONFIG, *hook_off_args(where), *args],
+            [
+                "git",
+                "-C",
+                where,
+                *_GIT_SAFE_CONFIG,
+                *hook_off_args(where),
+                *PATH_LIST_CONFIG,
+                *args,
+            ],
             capture_output=True,
             timeout=timeout,
             cwd=where,
+            env=payload_env(),
             **UTF8_TEXT,
         )
     except Exception:  # noqa: BLE001
@@ -329,7 +349,9 @@ def _git_grep_imports(clone: Path, leaf: str, root: str = "src") -> list[str]:
     # Match: `import leaf`, `import leaf as`, `from x import leaf`, `from x.leaf import`
     pattern = rf"(import|from).*\b{re.escape(leaf)}\b"
     pathspec = "." if root == "." else f"{root}/"
-    out = _git(["grep", "-lE", pattern, "--", pathspec], clone, timeout=60.0)
+    # `--no-color`: the operator's `color.grep=always` (or `color.ui=always`) wraps every
+    # printed name in escape codes, and no name would end in `.py`.
+    out = _git(["grep", "--no-color", "-lE", pattern, "--", pathspec], clone, timeout=60.0)
     return [ln.strip() for ln in out.splitlines() if ln.strip().endswith(".py")]
 
 
