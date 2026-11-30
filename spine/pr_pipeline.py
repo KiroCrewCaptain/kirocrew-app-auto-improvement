@@ -376,7 +376,10 @@ class CrPipeline:
 
             qdir = Path(qdir)
             qdir.mkdir(parents=True, exist_ok=True)
-            (qdir / f"{fp}.diff").write_text(diff or "", encoding="utf-8")
+            # Bytes: a text-mode write turns each newline into CRLF on Windows.
+            (qdir / f"{fp}.diff").write_bytes(
+                (diff or "").encode("utf-8", errors="surrogateescape")
+            )
             # Same shape as the recipe's queue copy ("# <summary>\n\n<description>"); strip
             # a leading H1 in the description so we don't render two titles.
             body = description or ""

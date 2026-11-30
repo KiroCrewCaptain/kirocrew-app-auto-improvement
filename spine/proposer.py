@@ -185,25 +185,25 @@ class Proposer:
                 ":(exclude).ruff_cache/**",
                 ":(exclude).mypy_cache/**",
             ],
+            # Bytes, not text mode: this diff is a PAYLOAD that round-trips through
+            # Candidate.diff (and the JSON ledger) into ``git apply``, and text mode's
+            # universal newlines would turn the ``\r\n`` of a CRLF file into ``\n`` so the
+            # patch no longer matches that file.
             capture_output=True,
-            # This diff is a PAYLOAD: it round-trips through Candidate.diff (and
-            # the JSON ledger, whose default ensure_ascii escapes surrogates
-            # losslessly) into ``git apply``. surrogateescape round-trips a
-            # non-UTF-8 byte exactly: no UnicodeDecodeError aborting the cycle
-            # on a legitimately non-UTF-8 fixture, and no U+FFFD corruption.
-            text=True,
-            encoding="utf-8",
-            errors="surrogateescape",
             # Strip GIT_DIFF_OPTS so the operator's `-u0` cannot cut the patch's context;
             # no --unified flag overrides that environment variable.
             env=payload_env(),
         )
         if diffed.returncode != 0:
+            stderr = diffed.stderr.decode("utf-8", errors="replace")
             raise DiffCaptureError(
                 f"git diff failed (rc={diffed.returncode}) for base {base_sha!r}: "
-                f"{redact_via_context((diffed.stderr or '').strip())[:200]}"
+                f"{redact_via_context(stderr.strip())[:200]}"
             )
-        return diffed.stdout
+        # surrogateescape round-trips a non-UTF-8 byte exactly (the JSON ledger's default
+        # ensure_ascii escapes the surrogates losslessly): no UnicodeDecodeError aborting
+        # the cycle on a legitimately non-UTF-8 fixture, and no U+FFFD corruption.
+        return diffed.stdout.decode("utf-8", errors="surrogateescape")
 
     def propose_one(
         self, *, profile: TargetProfile, candidate: Candidate, base_sha: str, cycle: int, tier: str

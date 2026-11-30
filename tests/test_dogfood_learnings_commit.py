@@ -351,10 +351,9 @@ class TestOneClickCommitWorksInAPushDisabledClone:
         )
         q = store.pr_queue_dir()
         q.mkdir(parents=True, exist_ok=True)
-        (q / "fp1.diff").write_text(
-            "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n"
-            " def f():\n-    return 1\n+    return 2\n",
-            encoding="utf-8",
+        (q / "fp1.diff").write_bytes(
+            b"--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n"
+            b" def f():\n-    return 1\n+    return 2\n"
         )
         (q / "fp1.pr.md").write_text("# fix: return 2\n", encoding="utf-8")
 
@@ -576,10 +575,11 @@ class TestOneClickCommitWorksInAPushDisabledClone:
         q = store.pr_queue_dir()
         q.mkdir(parents=True, exist_ok=True)
         for fp, path, marker in (("fpA", "a.py", "A"), ("fpB", "b.py", "B")):
-            (q / f"{fp}.diff").write_text(
-                f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n"
-                f"-{marker} = 0\n+{marker} = 1  # FINDING_{marker}\n",
-                encoding="utf-8",
+            (q / f"{fp}.diff").write_bytes(
+                (
+                    f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n"
+                    f"-{marker} = 0\n+{marker} = 1  # FINDING_{marker}\n"
+                ).encode()
             )
             (q / f"{fp}.pr.md").write_text(f"# fix {marker}\n", encoding="utf-8")
 
@@ -715,9 +715,8 @@ class TestOneClickCommitWorksInAPushDisabledClone:
         )
         q = store.pr_queue_dir()
         q.mkdir(parents=True, exist_ok=True)
-        (q / "fp1.diff").write_text(
-            "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def f():\n-    return 1\n+    return 2\n",
-            encoding="utf-8",
+        (q / "fp1.diff").write_bytes(
+            b"--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def f():\n-    return 1\n+    return 2\n"
         )
         (q / "fp1.pr.md").write_text("# fix: return 2\n", encoding="utf-8")
 
@@ -799,10 +798,9 @@ class TestOneClickCommitWorksInAPushDisabledClone:
         )
         q = store.pr_queue_dir()
         q.mkdir(parents=True, exist_ok=True)
-        (q / "fp2.diff").write_text(
-            "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n"
-            " def f():\n-    return 1\n+    return 3\n",
-            encoding="utf-8",
+        (q / "fp2.diff").write_bytes(
+            b"--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n"
+            b" def f():\n-    return 1\n+    return 3\n"
         )
 
         out = commit_mod.commit_finding("fp2")

@@ -256,6 +256,21 @@ def commit_finding(fp: str) -> dict[str, object]:
         return _commit_finding_locked(fp)
 
 
+def read_queued_diff(path: Path) -> str:
+    """The patch queued at *path*, as git wrote it.
+
+    Read as bytes: text-mode universal newlines would turn the CRLF lines of a patch to a CRLF
+    file into LF, and the patch would no longer apply to that file. A file written in text
+    mode on Windows has ``\\r\\n`` in place of every ``\\n``, git's own header lines included,
+    and git ends those with a bare ``\\n``, so that file is read back without the added
+    ``\\r``. surrogateescape round-trips a non-UTF-8 byte, as the apply sites encode it.
+    """
+    text = path.read_bytes().decode("utf-8", errors="surrogateescape")
+    if "\n" in text and text.count("\r\n") == text.count("\n"):
+        return text.replace("\r\n", "\n")
+    return text
+
+
 def _commit_finding_locked(fp: str) -> dict[str, object]:
     """Body of :func:`commit_finding`. Callers MUST hold :func:`clone_lock`."""
     diff_path = store.pr_queue_dir() / f"{fp}.diff"
@@ -292,7 +307,7 @@ def _commit_finding_locked(fp: str) -> dict[str, object]:
         # setup cannot fix it, so surface the real reason instead.
         return {"ok": False, "error": str(exc)}
 
-    diff_text = diff_path.read_text(encoding="utf-8")
+    diff_text = read_queued_diff(diff_path)
     if not diff_text.strip():
         return {"ok": False, "error": "the queued diff is empty"}
 

@@ -433,7 +433,10 @@ class ProviderPRRecipe:
         unavailable - the morning-collection workflow keeps working offline.
         """
         self.pr_queue_dir.mkdir(parents=True, exist_ok=True)
-        (self.pr_queue_dir / f"{fingerprint}.diff").write_text(diff or "", encoding="utf-8")
+        # Bytes: a text-mode write turns each newline into CRLF on Windows.
+        (self.pr_queue_dir / f"{fingerprint}.diff").write_bytes(
+            (diff or "").encode("utf-8", errors="surrogateescape")
+        )
         body_path = self.pr_queue_dir / f"{fingerprint}.pr.md"
         # The title and body are agent-authored PROSE, so unlike the diff they can be
         # redacted without breaking anything the gate proved - a rewritten sentence is

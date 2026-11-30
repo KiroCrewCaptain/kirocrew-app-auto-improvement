@@ -642,7 +642,10 @@ class StubPRRecipe:
         parent_ref: str | None = None,
     ) -> str:
         self.queue_dir.mkdir(parents=True, exist_ok=True)
-        (self.queue_dir / f"{fingerprint}.diff").write_text(diff or "", encoding="utf-8")
+        # Bytes: a text-mode write turns each newline into CRLF on Windows.
+        (self.queue_dir / f"{fingerprint}.diff").write_bytes(
+            (diff or "").encode("utf-8", errors="surrogateescape")
+        )
         # `.pr.md` to match the real recipe and the display reader (routes/commit read
         # `<fp>.pr.md`); the stub's copy is never displayed, but keeping the name in step
         # avoids teaching a future maintainer the wrong convention.

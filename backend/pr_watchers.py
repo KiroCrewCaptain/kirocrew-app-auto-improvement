@@ -234,12 +234,9 @@ def _git(
     # STATUS_ERROR. Replacing the undecodable bytes preserves what these callers actually
     # need — whether the diff is EMPTY — and never fabricates emptiness, since a replaced
     # byte is still a byte.
-    return subprocess.run(
+    done = subprocess.run(
         ["git", *_GIT_SAFE_CONFIG, *(hook_off_args(cwd) if cwd else []), *argv],
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         timeout=timeout,
         cwd=cwd,
         # The export diffs below carry DIFF_PAYLOAD_ARGS so the saved patch is appliable;
@@ -247,6 +244,14 @@ def _git(
         # here too. No other call here diffs or passes a pathspec, so dropping them
         # changes nothing for those.
         env=payload_env(),
+    )
+    # Decoded here rather than in text mode, whose universal newlines would turn the
+    # ``\r\n`` of a CRLF file in an exported patch into ``\n``.
+    return subprocess.CompletedProcess(
+        done.args,
+        done.returncode,
+        done.stdout.decode("utf-8", errors="replace"),
+        done.stderr.decode("utf-8", errors="replace"),
     )
 
 
@@ -1481,7 +1486,8 @@ class PRWatcherRegistry:
             if proc.returncode != 0 or not (proc.stdout or "").strip():
                 return
             path = store.pr_queue_dir() / f"{st.fp}.nudge-{st.export_base + attempt}.diff"
-            path.write_text(proc.stdout, encoding="utf-8")
+            # Bytes: a text-mode write on Windows turns every ``\n`` into ``\r\n``.
+            path.write_bytes(proc.stdout.encode("utf-8"))
         except (OSError, subprocess.SubprocessError) as exc:
             self._log(st, "error", f"could not export the fix patch: {exc}")
             return

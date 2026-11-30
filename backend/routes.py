@@ -840,7 +840,7 @@ async def _handle_draft_pr(request: web.Request) -> web.StreamResponse:
         # against a real bare repo: finding A's diff adds `FINDING_A`, and the branch pushed
         # for A contained `FINDING_B`. The loop path is safe because `_stage_winner` applies
         # the winner first; this manual path needs its own step.
-        diff_text = diff_path.read_text(encoding="utf-8")
+        diff_text = commit_mod.read_queued_diff(diff_path)
         staged = commit_mod.materialize_queued_diff(
             clone=Path(clone),
             branch=normalize_branch(str(config.get("branch") or "origin/main")),

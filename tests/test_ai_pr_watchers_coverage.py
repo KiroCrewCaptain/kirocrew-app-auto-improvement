@@ -239,7 +239,9 @@ class TestGitHelper:
         def _run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
             seen["argv"] = argv
             seen["kwargs"] = kwargs
-            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+            return subprocess.CompletedProcess(
+                args=argv, returncode=0, stdout=b"caf\xe9\r\n", stderr=b""
+            )
 
         monkeypatch.setattr(W, "require_pinned", lambda cwd: pinned.append(str(cwd)))
         monkeypatch.setattr(subprocess, "run", _run)
@@ -251,8 +253,9 @@ class TestGitHelper:
             assert flag in seen["argv"]
         # Lenient decoding is load-bearing: a repo legitimately holds non-UTF-8 bytes, and a
         # strict decode raises from inside communicate() where no caller can read it as data.
-        assert seen["kwargs"]["errors"] == "replace"
-        assert seen["kwargs"]["text"] is True
+        # Decoding the bytes, not text mode, keeps the ``\r`` of a CRLF line.
+        assert "text" not in seen["kwargs"]
+        assert proc.stdout == "caf\ufffd\r\n"
 
     def test_a_dangling_dash_c_does_not_pin_or_crash(self, monkeypatch: pytest.MonkeyPatch) -> None:
         pinned: list[str] = []
@@ -260,7 +263,7 @@ class TestGitHelper:
         monkeypatch.setattr(
             subprocess,
             "run",
-            lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""),
+            lambda argv, **kw: subprocess.CompletedProcess(argv, 0, b"", b""),
         )
         assert _REAL_GIT("-C", timeout=5).returncode == 0
         assert pinned == []
@@ -271,7 +274,7 @@ class TestGitHelper:
         monkeypatch.setattr(
             subprocess,
             "run",
-            lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""),
+            lambda argv, **kw: subprocess.CompletedProcess(argv, 0, b"", b""),
         )
         _REAL_GIT("clone", "--local", "a", "b", timeout=5)
         assert pinned == []

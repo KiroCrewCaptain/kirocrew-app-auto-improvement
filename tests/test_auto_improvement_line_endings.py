@@ -351,6 +351,239 @@ def test_the_dry_run_commits_its_stub_base_under_safecrlf(tmp_path, monkeypatch)
     assert heads == [0], "the dry run's clone had no base commit"
 
 
+# ── a payload keeps the CRLF endings of the file it edits ──────────────────
+
+CRLF_BASE = "".join(f"line {n}\r\n" for n in range(20))
+CRLF_FIXED = CRLF_BASE.replace("line 7\r\n", "line seven\r\n")
+
+
+def _crlf_repo(tmp_path: Path) -> tuple[Path, str]:
+    """``(upstream on branch work, base)``: one module committed with CRLF bytes, no
+    ``.gitattributes``, so git stores and checks out the ``\\r`` as content."""
+    up = tmp_path / "up"
+    up.mkdir()
+    _g(up, "init", "-q", "-b", "work")
+    _write(up / "src" / "win.py", CRLF_BASE)
+    _g(up, "add", "-A")
+    _g(up, "commit", "-qm", "base")
+    return up, _g(up, "rev-parse", "HEAD").stdout.decode().strip()
+
+
+def _crlf_payload(tmp_path: Path, up: Path) -> str:
+    """The edit's patch, read from git as bytes, with no operator setting at all."""
+    tree = tmp_path / "payload-tree"
+    _g(tmp_path, "clone", "-q", str(up), str(tree))
+    _write(tree / "src" / "win.py", CRLF_FIXED)
+    patch = _g(tree, "diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/").stdout.decode()
+    assert "line seven\r\n" in patch, patch
+    return patch
+
+
+def test_the_payload_of_an_edit_to_a_crlf_file_applies_byte_for_byte(tmp_path, monkeypatch):
+    # Captured in text mode, the payload's `\r\n` lines read as `\n` and match no line of the
+    # file: `git apply` refuses it plain and with `--3way`, and the verified fix never commits.
+    up, base = _crlf_repo(tmp_path)
+    shared = tmp_path / "shared"
+    _g(tmp_path, "clone", "-q", str(up), str(shared))
+    _operator(monkeypatch, tmp_path, {})
+    proposer_ = Proposer(clone=shared, worktree_root=tmp_path / "wts")
+    wt, _branch = proposer_._new_worktree("c1", base)
+    _write(wt / "src" / "win.py", CRLF_FIXED)
+
+    payload = proposer_._capture_diff(wt, base)
+    rc, err = driver_commit._git_apply(shared, [], payload)
+
+    assert rc == 0, err
+    assert (shared / "src" / "win.py").read_bytes() == CRLF_FIXED.encode()
+
+
+def _queue_by_recipe(queue: Path, diff: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from auto_improvement.profiles import pr_recipe_base
+    from auto_improvement.profiles.github_repo.pr_recipe import GitHubPRRecipe
+
+    monkeypatch.setattr(pr_recipe_base, "_redact_prose", lambda text: text)
+    monkeypatch.setattr(pr_recipe_base.shutil, "which", lambda _name: None)
+    recipe = GitHubPRRecipe(user="u", clone_path=queue, pr_queue_dir=queue)
+    recipe.draft(summary="fix: seven", description="d", diff=diff, fingerprint="fp1")
+
+
+def _queue_by_pipeline(queue: Path, diff: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from auto_improvement.spine.pr_pipeline import CrPipeline
+
+    pipeline = object.__new__(CrPipeline)
+    pipeline.log = logging.getLogger("test.line_endings")  # type: ignore[attr-defined]
+    profile = SimpleNamespace(pr_recipe=SimpleNamespace(pr_queue_dir=queue))
+    pipeline._write_queue_copy(
+        profile=profile, fp="fp1", summary="fix: seven", description="d", diff=diff
+    )
+
+
+def _queue_by_stub(queue: Path, diff: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from auto_improvement.spine.profile import StubPRRecipe
+
+    StubPRRecipe(queue).draft(summary="fix: seven", description="d", diff=diff, fingerprint="fp1")
+
+
+def _queue_in_text_mode_on_windows(queue: Path, diff: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bytes a text-mode write on Windows leaves: ``\\r\\n`` for every ``\\n``."""
+    (queue / "fp1.diff").write_bytes(diff.replace("\n", "\r\n").encode("utf-8"))
+
+
+@pytest.mark.parametrize(
+    "queue_it",
+    [_queue_by_recipe, _queue_by_pipeline, _queue_by_stub, _queue_in_text_mode_on_windows],
+    ids=["provider-recipe", "direct-commit-copy", "stub-recipe", "text-mode-on-windows"],
+)
+def test_a_queued_patch_to_a_crlf_file_commits_through_its_queue_file(
+    tmp_path, monkeypatch, queue_it
+):
+    # Read back in text mode, the queue file's `\r\n` lines read as `\n`: "patch failed:
+    # src/win.py:5" and the one-click commit refuses the change.
+    from auto_improvement.backend import commit as commit_mod
+    from auto_improvement.backend import store
+
+    up, _base = _crlf_repo(tmp_path)
+    patch = _crlf_payload(tmp_path, up)
+    bare = tmp_path / "up.git"
+    _g(tmp_path, "clone", "-q", "--bare", str(up), str(bare))
+    clone = tmp_path / "clone"
+    _g(tmp_path, "clone", "-q", str(bare), str(clone))
+    _operator(monkeypatch, tmp_path, {})
+    monkeypatch.setattr(store, "data_dir", lambda: tmp_path / "data")
+    store.write_json_atomic(store.config_path(), {"clone": str(clone), "branch": "work"})
+    queue = store.pr_queue_dir()
+    queue.mkdir(parents=True, exist_ok=True)
+    queue_it(queue, patch, monkeypatch)
+    monkeypatch.setattr(commit_mod, "_repository_is_isolated", lambda _clone: True)
+    monkeypatch.setattr(commit_mod, "resolve_origin_url", lambda _config: "")
+    monkeypatch.setattr(commit_mod, "_resolve_push_url", lambda _clone, _prefer: str(bare))
+    monkeypatch.setattr(commit_mod, "redact_via_context", lambda text: text)
+
+    out = commit_mod.commit_finding("fp1")
+
+    assert out.get("ok") is True, out
+    pushed = _g(bare, "show", "work:src/win.py").stdout
+    assert pushed == CRLF_FIXED.encode()
+
+
+@pytest.mark.parametrize(
+    "written, read",
+    [
+        (
+            b"--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\r\n+b\r\n",
+            "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\r\n+b\r\n",
+        ),
+        (
+            b"--- a/x\r\n+++ b/x\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n",
+            "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n",
+        ),
+        (b"--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n", "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"),
+    ],
+    ids=["crlf-file-as-bytes", "lf-file-in-text-mode-on-windows", "lf-file-as-bytes"],
+)
+def test_a_queued_diff_reads_back_as_git_wrote_it(tmp_path, written, read):
+    # git ends its own header lines with a bare `\n`, so only a text-mode write on Windows
+    # leaves `\r\n` on every line.
+    from auto_improvement.backend import commit as commit_mod
+
+    path = tmp_path / "fp1.diff"
+    path.write_bytes(written)
+
+    assert commit_mod.read_queued_diff(path) == read
+
+
+def test_a_watcher_export_of_an_edit_to_a_crlf_file_applies_byte_for_byte(tmp_path, monkeypatch):
+    # Read from git in text mode, the exported patch lost its `\r` and did not apply.
+    from auto_improvement.backend import pr_watchers, store
+
+    up, _base = _crlf_repo(tmp_path)
+    watcher_clone = tmp_path / "watcher-clone"
+    _g(tmp_path, "clone", "-q", str(up), str(watcher_clone))
+    _g(watcher_clone, "checkout", "-qb", "fix")
+    _write(watcher_clone / "src" / "win.py", CRLF_FIXED)
+    _g(watcher_clone, "commit", "-qam", "pass")
+    _operator(monkeypatch, tmp_path, {})
+    monkeypatch.setattr(store, "data_dir", lambda: tmp_path / "data")
+    registry = object.__new__(pr_watchers.PRWatcherRegistry)
+    registry._log = lambda *_a, **_k: None
+    state = SimpleNamespace(fp="fp1", base_ref="work", export_base=0)
+
+    registry._export_fix(state, str(watcher_clone), 0)
+
+    exported = store.pr_queue_dir() / "fp1.nudge-0.diff"
+    target = tmp_path / "target"
+    _g(tmp_path, "clone", "-q", str(up), str(target))
+    _g(target, "apply", str(exported))
+    assert (target / "src" / "win.py").read_bytes() == CRLF_FIXED.encode()
+
+
+#: The text-mode reads and writes of a ``.diff`` file that only display it. Every other one
+#: would feed a patch to ``git apply`` with its line endings rewritten.
+_DISPLAY_ONLY_DIFF_IO = frozenset(
+    {
+        "backend/routes.py:_handle_finding_detail._gather",
+        "spine/archive.py:Archive.save_candidate",
+    }
+)
+
+_TEXT_IO = frozenset({"read_text", "write_text", "write_text_owner_only_in_home"})
+
+
+def _text_io_on_a_diff(node) -> bool:
+    """Whether *node* reads or writes a diff in text mode: the path a method is called on, or
+    any argument of a bare helper, names a diff."""
+    for call in ast.walk(node):
+        if not isinstance(call, ast.Call):
+            continue
+        func = call.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        if name not in _TEXT_IO:
+            continue
+        if isinstance(func, ast.Attribute):
+            targets = [func.value]
+        else:
+            targets = [*call.args, *(keyword.value for keyword in call.keywords)]
+        if any("diff" in ast.unparse(target).lower() for target in targets):
+            return True
+    return False
+
+
+def test_every_text_mode_read_or_write_of_a_diff_file_only_displays_it():
+    found = set()
+    for directory in ("backend", "spine", "profiles"):
+        for path in sorted((_APP_ROOT / directory).rglob("*.py")):
+            rel = path.relative_to(_APP_ROOT).as_posix()
+            for name, node, _text in _functions(path):
+                own = [c for c in ast.iter_child_nodes(node) if not isinstance(c, ast.FunctionDef)]
+                if any(_text_io_on_a_diff(child) for child in own):
+                    found.add(f"{rel}:{name}")
+    assert found == _DISPLAY_ONLY_DIFF_IO, (
+        f"unlisted: {sorted(found - _DISPLAY_ONLY_DIFF_IO)}; "
+        f"gone: {sorted(_DISPLAY_ONLY_DIFF_IO - found)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "site", ["spine/proposer.py:Proposer._capture_diff", "backend/pr_watchers.py:_git"]
+)
+def test_a_payload_diff_is_read_from_git_as_bytes(site):
+    rel, name = site.split(":", 1)
+    for qualified, node, _text in _functions(_APP_ROOT / rel):
+        if qualified == name:
+            break
+    else:
+        raise AssertionError(f"{site} no longer exists")
+    runs = [
+        call
+        for call in ast.walk(node)
+        if isinstance(call, ast.Call) and ast.unparse(call.func) == "subprocess.run"
+    ]
+    assert runs, f"{site} runs no subprocess"
+    for call in runs:
+        keywords = {keyword.arg for keyword in call.keywords}
+        assert not keywords & {"text", "encoding", "errors", "universal_newlines"}, site
+
+
 # ── the inventory: a new host-side stage is pinned and checked, or this fails ──
 
 _APP_ROOT = Path(__file__).resolve().parents[1]

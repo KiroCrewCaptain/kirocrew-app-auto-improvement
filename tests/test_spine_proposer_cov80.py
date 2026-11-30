@@ -180,7 +180,7 @@ class TestCapturedDiff:
 
         def _run(argv, **kwargs):
             argvs.append(list(argv))
-            return _ok(stdout="diff --git a/x b/x\n")
+            return _ok(stdout=b"diff --git a/x b/x\n")
 
         monkeypatch.setattr(P.subprocess, "run", _run)
         wt = tmp_path / "wt" / "c1"
