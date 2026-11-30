@@ -47,14 +47,6 @@ PATHSPEC_VARIABLES = (
     "GIT_ICASE_PATHSPECS",
 )
 
-#: ``git grep -E`` on macOS has no ``\b`` word boundary, and the importer pattern uses one, so
-#: the importer list is empty there under every setting. That gap is not one these tests cover.
-_DARWIN_GREP_XFAIL = pytest.mark.xfail(
-    sys.platform == "darwin",
-    reason="git grep -E has no \\b word boundary on macOS, so the importer list is empty there",
-    strict=True,
-)
-
 
 def _write(path: Path, text: str) -> None:
     """Write *text* with LF line endings on every platform.
@@ -469,9 +461,7 @@ def test_the_red_base_reverts_a_non_ascii_source_edit(tmp_path, monkeypatch):
     assert (red_src.parent / "tests" / "test_bug_naive.py").exists()
 
 
-@pytest.mark.parametrize(
-    "reader", ["changed", "allowlisted", pytest.param("importers", marks=_DARWIN_GREP_XFAIL)]
-)
+@pytest.mark.parametrize("reader", ["changed", "allowlisted", "importers"])
 def test_discovery_keeps_a_non_ascii_file_in_its_focus_lists(tmp_path, monkeypatch, reader):
     # Under the default `core.quotePath` each list would drop the file: its quoted name ends
     # in `.py"`, not `.py`.
@@ -575,7 +565,6 @@ def test_a_watcher_pass_that_left_only_new_files_is_not_reported_durable(tmp_pat
     assert (clone / "src" / "brand_new.py").exists()
 
 
-@_DARWIN_GREP_XFAIL
 @pytest.mark.parametrize("config", [{"color.grep": "always"}, {"color.ui": "always"}])
 def test_the_importer_list_reads_plain_names_under_colour_always(tmp_path, monkeypatch, config):
     # Colour wraps every printed name in escape codes, and no name would end in `.py`.
@@ -583,6 +572,47 @@ def test_the_importer_list_reads_plain_names_under_colour_always(tmp_path, monke
     _operator(monkeypatch, tmp_path, config)
 
     assert agent_discovery._git_grep_imports(up, "mod", "src") == ["src/user.py"]
+
+
+def test_the_importer_list_matches_whole_module_names(tmp_path, monkeypatch):
+    # `git grep -E` runs the platform's regex library: macOS's has no `\b`, so a pattern
+    # built on it matched no line there and every importer list came back empty.
+    up = tmp_path / "up"
+    up.mkdir()
+    _g(up, "init", "-q", "-b", "main")
+    importers = {
+        "plain.py": "import mod\n",
+        "aliased.py": "import mod as m\n",
+        "dotted.py": "from pkg.mod import thing\n",
+        "listed.py": "from pkg import other, mod\n",
+    }
+    near_misses = {
+        "prefix.py": "import modern\n",
+        "suffix.py": "import my_mod\n",
+        "digit.py": "from pkg import mod2\n",
+        "not_an_import.py": "mod = 1\n",
+    }
+    for rel, text in {**importers, **near_misses}.items():
+        _write(up / rel, text)
+    _g(up, "add", "-A")
+    _g(up, "commit", "-qm", "base")
+    _operator(monkeypatch, tmp_path)
+
+    assert sorted(agent_discovery._git_grep_imports(up, "mod", ".")) == sorted(importers)
+
+
+def test_the_importer_pattern_uses_no_gnu_only_escape(monkeypatch):
+    # `\b`, `\w`, `\s`, `\<` and `\>` are GNU extensions to POSIX regular expressions.
+    patterns: list[str] = []
+
+    def _git(args, cwd, timeout=60.0):
+        patterns.append(args[args.index("-lE") + 1])
+        return ""
+
+    monkeypatch.setattr(agent_discovery, "_git", _git)
+    agent_discovery._git_grep_imports(Path("."), "mod", ".")
+
+    assert patterns and not re.search(r"\\[bBwWsS<>`']", patterns[0]), patterns
 
 
 def test_a_failed_reset_still_removes_a_non_ascii_file_the_candidate_added(tmp_path, monkeypatch):
@@ -709,7 +739,7 @@ def test_the_red_base_restores_a_name_git_quotes(tmp_path, monkeypatch, stem):
 
 @pytest.mark.parametrize(
     "reader",
-    ["changed", "allowlisted", "scope", pytest.param("importers", marks=_DARWIN_GREP_XFAIL)],
+    ["changed", "allowlisted", "scope", "importers"],
 )
 @pytest.mark.parametrize("stem", _quoted_ids(QUOTED))
 def test_discovery_and_scope_list_a_name_git_quotes(tmp_path, monkeypatch, stem, reader):

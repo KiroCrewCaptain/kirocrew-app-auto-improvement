@@ -350,8 +350,10 @@ def _git_grep_imports(clone: Path, leaf: str, root: str = "src") -> list[str]:
     """Repo-relative source files under *root* that mention ``leaf`` in an import
     statement. Uses ``git grep`` (fast, respects tracked files); returns [] on any
     failure."""
-    # Match: `import leaf`, `import leaf as`, `from x import leaf`, `from x.leaf import`
-    pattern = rf"(import|from).*\b{re.escape(leaf)}\b"
+    # Match: `import leaf`, `import leaf as`, `from x import leaf`, `from x.leaf import`.
+    # The word boundaries are POSIX bracket expressions rather than `\b`: `git grep -E` uses
+    # the platform's regex library, and macOS's has no `\b`, so the list would be empty there.
+    pattern = rf"(import|from).*[^[:alnum:]_]{re.escape(leaf)}([^[:alnum:]_]|$)"
     pathspec = "." if root == "." else f"{root}/"
     # `--no-color`: the operator's `color.grep=always` (or `color.ui=always`) wraps every
     # printed name in escape codes, and no name would end in `.py`.

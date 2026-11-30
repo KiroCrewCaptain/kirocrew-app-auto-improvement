@@ -156,7 +156,7 @@ class TestDependents:
 
         monkeypatch.setattr(ad, "_git", _git)
         assert ad.dependents_of(clone, ["src/pkg/a.py"]) == {"src/pkg/a.py": ["src/pkg/user.py"]}
-        assert patterns == [r"(import|from).*\ba\b"]
+        assert patterns == ["(import|from).*[^[:alnum:]_]a([^[:alnum:]_]|$)"]
 
     def test_package_entry_points_are_not_probed(self, monkeypatch, clone) -> None:
         calls: list[list[str]] = []
