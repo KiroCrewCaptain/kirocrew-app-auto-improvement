@@ -64,7 +64,14 @@ from urllib.parse import urlsplit
 
 
 from ..profiles.gitlab_repo.glab_cli import gitlab_url_host, glab_env
-from ..spine.git_safety import GIT_SAFE_CONFIG, GitSafetyError, hook_off_args, require_pinned
+from ..spine.git_safety import (
+    DIFF_PAYLOAD_ARGS,
+    GIT_SAFE_CONFIG,
+    GitSafetyError,
+    hook_off_args,
+    payload_env,
+    require_pinned,
+)
 from . import pr_checks, store
 
 redact_via_context = _host.need("platform.context", "redact_via_context")
@@ -235,6 +242,10 @@ def _git(
         errors="replace",
         timeout=timeout,
         cwd=cwd,
+        # The export diffs below carry DIFF_PAYLOAD_ARGS so the saved patch is appliable;
+        # GIT_DIFF_OPTS has no command-line override, so strip it here too. No other git
+        # call this helper runs reads it, so dropping it is a no-op for them.
+        env=payload_env(),
     )
 
 
@@ -1408,7 +1419,9 @@ class PRWatcherRegistry:
             # reading stdout alone turned "cannot tell" into "no work" and deleted the clone
             # holding the only copy of the agent's commits. That is the data loss D-83 exists
             # to prevent, reintroduced by D-83's own guard.
-            proc = _git("-C", clone, "diff", f"{self._base_rev(st)}...HEAD", timeout=60)
+            proc = _git(
+                "-C", clone, "diff", *DIFF_PAYLOAD_ARGS, f"{self._base_rev(st)}...HEAD", timeout=60
+            )
             if proc.returncode != 0:
                 self._log(
                     st,
@@ -1457,7 +1470,9 @@ class PRWatcherRegistry:
         if not clone:
             return
         try:
-            proc = _git("-C", clone, "diff", f"{self._base_rev(st)}...HEAD", timeout=60)
+            proc = _git(
+                "-C", clone, "diff", *DIFF_PAYLOAD_ARGS, f"{self._base_rev(st)}...HEAD", timeout=60
+            )
             if proc.returncode != 0 or not (proc.stdout or "").strip():
                 return
             path = store.pr_queue_dir() / f"{st.fp}.nudge-{st.export_base + attempt}.diff"

@@ -31,7 +31,13 @@ from pathlib import Path
 
 from . import ledger as L
 from .contracts import TRACK_BUG, Candidate, Proposal, TargetProfile
-from .git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
+from .git_safety import (
+    DIFF_PAYLOAD_ARGS,
+    GIT_SAFE_CONFIG,
+    hook_off_args,
+    payload_env,
+    require_pinned,
+)
 
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
@@ -127,6 +133,13 @@ class Proposer:
                 *_GIT_SAFE_CONFIG,
                 *hook_off_args(worktree),
                 "diff",
+                # This diff is a PATCH the driver later `git apply`s onto the clone, so its
+                # output format must not pick up the operator's git settings: without these
+                # a host `diff.noprefix`, `color.ui=always`, `diff.external`, `diff.context`
+                # or `GIT_DIFF_OPTS=-u0` made every candidate fail to apply and nothing
+                # committed. The pins go here (not in `_GIT_SAFE_CONFIG`) because they are
+                # diff options, and the env strip (`GIT_DIFF_OPTS`) rides on `payload_env`.
+                *DIFF_PAYLOAD_ARGS,
                 "--cached",
                 base_sha,
                 "--",
@@ -155,6 +168,9 @@ class Proposer:
             text=True,
             encoding="utf-8",
             errors="surrogateescape",
+            # Strip GIT_DIFF_OPTS so the operator's `-u0` cannot cut the patch's context;
+            # no --unified flag overrides that environment variable.
+            env=payload_env(),
         ).stdout
 
     def propose_one(

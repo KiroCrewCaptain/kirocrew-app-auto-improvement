@@ -402,3 +402,156 @@ def test_a_global_attributes_file_binding_does_not_refuse(tmp_path, monkeypatch)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(user))
 
     git_safety.require_pinned(clone)
+
+
+# ── row 304: the candidate payload diff is shaped by this app, not by the operator ──
+#
+# `Proposer._capture_diff` builds the patch the driver later `git apply`s onto the clone.
+# Its output must not pick up the operator's own git settings, or every candidate fails to
+# apply and nothing is committed. These drive the REAL `_capture_diff` with one operator
+# setting in a throwaway global config (or the environment), then apply the payload through
+# the real `driver_commit._git_apply`. Each setting's case fails on main.
+
+
+def _payload_fixture(tmp_path: Path) -> tuple[Path, Path, str]:
+    """``(upstream, worktree, base)``: a worktree that rewrites one line of ``src/mod.py``
+    and adds a new test file, over ``base`` on ``upstream``. Built with a clean git env; the
+    operator setting under test is applied to the process environment by the caller."""
+    up = tmp_path / "up"
+    up.mkdir()
+    _g(up, "init", "-q", "-b", "main")
+    (up / "src").mkdir()
+    (up / "src" / "mod.py").write_text("".join(f"line {n}\n" for n in range(20)))
+    _g(up, "add", "-A")
+    _g(up, "commit", "-qm", "base")
+    base = _g(up, "rev-parse", "HEAD").stdout.decode().strip()
+    wt = tmp_path / "wt"
+    _g(tmp_path, "clone", "-q", str(up), str(wt))
+    (wt / "src" / "mod.py").write_text(
+        "".join(f"line {n}\n" for n in range(20)).replace("line 7\n", "line seven\n")
+    )
+    (wt / "test_repro.py").write_text("def test_x():\n    assert True\n")
+    return up, wt, base
+
+
+def _proposer(wt: Path):
+    from auto_improvement.spine.proposer import Proposer
+
+    return Proposer(clone=wt, worktree_root=wt.parent)
+
+
+def _junk_diff_tool(tmp_path: Path) -> Path:
+    """An external differ that prints text no ``git apply`` can read as a patch."""
+    tool = tmp_path / "junk-diff.sh"
+    tool.write_text("#!/bin/sh\necho 'not a patch'\n")
+    tool.chmod(0o755)
+    return tool
+
+
+@pytest.mark.parametrize(
+    "section, key, value, env",
+    [
+        (None, None, None, None),
+        ("diff", "noprefix", "true", None),
+        ("color", "ui", "always", None),
+        ("diff", "context", "0", None),
+        ("diff", "external", "JUNK", None),
+        (None, None, None, ("GIT_DIFF_OPTS", "-u0")),
+    ],
+    ids=["none", "noprefix", "color", "context0", "external", "git_diff_opts"],
+)
+def test_capture_diff_payload_applies_under_operator_git_settings(
+    tmp_path, monkeypatch, section, key, value, env
+):
+    up, wt, base = _payload_fixture(tmp_path)
+    gc = tmp_path / "operator.gitconfig"
+    if section is not None:
+        rendered = str(_junk_diff_tool(tmp_path)) if value == "JUNK" else value
+        gc.write_text(f"[{section}]\n\t{key} = {rendered}\n")
+    else:
+        gc.write_text("")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gc))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for leak in ("GIT_DIR", "GIT_WORK_TREE", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS"):
+        monkeypatch.delenv(leak, raising=False)
+    if env is not None:
+        monkeypatch.setenv(*env)
+
+    payload = _proposer(wt)._capture_diff(wt, base)
+
+    clone = tmp_path / "clone"
+    _g(tmp_path, "clone", "-q", str(up), str(clone))
+    _g(clone, "checkout", "-qb", "work")
+    rc, errtext = driver_commit._git_apply(clone, [], payload)
+    if rc != 0:
+        rc, errtext = driver_commit._git_apply(clone, ["--3way"], payload)
+    assert rc == 0, f"payload did not apply ({errtext})\n--- payload ---\n{payload}"
+    assert (clone / "src" / "mod.py").read_text().count("line seven") == 1
+    assert (clone / "test_repro.py").exists()
+
+
+def test_capture_diff_runs_no_repo_named_diff_program(tmp_path, monkeypatch):
+    # The agent can write the worktree's own `.git/config`; a host-side `git diff` would
+    # exec a `diff.external` it set there, outside the sandbox. `_capture_diff` must not.
+    up, wt, base = _payload_fixture(tmp_path)
+    marker, prog = _marker(tmp_path)
+    _g(wt, "config", "diff.external", str(prog))
+    # The fixture is live: a bare, unpinned diff over the staged edit runs the program. (The
+    # planted program exits 1, so git reports its external differ "died"; the marker it wrote
+    # first is the proof it ran.)
+    _g(wt, "add", "-A")
+    _g(wt, "diff", "--cached", base)
+    assert marker.exists(), "fixture is inert: a bare diff ran no diff.external program"
+    marker.unlink()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for leak in ("GIT_DIR", "GIT_WORK_TREE", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS"):
+        monkeypatch.delenv(leak, raising=False)
+
+    _proposer(wt)._capture_diff(wt, base)
+
+    assert not marker.exists(), marker.read_text()
+
+
+def test_watcher_export_argv_runs_no_repo_named_diff_program(tmp_path):
+    # The PR watcher exports the pass's work as a patch with a host-side `git diff` over the
+    # agent-writable clone; it must not exec a `diff.external` the clone's config names. This
+    # drives the exact pinned argv both export sites build.
+    from auto_improvement.backend import pr_watchers
+    from auto_improvement.spine.git_safety import DIFF_PAYLOAD_ARGS
+
+    up, clone, base = _payload_fixture(tmp_path)
+    _g(clone, "add", "-A")
+    _g(clone, "commit", "-qm", "pass")
+    marker, prog = _marker(tmp_path)
+    _g(clone, "config", "diff.external", str(prog))
+    # The fixture is live: a bare range diff runs the program. (The planted program exits 1,
+    # so git reports its external differ "died"; the marker it wrote first proves it ran.)
+    subprocess.run(["git", "-C", str(clone), "diff", f"{base}...HEAD"], capture_output=True)
+    assert marker.exists(), "fixture is inert: a bare range diff ran no diff.external program"
+    marker.unlink()
+
+    proc = pr_watchers._git(
+        "-C", str(clone), "diff", *DIFF_PAYLOAD_ARGS, f"{base}...HEAD", timeout=30
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert not marker.exists(), marker.read_text()
+    assert proc.stdout.strip(), "the pinned export diff produced no patch"
+
+
+def test_watcher_export_methods_pin_their_output_format():
+    # Both export diffs must carry DIFF_PAYLOAD_ARGS, so the saved patch is appliable and no
+    # repo-named diff.external runs. Source-level, like test_pr_recipe's push-scan check, so a
+    # future export call that drops the pin is caught. Red on main (neither carries it there).
+    import inspect
+
+    from auto_improvement.backend import pr_watchers
+
+    for method in (
+        pr_watchers.PRWatcherRegistry._export_fix,
+        pr_watchers.PRWatcherRegistry._export_is_durable,
+    ):
+        src = inspect.getsource(method)
+        assert '"diff"' in src and "...HEAD" in src, method.__name__
+        assert "DIFF_PAYLOAD_ARGS" in src, f"{method.__name__} runs an output-unpinned diff"

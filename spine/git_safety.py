@@ -13,6 +13,9 @@ REPOSITORY, and several of those settings name a PROGRAM git then executes:
   * ``filter.<name>.clean`` / ``.smudge`` — bound by ``.gitattributes``, run by ``add``
     and ``checkout``.
   * ``diff.<name>.textconv`` / ``.command`` — bound by ``.gitattributes``, run by ``diff``.
+  * ``diff.external``: a TOP-LEVEL config key, so the attributes pin does not reach it (it
+    unbinds attribute-NAMED drivers, not this one), naming a program ``git diff`` runs
+    instead of the built-in differ.
 
 An agent with the auto-approved shell can write both halves (``git config …`` writes
 repo-local ``.git/config``; a ``.gitattributes`` is just a file), so any host-side git call
@@ -37,7 +40,10 @@ Measured against a real repo (git 2.47):
     common dir (see :func:`_common_gitdir`) is what actually defends the hot path.
 
 So the flags close the config-named vectors and the attributes pin closes the
-attribute-bound ones. Both are required; neither is sufficient alone.
+attribute-bound ones. Both are required; neither is sufficient alone. One config-named
+vector the flags cannot close is ``diff.external``: ``-c diff.external=`` sets an empty
+value git then tries to exec, so a diff whose output matters carries ``--no-ext-diff`` via
+:data:`DIFF_PAYLOAD_ARGS` instead.
 
 ## Why the pin is ``* -filter diff`` and NOT ``* -filter -diff -text``
 
@@ -93,6 +99,10 @@ is_link_or_junction = _host.need("platform_compat", "is_link_or_junction")
 #: ``commit.gpgSign``/``tag.gpgSign`` off: with signing on, ``commit``, ``commit --amend``
 #: and ``rebase`` exec the repo's ``gpg.program`` (measured on git 2.47 under the other pins
 #: here). The app never signs, so the only reason git would run it is an agent's config.
+#: NOT here: the ``diff.external`` differ. ``-c diff.external=`` sets an EMPTY value, which
+#: git tries to exec ("cannot run : No such file"), breaking every ``diff``/``show``/``log
+#: -p`` that does not also pass ``--no-ext-diff``; that flag is the only disable, and it is
+#: per-command, so a diff whose output matters carries :data:`DIFF_PAYLOAD_ARGS` instead.
 #: All options must precede the subcommand.
 GIT_SAFE_CONFIG: tuple[str, ...] = (
     "-c",
@@ -123,6 +133,42 @@ GIT_SAFE_CONFIG: tuple[str, ...] = (
     "-c",
     f"gpg.x509.program={os.devnull}",
 )
+
+#: Output-format pins for a diff whose TEXT is later re-read as a patch (``git apply``) or
+#: parsed. ``git apply`` needs the ``a/``/``b/`` prefixes, no colour, a fixed context and a
+#: real unified body, so the operator's ``diff.noprefix``, ``color.ui``, ``diff.context``
+#: and ``diff.mnemonicPrefix``, an external differ or a textconv driver would otherwise
+#: shape the output into a patch git refuses (measured: ``diff.noprefix``/``color.ui``/an
+#: external differ exit the retry 128, ``diff.context=0`` exits 1). ``--no-ext-diff`` is the
+#: per-command disable for the external differ named by ``diff.external`` OR by
+#: ``GIT_EXTERNAL_DIFF`` in the environment; it cannot be a :data:`GIT_SAFE_CONFIG` ``-c``
+#: pin (an empty ``diff.external`` value makes git exec the empty string). ``GIT_DIFF_OPTS``
+#: has no command-line override, so a payload diff also strips it from the environment (see
+#: :func:`payload_env`). Goes AFTER the subcommand (these are diff options, not ``-c`` flags).
+DIFF_PAYLOAD_ARGS: tuple[str, ...] = (
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--unified=3",
+)
+
+
+def payload_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """A copy of *env* (default ``os.environ``) with ``GIT_DIFF_OPTS`` removed.
+
+    ``GIT_DIFF_OPTS`` sets the diff context (``-u0``), and no command-line ``--unified``
+    overrides it, so a diff whose text is applied as a patch must not inherit the operator's
+    value (measured: with ``GIT_DIFF_OPTS=-u0`` in the environment the pinned diff still
+    emits zero context and ``git apply`` exits 1). The environment reaches a payload diff
+    only when the caller passes this; the external differ named by ``GIT_EXTERNAL_DIFF`` is
+    closed by :data:`DIFF_PAYLOAD_ARGS`'s ``--no-ext-diff`` instead.
+    """
+    out = dict(os.environ if env is None else env)
+    out.pop("GIT_DIFF_OPTS", None)
+    return out
+
 
 #: What gets written to ``.git/info/attributes``.
 #:
