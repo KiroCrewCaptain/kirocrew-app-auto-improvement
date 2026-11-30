@@ -391,8 +391,11 @@ def _push_with_rebase(
         # `--merge` names git's default backend explicitly: the operator's
         # `rebase.backend=apply` would replay through `git apply` instead, where
         # `apply.whitespace=error` refuses a line that ends in a space and `fix` strips it.
+        # `--no-autostash` keeps the rebase refusing a clone with uncommitted changes: the
+        # operator's `rebase.autoStash=true` would stash them, replay, and put them back, so
+        # the build gate below would measure a tree that differs from the commit pushed.
         reb = _git(
-            ["rebase", "--merge", base, src],
+            ["rebase", "--merge", "--no-autostash", base, src],
             self.clone,
             config=("-c", f"user.name={pin_name}", "-c", f"user.email={pin_email}"),
         )

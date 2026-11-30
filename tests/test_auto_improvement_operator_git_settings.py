@@ -273,6 +273,83 @@ def test_the_direct_push_retry_replays_byte_for_byte_under_the_apply_backend(
     assert replay == {"rc": 0, "blob": authorized}, replay
 
 
+def test_the_direct_push_retry_refuses_a_clone_with_uncommitted_changes_under_autostash(
+    tmp_path, monkeypatch
+):
+    # `rebase.autoStash=true` stashes the uncommitted change, replays and puts it back, so the
+    # build gate measures a tree holding it and the retry pushes the commit without it.
+    import logging
+
+    from auto_improvement.backend import clone_setup
+    from auto_improvement.spine import driver as D
+    from auto_improvement.spine import driver_git
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _g(repo, "init", "-q", "-b", "main")
+    _write(repo / "a.txt", "one\n")
+    _g(repo, "add", "-A")
+    _g(repo, "commit", "-qm", "base")
+    _g(repo, "checkout", "-qb", "work")
+    _write(repo / "fix.py", "x = 1\n")
+    _g(repo, "add", "-A")
+    _g(repo, "commit", "-qm", "fix")
+    src = _g(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    _g(repo, "checkout", "-q", "main")
+    _write(repo / "b.txt", "moved\n")
+    _g(repo, "add", "-A")
+    _g(repo, "commit", "-qm", "moved")
+    moved_base = _g(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    _g(repo, "checkout", "-q", "work")
+    _write(repo / "a.txt", "one\nleft uncommitted\n")
+    _operator(monkeypatch, tmp_path, {"rebase.autoStash": "true"})
+    # The retry pins the replay's committer with `-c user.*`, which an identity in the
+    # environment would override; the operator's environment carries none.
+    for key in ("AUTHOR", "COMMITTER"):
+        monkeypatch.delenv(f"GIT_{key}_NAME", raising=False)
+        monkeypatch.delenv(f"GIT_{key}_EMAIL", raising=False)
+    monkeypatch.setattr(clone_setup, "_repository_is_safe", lambda _clone: True)
+    monkeypatch.setattr(clone_setup, "_push_disabled", lambda _clone: True)
+
+    real_run = subprocess.run
+    pushes: list[list[str]] = []
+
+    def _run(argv, *args, **kwargs):
+        if "push" not in argv:
+            return real_run(argv, *args, **kwargs)
+        pushes.append(argv)
+        if len(pushes) == 1:
+            return subprocess.CompletedProcess(argv, 1, "", "! [rejected] (non-fast-forward)")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    real_git = driver_git._git
+
+    def _git(args, cwd, **kwargs):
+        if args[:1] == ["fetch"]:
+            reply = f"* {'0' * 40} {moved_base} FETCH_HEAD\n"
+            return subprocess.CompletedProcess(args, 0, reply, "")
+        return real_git(args, cwd, **kwargs)
+
+    measured: list[str] = []
+
+    def build_and_test(*, worktree, src):
+        measured.append(real_git(["status", "--porcelain"], Path(worktree)).stdout)
+        return SimpleNamespace(passed=True, detail="")
+
+    monkeypatch.setattr(D.subprocess, "run", _run)
+    monkeypatch.setattr(D, "_git", _git)
+    d = object.__new__(D.Driver)
+    d.clone = repo  # type: ignore[attr-defined]
+    d.log = logging.getLogger("test.operator_git_settings")  # type: ignore[attr-defined]
+    d.profile = SimpleNamespace(build_gate=SimpleNamespace(build_and_test=build_and_test))
+
+    D.Driver._push_with_rebase(d, "https://example.invalid/r.git", "work", "t", src=src)
+
+    assert len(pushes) == 1, f"the retry pushed after the build gate measured {measured}"
+    assert measured == []
+    assert (repo / "a.txt").read_bytes() == b"one\nleft uncommitted\n"
+
+
 # ── the payload and pathspecs ───────────────────────────────────────────────
 
 
@@ -588,7 +665,10 @@ _SITES: dict[str, tuple[str, ...]] = {
     "spine/driver_commit.py:_apply_argv": ("--whitespace=nowarn",),
     "spine/driver_commit.py:_discard_staged": ("PATH_LIST_CONFIG",),
     "spine/driver_publish.py:_revision_scans_clean": (),  # reads modes and ids, not paths
-    "spine/driver_publish.py:_push_with_rebase": ("--merge",),  # and refs from the fetch
+    "spine/driver_publish.py:_push_with_rebase": (  # and refs from the fetch
+        "--merge",
+        "--no-autostash",
+    ),
     "spine/gate.py:_changed_paths": ("PATH_LIST_CONFIG", "--no-renames"),
     "spine/gate.py:_changed_status_paths": ("PATH_LIST_CONFIG", "--find-renames"),
     "spine/proposer.py:Proposer._capture_diff": ("payload_env()",),

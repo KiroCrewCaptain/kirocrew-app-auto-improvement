@@ -268,6 +268,7 @@ class TestPushRetriesOnRace:
         assert [
             "rebase",
             "--merge",
+            "--no-autostash",
             FETCHED_BASE,
             "rebasedsha0000000000000000000000000000",
         ] in gits, gits
@@ -586,7 +587,7 @@ class TestPushRetriesOnRace:
         out = D.Driver._push_with_rebase(d, "https://x/y.git", "b", "tgt", src="rebasedsha00")
 
         assert out is not None and out.returncode == 0
-        assert ["rebase", "--merge", FETCHED_BASE, "rebasedsha00"] in gits, gits
+        assert ["rebase", "--merge", "--no-autostash", FETCHED_BASE, "rebasedsha00"] in gits, gits
         assert [
             "rev-list",
             "--count",
@@ -705,7 +706,7 @@ class TestPushRetriesOnRace:
 
         assert out is not None and out.returncode == 0
         # The replay names the object, not the ref.
-        assert ["rebase", "--merge", FETCHED_BASE, "rebasedsha00"] in gits, gits
+        assert ["rebase", "--merge", "--no-autostash", FETCHED_BASE, "rebasedsha00"] in gits, gits
         assert not any(
             g[:1] == ["rebase"] and "FETCH_HEAD" in g for g in gits
         ), "the rebase base is a mutable ref name, not the id the fetch reported"
