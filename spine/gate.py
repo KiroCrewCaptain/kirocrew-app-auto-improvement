@@ -47,7 +47,6 @@ from .contracts import (
 )
 from .git_safety import (
     GIT_SAFE_CONFIG,
-    PATH_LIST_CONFIG,
     STAGE_CONFIG,
     hook_off_args,
     require_pinned,
@@ -102,10 +101,11 @@ def _changed_paths(worktree: Path, base_sha: str) -> list[str]:
     _stage(worktree)
     # ``--no-renames``: the RED base restores every listed path to base, and a detected
     # rename lists only its destination, so the renamed-away source would be missing there.
+    # ``-z``: each name prints verbatim and NUL-terminated. A line-based list quotes a name
+    # holding a quote, a backslash or a control character under any ``core.quotePath``, and
+    # a newline in a name splits it.
     r = subprocess.run(
-        _git_argv(
-            worktree, *PATH_LIST_CONFIG, "diff", "--cached", "--name-only", "--no-renames", base_sha
-        ),
+        _git_argv(worktree, "diff", "--cached", "--name-only", "--no-renames", "-z", base_sha),
         capture_output=True,
         **UTF8_TEXT,
     )
@@ -114,7 +114,7 @@ def _changed_paths(worktree: Path, base_sha: str) -> list[str]:
             f"git diff failed (rc={r.returncode}) for base {base_sha!r}: "
             f"{redact_via_context((r.stderr or '').strip())[:200]}"
         )
-    return [p for p in r.stdout.splitlines() if p.strip()]
+    return [p for p in r.stdout.split("\0") if p]
 
 
 def _changed_status_paths(worktree: Path, base_sha: str) -> list[tuple[str, str]]:
@@ -126,18 +126,13 @@ def _changed_status_paths(worktree: Path, base_sha: str) -> list[tuple[str, str]
 
     ``--find-renames`` keeps a rename one ``R`` change whatever the operator's
     ``diff.renames`` says: read as ``D`` + ``A``, its destination would pass as an addition,
-    which the scope and the added-test carve-out exempt."""
+    which the scope and the added-test carve-out exempt.
+
+    ``-z`` prints each status and each path as its own NUL-terminated field, every name
+    verbatim (see :func:`_changed_paths`)."""
     _stage(worktree)
     r = subprocess.run(
-        _git_argv(
-            worktree,
-            *PATH_LIST_CONFIG,
-            "diff",
-            "--cached",
-            "--name-status",
-            "--find-renames",
-            base_sha,
-        ),
+        _git_argv(worktree, "diff", "--cached", "--name-status", "--find-renames", "-z", base_sha),
         capture_output=True,
         **UTF8_TEXT,
     )
@@ -152,22 +147,18 @@ def _changed_status_paths(worktree: Path, base_sha: str) -> list[tuple[str, str]
             f"{redact_via_context((r.stderr or '').strip())[:200]}"
         )
     out: list[tuple[str, str]] = []
-    for line in r.stdout.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        parts = line.split("\t")
-        status = parts[0][:1]  # 'R100' → 'R'; 'A'/'M'/'D' → itself
-        # For renames/copies git emits "<old>\t<new>". The NEW path is what now exists,
-        # but the OLD path (the file being moved/copied away) must ALSO be checked
-        # against the allowlist — renaming an off-limits file (e.g. an existing test)
-        # into an allowed path would otherwise bypass the off-limits / no-test-edit
+    fields = r.stdout.split("\0")
+    i = 0
+    while i < len(fields) and fields[i]:
+        status = fields[i][:1]  # 'R100' → 'R'; 'A'/'M'/'D' → itself
+        # For renames/copies git emits the old path, then the new one. The NEW path is what
+        # now exists, but the OLD path (the file being moved/copied away) must ALSO be
+        # checked against the allowlist — renaming an off-limits file (e.g. an existing
+        # test) into an allowed path would otherwise bypass the off-limits / no-test-edit
         # fence. Report BOTH paths so neither escapes the mechanical check.
-        if status in ("R", "C") and len(parts) >= 3:
-            out.append((status, parts[1]))  # old path (the source of the rename/copy)
-            out.append((status, parts[-1]))  # new path (what now exists)
-        else:
-            out.append((status, parts[-1]))
+        count = 2 if status in ("R", "C") else 1
+        out.extend((status, path) for path in fields[i + 1 : i + 1 + count])
+        i += 1 + count
     return out
 
 

@@ -195,18 +195,6 @@ def payload_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     return out
 
 
-#: ``-c`` pairs for a host-side git whose printed PATH LIST this app parses (the edit
-#: fence, the RED base, discovery's focus lists, the authored-test adoption, the removal of
-#: a refused candidate's new files). With the default ``core.quotePath`` git prints a
-#: non-ASCII path quoted with octal escapes (``"d\303\274r/x.py"``), which matches no glob,
-#: no scope entry (``scope.scoped_relpaths`` pins the same value) and no file on disk, so
-#: every one of those readers dropped or rejected the path. ``false`` prints it as raw
-#: UTF-8, which the callers' UTF-8 decode reads back exactly. A path holding a quote, a
-#: backslash or a control character is still quoted under any setting. Goes BEFORE the
-#: subcommand.
-PATH_LIST_CONFIG: tuple[str, ...] = ("-c", "core.quotePath=false")
-
-
 #: What gets written to ``.git/info/attributes``.
 #:
 #: ``-filter`` UNSETS the filter attribute, unbinding any ``filter=<driver>`` so no

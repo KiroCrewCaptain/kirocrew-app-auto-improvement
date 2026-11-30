@@ -64,7 +64,6 @@ from .agent_runner_gate import (
 )
 from .git_safety import (  # noqa: F401
     GIT_SAFE_CONFIG,
-    PATH_LIST_CONFIG,
     hook_off_args,
     require_pinned,
 )

@@ -52,7 +52,7 @@ class TestSuccessfulDiff:
         self, tmp_path: Path
     ) -> None:
         """The regression the module docstring records: ``set()`` must survive as a set."""
-        out = scoped_relpaths(tmp_path, "HEAD", runner=lambda argv, **kw: _proc(stdout="\n \n"))
+        out = scoped_relpaths(tmp_path, "HEAD", runner=lambda argv, **kw: _proc(stdout=""))
         assert out == set()
         assert out is not None
 
@@ -62,7 +62,7 @@ class TestSuccessfulDiff:
         def _runner(argv, **kwargs):
             seen["argv"] = list(argv)
             seen["kwargs"] = kwargs
-            return _proc(stdout="src/a.py\n src/b.py \n")
+            return _proc(stdout="src/a.py\0src/b.py\0")
 
         assert scoped_relpaths(tmp_path, " feat/base ", runner=_runner) == {
             "src/a.py",
@@ -91,8 +91,8 @@ class TestInScopePredicate:
 class TestGitOutputIsDecodedAsUtf8:
     """The scope set and the gate that consumes it must share one decoder.
 
-    ``scoped_relpaths`` passes ``core.quotePath=false``, which is what makes git emit
-    a non-ASCII path as RAW UTF-8 bytes instead of its default octal escapes. Decoding
+    ``scoped_relpaths`` passes ``-z``, which is what makes git emit a non-ASCII path
+    as RAW UTF-8 bytes instead of its default octal escapes. Decoding
     those bytes with ``locale.getpreferredencoding(False)`` -- what a bare ``text=True``
     selects -- is the legacy ANSI code page on Windows, so the two sides of ``in_scope``
     stop agreeing:
@@ -143,14 +143,14 @@ class TestGitOutputIsDecodedAsUtf8:
         non_ascii = "src/日本語/café.py"
 
         def _runner(argv, **kwargs):
-            return _proc(stdout=non_ascii + "\n" + "src/a.py" + "\n")
+            return _proc(stdout=non_ascii + "\0" + "src/a.py" + "\0")
 
         scope = scoped_relpaths(tmp_path, "origin/main", runner=_runner)
 
         assert scope == {non_ascii, "src/a.py"}
         assert in_scope(non_ascii, scope) is True
 
-    def test_quote_path_stays_off_so_the_bytes_are_raw_utf8(self, tmp_path: Path) -> None:
+    def test_the_list_is_nul_separated_so_the_bytes_are_raw_utf8(self, tmp_path: Path) -> None:
         """The decoder pin is only correct while git is told not to escape paths."""
         seen: dict[str, object] = {}
 
@@ -160,4 +160,4 @@ class TestGitOutputIsDecodedAsUtf8:
 
         scoped_relpaths(tmp_path, "origin/main", runner=_runner)
 
-        assert "core.quotePath=false" in seen["argv"]  # type: ignore[operator]
+        assert "-z" in seen["argv"]  # type: ignore[operator]

@@ -904,7 +904,7 @@ def test_direct_push_reads_the_fetch_url_off_the_clone_when_the_profile_has_none
 
 
 def test_discard_staged_removes_files_the_patch_created(tmp_path, git):
-    git.script("diff --cached", (0, "new.py\n\n", ""))
+    git.script("diff --cached", (0, "new.py\0", ""))
     d = _make(tmp_path)
     created = d.clone / "new.py"
     created.write_text("x\n", newline="\n")
@@ -922,7 +922,7 @@ def test_discard_staged_logs_a_failed_reset(tmp_path, git, caplog):
 
 
 def test_discard_staged_tolerates_an_unremovable_path(tmp_path, git):
-    git.script("diff --cached", (0, "subdir\n", ""))
+    git.script("diff --cached", (0, "subdir\0", ""))
     d = _make(tmp_path)
     (d.clone / "subdir").mkdir()
     (d.clone / "subdir" / "keep.txt").write_text("x\n", newline="\n")

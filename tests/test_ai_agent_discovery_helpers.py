@@ -114,11 +114,11 @@ class TestChangedFiles:
 
         def _git(args: list[str], cwd: Path, timeout: float = 60.0) -> str:
             seen.append(args)
-            return "src/a.py\nREADME.md\n\n test/test_a.py \nsrc/pkg/b.py\n"
+            return "src/a.py\0README.md\0test/test_a.py\0src/pkg/b.py\0"
 
         monkeypatch.setattr(ad, "_git", _git)
         assert ad.changed_py_files(tmp_path, "main") == ["src/a.py", "src/pkg/b.py"]
-        assert seen == [["diff", "--name-only", "main...HEAD"]]
+        assert seen == [["diff", "--name-only", "-z", "main...HEAD"]]
 
 
 class TestDependents:
@@ -137,7 +137,7 @@ class TestDependents:
         (tmp_path / "mypkg").mkdir()
         (tmp_path / "mypkg" / "__init__.py").write_text("")
         monkeypatch.setattr(
-            ad, "_git", lambda args, cwd, timeout=60.0: "mypkg/a.py\nmypkg/user.py\n"
+            ad, "_git", lambda args, cwd, timeout=60.0: "mypkg/a.py\0mypkg/user.py\0"
         )
         assert ad.dependents_of(tmp_path, ["mypkg/a.py"]) == {"mypkg/a.py": ["mypkg/user.py"]}
 
@@ -152,7 +152,7 @@ class TestDependents:
 
         def _git(args: list[str], cwd: Path, timeout: float = 60.0) -> str:
             patterns.append(args[args.index("-lE") + 1])
-            return "src/pkg/a.py\nsrc/pkg/user.py\nsrc/pkg/tests/t.py\nsrc/pkg/notes.txt\n"
+            return "src/pkg/a.py\0src/pkg/user.py\0src/pkg/tests/t.py\0src/pkg/notes.txt\0"
 
         monkeypatch.setattr(ad, "_git", _git)
         assert ad.dependents_of(clone, ["src/pkg/a.py"]) == {"src/pkg/a.py": ["src/pkg/user.py"]}
@@ -165,7 +165,7 @@ class TestDependents:
         assert calls == []
 
     def test_callers_and_files_are_capped(self, monkeypatch, clone) -> None:
-        callers = "\n".join(f"src/c{i}.py" for i in range(10))
+        callers = "\0".join(f"src/c{i}.py" for i in range(10))
         monkeypatch.setattr(ad, "_git", lambda args, cwd, timeout=60.0: callers)
         out = ad.dependents_of(clone, [f"src/m{i}.py" for i in range(5)], limit=2)
         assert list(out) == ["src/m0.py", "src/m1.py"]

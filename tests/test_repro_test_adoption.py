@@ -36,7 +36,7 @@ def _candidate(test_path: str = "test/test_bug_invented.py") -> Candidate:
 
 def _porcelain(*paths: str) -> str:
     # '??' = untracked (a brand-new repro test), 'A ' = staged add, ' M' = modified.
-    return "\n".join(f"?? {p}" for p in paths)
+    return "".join(f"?? {p}\0" for p in paths)
 
 
 def _rt(c: Candidate) -> BugReproducingTest:
@@ -60,14 +60,14 @@ class TestAdoptAuthoredTest:
         (tmp_path / "test").mkdir()
         (tmp_path / "test" / "test_bug_real.py").write_text("def test_x(): pass\n")
         c = _candidate()
-        porcelain = " M src/pkg/mod.py\n?? test/test_bug_real.py\n"
+        porcelain = " M src/pkg/mod.py\0?? test/test_bug_real.py\0"
         _adopt_authored_test(c, tmp_path, porcelain)
         assert _rt(c).test_path == "test/test_bug_real.py"
 
     def test_no_authored_test_leaves_the_candidate_untouched(self, tmp_path: Path) -> None:
         """Only a source edit: keep whatever the spine had and let the gate judge it."""
         c = _candidate("test/test_bug_invented.py")
-        _adopt_authored_test(c, tmp_path, " M src/pkg/mod.py\n")
+        _adopt_authored_test(c, tmp_path, " M src/pkg/mod.py\0")
         assert _rt(c).test_path == "test/test_bug_invented.py"
 
     def test_a_named_file_that_is_not_on_disk_is_ignored(self, tmp_path: Path) -> None:
@@ -102,7 +102,7 @@ class TestAdoptAuthoredTest:
         (tmp_path / "test").mkdir()
         (tmp_path / "test" / "test_bug_final.py").write_text("def test_x(): pass\n")
         c = _candidate()
-        _adopt_authored_test(c, tmp_path, "R  test/test_bug_old.py -> test/test_bug_final.py\n")
+        _adopt_authored_test(c, tmp_path, "R  test/test_bug_final.py\0test/test_bug_old.py\0")
         assert _rt(c).test_path == "test/test_bug_final.py"
 
     def test_a_candidate_without_a_repro_test_is_a_noop(self, tmp_path: Path) -> None:

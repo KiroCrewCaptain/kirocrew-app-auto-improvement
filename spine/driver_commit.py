@@ -30,7 +30,6 @@ from .contracts import Proposal
 from .driver_git import _full_head_id, _git
 from .git_safety import (
     GIT_SAFE_CONFIG,
-    PATH_LIST_CONFIG,
     STAGE_CONFIG,
     hook_off_args,
     require_pinned,
@@ -160,12 +159,10 @@ def _discard_staged(self: Driver, why: str) -> None:
     index, before the reset) and removed individually — a targeted cleanup rather
     than a blanket ``git clean``, which would also delete unrelated build output.
     """
-    added = _git(
-        ["diff", "--cached", "--name-only", "--diff-filter=A"],
-        self.clone,
-        config=PATH_LIST_CONFIG,
-    )
-    paths = [p for p in (added.stdout or "").splitlines() if p.strip()]
+    # ``-z``: each name prints verbatim and NUL-terminated, so a name git would quote in a
+    # line-based list (a quote, a backslash, a control character) still names the file.
+    added = _git(["diff", "--cached", "--name-only", "--diff-filter=A", "-z"], self.clone)
+    paths = [p for p in (added.stdout or "").split("\0") if p]
     reset = _git(["reset", "--hard", "HEAD"], self.clone)
     if reset.returncode != 0:
         # Nothing else is safe to do here, but the operator must see it: the next

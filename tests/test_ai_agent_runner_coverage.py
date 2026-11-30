@@ -1621,7 +1621,7 @@ def test_author_bug_fix_treats_a_clean_tree_as_no_defect_found(tmp_path, fake_gi
 def test_author_bug_fix_adopts_the_test_the_agent_actually_wrote(tmp_path, fake_git):
     (tmp_path / "test").mkdir()
     (tmp_path / "test" / "test_bug_real.py").write_text("def test_x():\n    pass\n", newline="\n")
-    fake_git["stdout"] = "?? test/test_bug_real.py\n M src/pkg/core.py\n"
+    fake_git["stdout"] = "?? test/test_bug_real.py\0 M src/pkg/core.py\0"
     repro = _ReproTest()
     runner = _FakeAgentRunner(R.AgentResult(ok=True, text="fixed the accumulator"))
     assert R.author_bug_fix(runner, candidate=_candidate(repro), worktree=tmp_path) is True
@@ -1739,13 +1739,13 @@ def test_author_perf_fix_prompt_forbids_editing_the_ruler(tmp_path, fake_git):
 
 def test_adopt_authored_test_is_a_noop_without_a_reproducing_test(tmp_path):
     candidate = _candidate(None)
-    R._adopt_authored_test(candidate, tmp_path, "?? test/test_bug_x.py\n")
+    R._adopt_authored_test(candidate, tmp_path, "?? test/test_bug_x.py\0")
     assert candidate.reproducing_test is None
 
 
 def test_adopt_authored_test_leaves_the_candidate_alone_when_nothing_was_added(tmp_path):
     repro = _ReproTest()
-    R._adopt_authored_test(_candidate(repro), tmp_path, " M src/pkg/core.py\n?? notes.md\n")
+    R._adopt_authored_test(_candidate(repro), tmp_path, " M src/pkg/core.py\0?? notes.md\0")
     assert repro.test_path == "test/test_bug_invented.py"
 
 
@@ -1754,17 +1754,17 @@ def test_adopt_authored_test_takes_the_destination_of_a_rename(tmp_path):
     (tmp_path / "test" / "test_bug_moved.py").write_text("", newline="\n")
     repro = _ReproTest()
     R._adopt_authored_test(
-        _candidate(repro), tmp_path, "R  test/old.py -> test/test_bug_moved.py\n"
+        _candidate(repro), tmp_path, "R  test/test_bug_moved.py\0test/test_bug_old.py\0"
     )
     assert repro.test_path == "test/test_bug_moved.py"
 
 
-def test_adopt_authored_test_unquotes_a_porcelain_path(tmp_path):
-    (tmp_path / "test").mkdir()
-    (tmp_path / "test" / "test_bug_quoted.py").write_text("", newline="\n")
+def test_adopt_authored_test_takes_each_name_verbatim(tmp_path):
+    (tmp_path / " test").mkdir()
+    (tmp_path / " test" / "test_bug_lead.py").write_text("", newline="\n")
     repro = _ReproTest()
-    R._adopt_authored_test(_candidate(repro), tmp_path, '?? "test/test_bug_quoted.py"\n')
-    assert repro.test_path == "test/test_bug_quoted.py"
+    R._adopt_authored_test(_candidate(repro), tmp_path, "??  test/test_bug_lead.py\0")
+    assert repro.test_path == " test/test_bug_lead.py"
 
 
 def test_adopt_authored_test_picks_the_shortest_path_then_lexicographically(tmp_path):
@@ -1772,16 +1772,14 @@ def test_adopt_authored_test_picks_the_shortest_path_then_lexicographically(tmp_
     for name in ("test_bug_b.py", "test_bug_a.py", "test_bug_longer.py"):
         (tmp_path / "test" / name).write_text("", newline="\n")
     repro = _ReproTest()
-    porcelain = (
-        "?? test/test_bug_longer.py\n?? test/test_bug_b.py\n?? test/test_bug_a.py\nxx\n"
-    )
+    porcelain = "?? test/test_bug_longer.py\0?? test/test_bug_b.py\0?? test/test_bug_a.py\0xx\0"
     R._adopt_authored_test(_candidate(repro), tmp_path, porcelain)
     assert repro.test_path == "test/test_bug_a.py"
 
 
 def test_adopt_authored_test_ignores_a_path_that_is_not_on_disk(tmp_path):
     repro = _ReproTest()
-    R._adopt_authored_test(_candidate(repro), tmp_path, "?? test/test_bug_ghost.py\n")
+    R._adopt_authored_test(_candidate(repro), tmp_path, "?? test/test_bug_ghost.py\0")
     assert repro.test_path == "test/test_bug_invented.py"
 
 
@@ -1789,7 +1787,7 @@ def test_adopt_authored_test_returns_early_when_already_pointed_at_the_file(tmp_
     (tmp_path / "test").mkdir()
     (tmp_path / "test" / "test_bug_same.py").write_text("", newline="\n")
     repro = _ReproTest(test_path="test/test_bug_same.py", test_id="test/test_bug_same.py::case")
-    R._adopt_authored_test(_candidate(repro), tmp_path, "?? test/test_bug_same.py\n")
+    R._adopt_authored_test(_candidate(repro), tmp_path, "?? test/test_bug_same.py\0")
     assert repro.test_id == "test/test_bug_same.py::case"  # untouched
 
 
@@ -1797,13 +1795,13 @@ def test_adopt_authored_test_gives_up_on_an_immutable_candidate(tmp_path):
     (tmp_path / "test").mkdir()
     (tmp_path / "test" / "test_bug_frozen.py").write_text("", newline="\n")
     repro = _FrozenReproTest()
-    R._adopt_authored_test(_candidate(repro), tmp_path, "?? test/test_bug_frozen.py\n")
+    R._adopt_authored_test(_candidate(repro), tmp_path, "?? test/test_bug_frozen.py\0")
     assert repro.test_path == "test/test_bug_invented.py"
 
 
 def test_adopt_authored_test_never_raises_on_malformed_porcelain(tmp_path):
     repro = _ReproTest()
-    R._adopt_authored_test(_candidate(repro), tmp_path, None)  # splitlines would raise
+    R._adopt_authored_test(_candidate(repro), tmp_path, None)  # split would raise
     assert repro.test_path == "test/test_bug_invented.py"
 
 

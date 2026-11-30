@@ -109,8 +109,9 @@ def _operator(
         monkeypatch.setenv(name, value)
 
 
-def _repo(tmp_path: Path) -> tuple[Path, str]:
-    """``(upstream, base)``: a repo with a package, a non-ASCII module and one test."""
+def _repo(tmp_path: Path, extra: tuple[str, ...] = ()) -> tuple[Path, str]:
+    """``(upstream, base)``: a repo with a package, a non-ASCII module and one test, plus
+    one module holding ``NONASCII_BASE`` at each *extra* path."""
     up = tmp_path / "up"
     up.mkdir()
     _g(up, "init", "-q", "-b", "main")
@@ -122,6 +123,8 @@ def _repo(tmp_path: Path) -> tuple[Path, str]:
     _write(up / "top.py", "x = 1\n")
     (up / "d\u00fcr").mkdir()
     _write(up / UNAME, NONASCII_BASE)
+    for rel in extra:
+        _write(up / rel, NONASCII_BASE)
     (up / "tests").mkdir()
     _write(up / "tests" / "test_core.py", "def test_a():\n    pass\n")
     _g(up, "add", "-A")
@@ -129,7 +132,7 @@ def _repo(tmp_path: Path) -> tuple[Path, str]:
     return up, _g(up, "rev-parse", "HEAD").stdout.decode().strip()
 
 
-def _candidate_worktree(tmp_path: Path) -> tuple[Path, Path, str]:
+def _candidate_worktree(tmp_path: Path, extra: tuple[str, ...] = ()) -> tuple[Path, Path, str]:
     """``(shared clone, candidate worktree, base)``, laid down by the real proposer.
 
     Call `_operator` first: the proposer's checkout runs under the current config, and a
@@ -137,7 +140,7 @@ def _candidate_worktree(tmp_path: Path) -> tuple[Path, Path, str]:
     """
     from auto_improvement.spine.proposer import Proposer
 
-    up, base = _repo(tmp_path)
+    up, base = _repo(tmp_path, extra)
     shared = tmp_path / "shared"
     _g(tmp_path, "clone", "-q", str(up), str(shared))
     wt, _branch = Proposer(clone=shared, worktree_root=tmp_path / "wts")._new_worktree("c1", base)
@@ -636,6 +639,156 @@ def test_the_red_base_restores_a_renamed_away_source(tmp_path, monkeypatch, rena
     assert not (red_src / "mod_renamed.py").exists()
 
 
+# ── parsed path lists: names git quotes under any setting ───────────────────
+
+#: Characters ``core.quotePath=false`` still quotes (a double quote, a backslash, a control
+#: character), and a newline, which splits any line-based list. Windows forbids each of them
+#: in a file name.
+QUOTED = {"quote": 'q"uote', "backslash": "back\\slash", "tab": "ta\tb", "newline": "new\nline"}
+
+_QUOTED_NAMES = pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows forbids these characters in file names"
+)
+
+
+def _quoted_ids(params):
+    return [pytest.param(stem, id=key, marks=_QUOTED_NAMES) for key, stem in params.items()]
+
+
+@pytest.mark.parametrize("scoped", [False, True], ids=["unscoped", "scoped"])
+@pytest.mark.parametrize("stem", _quoted_ids(QUOTED))
+def test_the_edit_fence_accepts_an_edit_to_a_name_git_quotes(tmp_path, monkeypatch, stem, scoped):
+    # Read line by line, the name comes back quoted (or split at the newline), and the fence
+    # judges a path that does not exist.
+    rel = f"src/{stem}.py"
+    _operator(monkeypatch, tmp_path)
+    _shared, wt, base = _candidate_worktree(tmp_path, (rel,))
+    _write(wt / rel, "import mod\nx = 2\n")
+    _write(wt / "tests" / "test_bug_odd.py", "def test_x():\n    assert True\n")
+    proposal = SimpleNamespace(worktree=wt, cand_id="c1")
+
+    verdict = gate.Gate().check_allowlist(
+        profile=_fence_profile({rel} if scoped else None), proposal=proposal, base_sha=base
+    )
+
+    assert verdict.passed, verdict.detail
+
+
+@pytest.mark.parametrize("stem", _quoted_ids(QUOTED))
+def test_the_edit_fence_reads_a_rename_to_a_name_git_quotes(tmp_path, monkeypatch, stem):
+    # Both sides of the rename are in scope; read line by line the destination is quoted, or
+    # its tab splits the record, and the fence judges a path outside the scope.
+    rel = f"src/{stem}.py"
+    _operator(monkeypatch, tmp_path)
+    _shared, wt, base = _candidate_worktree(tmp_path)
+    os.replace(wt / "src" / "mod.py", wt / rel)
+    proposal = SimpleNamespace(worktree=wt, cand_id="c1")
+
+    assert gate._changed_status_paths(wt, base) == [("R", "src/mod.py"), ("R", rel)]
+    verdict = gate.Gate().check_allowlist(
+        profile=_fence_profile({"src/mod.py", rel}), proposal=proposal, base_sha=base
+    )
+    assert verdict.passed, verdict.detail
+
+
+@pytest.mark.parametrize("stem", _quoted_ids(QUOTED))
+def test_the_red_base_restores_a_name_git_quotes(tmp_path, monkeypatch, stem):
+    # `git show <base>:<quoted name>` fails, so the RED base would keep the fix.
+    rel = f"src/{stem}.py"
+    _operator(monkeypatch, tmp_path)
+    _shared, wt, base = _candidate_worktree(tmp_path, (rel,))
+    _write(wt / rel, "import mod\nx = 2\n")
+    _write(wt / "tests" / "test_bug_odd.py", "def test_x():\n    assert True\n")
+    proposal = SimpleNamespace(worktree=wt, cand_id="c1", candidate=SimpleNamespace(target="x"))
+
+    red_src = gate.Gate()._stage_test_only_base(proposal, base)
+
+    assert red_src != wt / "src", "no RED base was staged"
+    assert (red_src / f"{stem}.py").read_text() == NONASCII_BASE
+
+
+@pytest.mark.parametrize(
+    "reader",
+    ["changed", "allowlisted", "scope", pytest.param("importers", marks=_DARWIN_GREP_XFAIL)],
+)
+@pytest.mark.parametrize("stem", _quoted_ids(QUOTED))
+def test_discovery_and_scope_list_a_name_git_quotes(tmp_path, monkeypatch, stem, reader):
+    # A quoted name ends in `.py"`, not `.py`, and matches no path on disk.
+    from auto_improvement.spine.scope import scoped_relpaths
+
+    rel = f"{stem}.py"
+    up, base = _repo(tmp_path, (rel,))
+    _g(up, "checkout", "-qb", "feature")
+    _write(up / rel, "import mod\nx = 9\n")
+    _g(up, "commit", "-qam", "feature")
+    _operator(monkeypatch, tmp_path)
+
+    if reader == "changed":
+        listed = agent_discovery.changed_py_files(up, base)
+    elif reader == "allowlisted":
+        listed = agent_discovery.allowlisted_py_files(up, ["*.py", "**/*.py"])
+    elif reader == "scope":
+        listed = sorted(scoped_relpaths(up, base) or ())
+    else:
+        listed = agent_discovery._git_grep_imports(up, "mod", ".")
+
+    assert rel in listed, listed
+
+
+@pytest.mark.parametrize("stem", _quoted_ids(QUOTED))
+def test_the_reproducing_test_with_a_name_git_quotes_is_adopted(tmp_path, monkeypatch, stem):
+    # The quoted name keeps its escapes once its outer quotes are stripped, so it is no file.
+    up, _base = _repo(tmp_path)
+    wt = tmp_path / "wt"
+    _g(tmp_path, "clone", "-q", str(up), str(wt))
+    _operator(monkeypatch, tmp_path)
+    authored = f"tests/test_bug_{stem}.py"
+    candidate = _bug_candidate()
+    agent = _Agent({"src/mod.py": "fixed\n", authored: "def test_x():\n    pass\n"})
+
+    assert agent_runner_authoring.author_bug_fix(agent, candidate=candidate, worktree=wt)
+
+    assert candidate.reproducing_test.test_path == authored
+
+
+@_QUOTED_NAMES
+def test_the_adopted_test_is_the_destination_of_a_staged_rename(tmp_path, monkeypatch):
+    # `status --porcelain -z` writes a rename as `R  <new>\0<old>\0`: the source field is no
+    # record of its own, and a test renamed away from is no file to adopt.
+    up, _base = _repo(tmp_path)
+    _write(up / "tests" / "test_bug_a.py", "def test_x():\n    pass\n")
+    _g(up, "add", "-A")
+    _g(up, "commit", "-qm", "a tracked repro test")
+    wt = tmp_path / "wt"
+    _g(tmp_path, "clone", "-q", str(up), str(wt))
+    _g(wt, "mv", "tests/test_bug_a.py", 'tests/test_bug_"b".py')
+    _operator(monkeypatch, tmp_path)
+    candidate = _bug_candidate()
+
+    assert agent_runner_authoring.author_bug_fix(_Agent({}), candidate=candidate, worktree=wt)
+
+    assert candidate.reproducing_test.test_path == 'tests/test_bug_"b".py'
+
+
+@pytest.mark.parametrize("stem", _quoted_ids(QUOTED))
+def test_a_failed_reset_still_removes_a_file_with_a_name_git_quotes(tmp_path, monkeypatch, stem):
+    # With `reset --hard` refused, only the unlink loop cleans up, and a quoted name is no file.
+    up, _base = _repo(tmp_path)
+    clone = tmp_path / "c"
+    _g(tmp_path, "clone", "-q", str(up), str(clone))
+    _write(clone / f"{stem}.py", "x = 3\n")
+    _g(clone, "add", "-A")
+    (clone / ".git" / "index.lock").write_text("")
+    _operator(monkeypatch, tmp_path)
+    monkeypatch.setattr(driver_commit, "redact_log_via_context", lambda text: text)
+    quiet = SimpleNamespace(error=lambda *_a: None, warning=lambda *_a: None)
+    driver = SimpleNamespace(clone=clone, log=quiet)
+
+    driver_commit._discard_staged(driver, "a refused candidate")
+
+    assert not (clone / f"{stem}.py").exists()
+
+
 # ── the inventory: a new site is listed with its pin, or this fails ─────────
 
 _APP_ROOT = Path(__file__).resolve().parents[1]
@@ -653,31 +806,30 @@ _SITES: dict[str, tuple[str, ...]] = {
     "backend/clone_setup.py:_repository_is_safe": (),  # config key names
     "backend/commit.py:materialize_queued_diff": ("--whitespace=nowarn",),
     "backend/pr_watchers.py:PRWatcherRegistry._export_is_durable": ("--untracked-files=normal",),
-    "spine/agent_discovery.py:changed_py_files": ("_git(",),
-    "spine/agent_discovery.py:allowlisted_py_files": ("_git(",),
-    "spine/agent_discovery.py:_git_grep_imports": ("_git(", "--no-color"),
-    "spine/agent_runner_authoring.py:author_bug_fix": (
-        "PATH_LIST_CONFIG",
-        "--untracked-files=all",
-    ),
+    "spine/agent_discovery.py:changed_py_files": ("_git(", '"-z"', "_names("),
+    "spine/agent_discovery.py:allowlisted_py_files": ("_git(", '"-z"', "_names("),
+    "spine/agent_discovery.py:_git_grep_imports": ("_git(", "--no-color", '"-z"', "_names("),
+    "spine/agent_runner_authoring.py:author_bug_fix": ('"-z"', "--untracked-files=all"),
     "spine/agent_runner_authoring.py:author_perf_fix": ("--untracked-files=normal",),
     "spine/candidate_admission.py:_clone_state": ("-z", "--untracked-files=all"),
     "spine/driver_commit.py:_apply_argv": ("--whitespace=nowarn",),
-    "spine/driver_commit.py:_discard_staged": ("PATH_LIST_CONFIG",),
+    "spine/driver_commit.py:_discard_staged": ('"-z"', 'split("\\0")'),
     "spine/driver_publish.py:_revision_scans_clean": (),  # reads modes and ids, not paths
     "spine/driver_publish.py:_push_with_rebase": (  # and refs from the fetch
         "--merge",
         "--no-autostash",
     ),
-    "spine/gate.py:_changed_paths": ("PATH_LIST_CONFIG", "--no-renames"),
-    "spine/gate.py:_changed_status_paths": ("PATH_LIST_CONFIG", "--find-renames"),
+    "spine/gate.py:_changed_paths": ('"-z"', 'split("\\0")', "--no-renames"),
+    "spine/gate.py:_changed_status_paths": ('"-z"', 'split("\\0")', "--find-renames"),
     "spine/proposer.py:Proposer._capture_diff": ("payload_env()",),
-    "spine/scope.py:scoped_relpaths": ("core.quotePath=false",),
+    "spine/scope.py:scoped_relpaths": ('"-z"', 'split("\\0")'),
 }
 
-#: The helper the discovery sites read their lists through.
+#: The helpers the discovery sites and test adoption read their lists through.
 _HELPERS: dict[str, tuple[str, ...]] = {
-    "spine/agent_discovery.py:_git": ("PATH_LIST_CONFIG", "payload_env()"),
+    "spine/agent_discovery.py:_git": ("payload_env()",),
+    "spine/agent_discovery.py:_names": ('split("\\0")',),
+    "spine/agent_runner_authoring.py:_adopt_authored_test": ('split("\\0")',),
 }
 
 

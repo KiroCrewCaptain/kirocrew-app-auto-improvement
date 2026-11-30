@@ -30,7 +30,7 @@ UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 def scoped_relpaths(clone: Path, base_ref: str, *, runner=subprocess.run) -> set[str] | None:
     """Return the set of repo-relative paths changed between ``base_ref`` and the clone's
-    current HEAD (``git diff --name-only <base>...HEAD``), or ``None`` when scoping does
+    current HEAD (``git diff --name-only -z <base>...HEAD``), or ``None`` when scoping does
     not apply / cannot be computed.
 
     ``None`` (unscoped) is returned ONLY for a blank ``base_ref`` or a git error — the two
@@ -58,20 +58,19 @@ def scoped_relpaths(clone: Path, base_ref: str, *, runner=subprocess.run) -> set
                 "git",
                 "-C",
                 str(clone),
-                "-c",
-                "core.quotePath=false",
                 "diff",
                 "--name-only",
+                "-z",
                 f"{ref}...HEAD",
             ],
             capture_output=True,
-            # ``core.quotePath=false`` above makes git emit a non-ASCII path as raw
-            # UTF-8 bytes rather than octal escapes, so the decode must be pinned:
-            # bare ``text=True`` is the host ANSI code page on Windows, and this set
-            # is compared verbatim against paths ``gate._changed_status_paths``
-            # already decodes with the same mapping. A strict-decode failure would
-            # be swallowed below into ``None`` -- unscoped -- widening the edit
-            # fence to the whole repository.
+            # ``-z`` above makes git emit every path verbatim and NUL-terminated, a
+            # non-ASCII one as raw UTF-8 bytes rather than octal escapes, so the decode
+            # must be pinned: bare ``text=True`` is the host ANSI code page on Windows,
+            # and this set is compared verbatim against paths
+            # ``gate._changed_status_paths`` already decodes with the same mapping. A
+            # strict-decode failure would be swallowed below into ``None`` -- unscoped --
+            # widening the edit fence to the whole repository.
             **UTF8_TEXT,
             timeout=60,
         )
@@ -80,7 +79,7 @@ def scoped_relpaths(clone: Path, base_ref: str, *, runner=subprocess.run) -> set
     if getattr(proc, "returncode", 1) != 0:
         return None
     # NOT `files or None`: an empty set is a real, successful answer (see above).
-    return {ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()}
+    return {name for name in (proc.stdout or "").split("\0") if name}
 
 
 def in_scope(relpath: str, scope: set[str] | None) -> bool:

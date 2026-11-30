@@ -60,7 +60,6 @@ from typing import Any, Callable
 
 from .git_safety import (
     GIT_SAFE_CONFIG,
-    PATH_LIST_CONFIG,
     hook_off_args,
     payload_env,
     require_pinned,
@@ -138,9 +137,9 @@ def _git(args: list[str], cwd: Path, timeout: float = 60.0) -> str:
     ``cwd`` handed to both would be applied twice.
 
     Every caller reads a path list back (``diff --name-only``, ``ls-files``, ``grep -l``),
-    so the names are printed raw (:data:`PATH_LIST_CONFIG`) and the pathspec variables
-    are dropped (:func:`payload_env`); otherwise a non-ASCII file, or every file under
-    ``GIT_LITERAL_PATHSPECS``, falls out of the focus list."""
+    so each passes ``-z`` and reads it with :func:`_names`, and the pathspec variables are
+    dropped (:func:`payload_env`); otherwise a file whose name git quotes, or every file
+    under ``GIT_LITERAL_PATHSPECS``, falls out of the focus list."""
     require_pinned(cwd)
     where = str(Path(cwd).absolute())
     try:
@@ -151,7 +150,6 @@ def _git(args: list[str], cwd: Path, timeout: float = 60.0) -> str:
                 where,
                 *_GIT_SAFE_CONFIG,
                 *hook_off_args(where),
-                *PATH_LIST_CONFIG,
                 *args,
             ],
             capture_output=True,
@@ -163,6 +161,13 @@ def _git(args: list[str], cwd: Path, timeout: float = 60.0) -> str:
     except Exception:  # noqa: BLE001
         return ""
     return proc.stdout if proc.returncode == 0 else ""
+
+
+def _names(out: str) -> list[str]:
+    """The names in a ``-z`` path list. Each prints verbatim and NUL-terminated: a
+    line-based list quotes a name holding a quote, a backslash or a control character under
+    any ``core.quotePath``, and a newline in a name splits it."""
+    return [name for name in out.split("\0") if name]
 
 
 def changed_py_files(clone: Path, base_ref: str) -> list[str]:
@@ -179,8 +184,8 @@ def changed_py_files(clone: Path, base_ref: str) -> list[str]:
     dependencies which are using new functionality")."""
     if not base_ref:
         return []
-    out = _git(["diff", "--name-only", f"{base_ref}...HEAD"], clone, timeout=120.0)
-    files = [ln.strip() for ln in out.splitlines() if ln.strip().endswith(".py")]
+    out = _git(["diff", "--name-only", "-z", f"{base_ref}...HEAD"], clone, timeout=120.0)
+    files = [name for name in _names(out) if name.endswith(".py")]
     # Drop test files from the FOCUS list — discovery targets product code (a bug in a test
     # is not a shippable defect; the agent writes its OWN reproducing test later).
     return [f for f in files if not _is_test_path(f)]
@@ -200,10 +205,9 @@ def allowlisted_py_files(clone: Path, globs: list[str]) -> list[str]:
     walked (``git ls-files`` is the source of truth for what is IN the repo)."""
     if not globs:
         return []
-    tracked = _git(["ls-files", "*.py"], clone, timeout=120.0)
+    tracked = _git(["ls-files", "-z", "*.py"], clone, timeout=120.0)
     out: list[str] = []
-    for ln in tracked.splitlines():
-        rel = ln.strip()
+    for rel in _names(tracked):
         if not rel.endswith(".py") or _is_test_path(rel):
             continue
         name = Path(rel).name
@@ -351,8 +355,8 @@ def _git_grep_imports(clone: Path, leaf: str, root: str = "src") -> list[str]:
     pathspec = "." if root == "." else f"{root}/"
     # `--no-color`: the operator's `color.grep=always` (or `color.ui=always`) wraps every
     # printed name in escape codes, and no name would end in `.py`.
-    out = _git(["grep", "--no-color", "-lE", pattern, "--", pathspec], clone, timeout=60.0)
-    return [ln.strip() for ln in out.splitlines() if ln.strip().endswith(".py")]
+    out = _git(["grep", "--no-color", "-z", "-lE", pattern, "--", pathspec], clone, timeout=60.0)
+    return [name for name in _names(out) if name.endswith(".py")]
 
 
 def _array_of_objects(value: Any) -> bool:
