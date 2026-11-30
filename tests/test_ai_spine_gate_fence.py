@@ -227,8 +227,9 @@ class TestPerfRun:
     def test_a_failed_snapshot_commit_keeps_the_build_sha(self, worktree) -> None:
         wt, base = worktree
         _apply_fix(wt)
-        # A held index lock makes `git add` and `git commit` fail the same way on every OS.
-        (wt / ".git" / "index.lock").write_text("")
+        # A held lock on the branch ref makes `git commit` fail the same way on every OS,
+        # while `git add` still stages the edit.
+        (wt / ".git" / "refs" / "heads" / "main.lock").write_text("")
         res = Gate().run(
             profile=_profile(_Allows(), build_gate=_BuildGate()),
             proposal=_proposal(wt),

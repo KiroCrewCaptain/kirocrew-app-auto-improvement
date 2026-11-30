@@ -54,7 +54,7 @@ from .candidate_admission import admit_candidate
 from .contracts import TRACK_BUG, TRACK_PERF, BugGateResult, Proposal, TargetProfile
 from .driver_git import _git
 from .gate import Gate
-from .git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned  # noqa: F401
+from .git_safety import GIT_SAFE_CONFIG, STAGE_CONFIG, hook_off_args, require_pinned  # noqa: F401
 from .keeper import KEPT, Keeper
 from .measurer import Measurer
 from .pr_pipeline import CrPipeline
@@ -1516,7 +1516,9 @@ def _run_dry(args, caps: BudgetCaps, log: logging.Logger) -> int:
         _git(["init", "-q", "-b", "auto_improvement/trunk-base"], clone)
         _git(["config", "user.email", "dry@example.com"], clone)
         _git(["config", "user.name", "dry"], clone)
-        _git(["add", "-A"], clone)
+        staged = _git(["add", "-A"], clone, config=STAGE_CONFIG)
+        if staged.returncode != 0:
+            raise RuntimeError(f"could not stage the dry-run base: {(staged.stderr or '').strip()}")
         _git(["commit", "-q", "-m", "stub base"], clone)
         # disable push the way a profile would (no-op URL); the stub reports disabled.
         _git(["remote", "add", "origin", "DISABLED_NO_PUSH"], clone)

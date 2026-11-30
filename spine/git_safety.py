@@ -134,6 +134,14 @@ GIT_SAFE_CONFIG: tuple[str, ...] = (
     f"gpg.x509.program={os.devnull}",
 )
 
+#: ``-c`` pairs for a host-side ``git add`` whose index this app then reads or commits. The
+#: operator's ``core.safecrlf=true`` makes ``add`` refuse a file whose line-ending conversion
+#: would not round trip. Under ``core.autocrlf=true`` that is every file an agent writes with
+#: LF endings (under ``input``, every file with CRLF endings), so ``add -A`` exits 128 and
+#: stages nothing. The conversion itself still runs; only the refusal is off. Goes BEFORE the
+#: subcommand.
+STAGE_CONFIG: tuple[str, ...] = ("-c", "core.safecrlf=false")
+
 #: Output-format pins for a diff whose TEXT is later re-read as a patch (``git apply``) or
 #: parsed. ``git apply`` needs the ``a/``/``b/`` prefixes, no colour, a fixed context and a
 #: real unified body, so the operator's ``diff.noprefix``, ``color.ui``, ``diff.context``

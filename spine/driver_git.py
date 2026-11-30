@@ -35,7 +35,7 @@ def _git(
     args: list[str], cwd: Path, *, config: tuple[str, ...] = ()
 ) -> subprocess.CompletedProcess:
     require_pinned(cwd)
-    # ``config`` carries EXTRA ``-c`` pairs for the one caller that needs them, spliced into the
+    # ``config`` carries EXTRA ``-c`` pairs for the callers that need them, spliced into the
     # flag section so *args* still begins with the subcommand. Keeping that position stable is
     # deliberate: the driver family's callers and their test doubles read argv by its leading
     # verb, and a flag pushed in front of it would make the same call unrecognisable to them.

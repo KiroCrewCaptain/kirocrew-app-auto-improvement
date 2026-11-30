@@ -34,12 +34,23 @@ from .contracts import TRACK_BUG, Candidate, Proposal, TargetProfile
 from .git_safety import (
     DIFF_PAYLOAD_ARGS,
     GIT_SAFE_CONFIG,
+    STAGE_CONFIG,
     hook_off_args,
     payload_env,
     require_pinned,
 )
 
+redact_via_context = _host.need("platform.context", "redact_via_context")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
+
+
+class DiffCaptureError(RuntimeError):
+    """Host-side git could not stage or diff a candidate's worktree, so it has no payload.
+
+    Distinct from "the agent changed nothing": that is an honest ``no_defect``, while this is
+    a failure that leaves the candidate unjudged.
+    """
+
 
 # Module logger — Phase B is where the "no diff produced" outcome (a top effectiveness
 # killer: the agent investigated and authored nothing) originates. Logging every
@@ -113,19 +124,34 @@ class Proposer:
         # fix's reproducing test is always a new file; ``git diff base_sha`` alone omits
         # untracked files, which silently dropped the test from every bug CR (and starved
         # the RED stage of the test to stage at base). ``git add -A`` then a diff of the
-        # index against base captures adds + modifications + deletions.
-        subprocess.run(
-            ["git", "-C", str(worktree), *_GIT_SAFE_CONFIG, *hook_off_args(worktree), "add", "-A"],
+        # index against base captures adds + modifications + deletions. A stage git refuses
+        # leaves the index without the change, so its diff would read as "no change".
+        staged = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(worktree),
+                *_GIT_SAFE_CONFIG,
+                *hook_off_args(worktree),
+                *STAGE_CONFIG,
+                "add",
+                "-A",
+            ],
             capture_output=True,
             **UTF8_TEXT,
         )
+        if staged.returncode != 0:
+            raise DiffCaptureError(
+                f"git add -A failed (rc={staged.returncode}): "
+                f"{redact_via_context((staged.stderr or '').strip())[:200]}"
+            )
         # EXCLUDE stray build/dependency artifacts the agent's tooling may drop in the
         # worktree (e.g. ``uv.lock`` from a ``uv`` invocation, ``.venv``, caches). They are
         # NEVER part of a legitimate code fix, and including them breaks the downstream
         # ``git apply`` onto the clone ("uv.lock: already exists in working directory" — the
         # observed committed=0 / failed-CR cause). Pathspec exclusions keep the
         # diff to real source changes (the fix + its reproducing test).
-        return subprocess.run(
+        diffed = subprocess.run(
             [
                 "git",
                 "-C",
@@ -171,7 +197,13 @@ class Proposer:
             # Strip GIT_DIFF_OPTS so the operator's `-u0` cannot cut the patch's context;
             # no --unified flag overrides that environment variable.
             env=payload_env(),
-        ).stdout
+        )
+        if diffed.returncode != 0:
+            raise DiffCaptureError(
+                f"git diff failed (rc={diffed.returncode}) for base {base_sha!r}: "
+                f"{redact_via_context((diffed.stderr or '').strip())[:200]}"
+            )
+        return diffed.stdout
 
     def propose_one(
         self, *, profile: TargetProfile, candidate: Candidate, base_sha: str, cycle: int, tier: str
@@ -241,7 +273,28 @@ class Proposer:
                 skip_reason=f"propose error: {type(e).__name__}: {e}",
                 skip_status=L.STATUS_ERROR,  # a REAL failure — record as error
             )
-        diff = self._capture_diff(wt, base_sha) if produced else ""
+        try:
+            diff = self._capture_diff(wt, base_sha) if produced else ""
+        except DiffCaptureError as e:
+            _log.info(
+                "proposer: ERROR | cand=%s target=%s tier=%s kind=%s err=%s",
+                cand_id,
+                candidate.target,
+                tier,
+                candidate.kind,
+                str(e)[:160],
+            )
+            return Proposal(
+                cand_id=cand_id,
+                candidate=candidate,
+                worktree=wt,
+                branch=branch,
+                description=candidate.signature,
+                tier=tier,
+                skipped=True,
+                skip_reason=f"diff capture error: {e}",
+                skip_status=L.STATUS_ERROR,
+            )
         has_diff = bool(produced and diff.strip())
         # Log the proposal outcome: a produced diff (with its size) advances to the gate;
         # "no diff produced" is the honest no-defect funnel exit that dominates rejections.

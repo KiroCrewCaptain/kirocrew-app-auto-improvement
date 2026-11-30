@@ -45,7 +45,13 @@ from .contracts import (
     Proposal,
     TargetProfile,
 )
-from .git_safety import GIT_SAFE_CONFIG, PATH_LIST_CONFIG, hook_off_args, require_pinned
+from .git_safety import (
+    GIT_SAFE_CONFIG,
+    PATH_LIST_CONFIG,
+    STAGE_CONFIG,
+    hook_off_args,
+    require_pinned,
+)
 
 redact_via_context = _host.need("platform.context", "redact_via_context")
 rmtree_force = _host.need("platform_compat", "rmtree_force")
@@ -73,13 +79,29 @@ def _git_argv(worktree: Path, *args: str) -> list[str]:
     return ["git", "-C", str(worktree), *_GIT_SAFE_CONFIG, *hook_off_args(worktree), *args]
 
 
+def _stage(worktree: Path) -> None:
+    """``git add -A`` in *worktree*, so the index holds every change, new files included.
+
+    Raises ``RuntimeError`` when git refuses the stage: the index would then not hold the
+    candidate's changes, and every change list and snapshot read from it would miss them.
+    """
+    done = subprocess.run(
+        _git_argv(worktree, *STAGE_CONFIG, "add", "-A"), capture_output=True, **UTF8_TEXT
+    )
+    if done.returncode != 0:
+        raise RuntimeError(
+            f"git add -A failed (rc={done.returncode}): "
+            f"{redact_via_context((done.stderr or '').strip())[:200]}"
+        )
+
+
 def _changed_paths(worktree: Path, base_sha: str) -> list[str]:
     # Stage first so NEW (untracked) files count — a bug fix's reproducing test is a new
     # file, and a bare ``git diff --name-only base`` omits untracked paths. We diff the
     # index (``--cached``) against base after ``git add -A`` so adds are included.
+    _stage(worktree)
     # ``--no-renames``: the RED base restores every listed path to base, and a detected
     # rename lists only its destination, so the renamed-away source would be missing there.
-    subprocess.run(_git_argv(worktree, "add", "-A"), capture_output=True, **UTF8_TEXT)
     r = subprocess.run(
         _git_argv(
             worktree, *PATH_LIST_CONFIG, "diff", "--cached", "--name-only", "--no-renames", base_sha
@@ -87,6 +109,11 @@ def _changed_paths(worktree: Path, base_sha: str) -> list[str]:
         capture_output=True,
         **UTF8_TEXT,
     )
+    if r.returncode != 0:
+        raise RuntimeError(
+            f"git diff failed (rc={r.returncode}) for base {base_sha!r}: "
+            f"{redact_via_context((r.stderr or '').strip())[:200]}"
+        )
     return [p for p in r.stdout.splitlines() if p.strip()]
 
 
@@ -100,7 +127,7 @@ def _changed_status_paths(worktree: Path, base_sha: str) -> list[tuple[str, str]
     ``--find-renames`` keeps a rename one ``R`` change whatever the operator's
     ``diff.renames`` says: read as ``D`` + ``A``, its destination would pass as an addition,
     which the scope and the added-test carve-out exempt."""
-    subprocess.run(_git_argv(worktree, "add", "-A"), capture_output=True, **UTF8_TEXT)
+    _stage(worktree)
     r = subprocess.run(
         _git_argv(
             worktree,
@@ -147,8 +174,9 @@ def _changed_status_paths(worktree: Path, base_sha: str) -> list[tuple[str, str]
 def _head_sha(worktree: Path) -> str:
     # The candidate's edit lives uncommitted in the worktree; for the same-sha
     # contract we record the base/HEAD sha the gate built against. We commit the
-    # worktree edit so the measured artifact has a stable sha.
-    subprocess.run(_git_argv(worktree, "add", "-A"), capture_output=True, **UTF8_TEXT)
+    # worktree edit so the measured artifact has a stable sha. A refused stage raises
+    # rather than committing a snapshot that lacks the edit.
+    _stage(worktree)
     c = subprocess.run(
         _git_argv(worktree, "commit", "-q", "-m", "candidate gate snapshot", "--allow-empty"),
         capture_output=True,
@@ -396,7 +424,12 @@ class Gate:
                 else:
                     dest.unlink(missing_ok=True)
             return base_tree / "src"
-        except Exception:  # noqa: BLE001 — never crash the gate on staging
+        except Exception as exc:  # noqa: BLE001 — never crash the gate on staging
+            _log.warning(
+                "gate: RED base not staged | cand=%s err=%s",
+                getattr(proposal, "cand_id", "?"),
+                str(exc)[:200],
+            )
             return wt / "src"
 
 

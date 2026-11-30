@@ -28,7 +28,13 @@ from typing import TYPE_CHECKING
 from . import pr_description as D
 from .contracts import Proposal
 from .driver_git import _full_head_id, _git
-from .git_safety import GIT_SAFE_CONFIG, PATH_LIST_CONFIG, hook_off_args, require_pinned
+from .git_safety import (
+    GIT_SAFE_CONFIG,
+    PATH_LIST_CONFIG,
+    STAGE_CONFIG,
+    hook_off_args,
+    require_pinned,
+)
 from .push_policy import normalize_branch
 
 redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
@@ -200,7 +206,13 @@ def _stage_winner(self: Driver, winner: Proposal) -> bool:
     if rc != 0:
         self.log.error("winner diff did not apply: %s", redact_log_via_context(err)[:200])
         return False
-    _git(["add", "-A"], self.clone)
+    staged = _git(["add", "-A"], self.clone, config=STAGE_CONFIG)
+    if staged.returncode != 0:
+        self.log.error(
+            "winner diff did not stage: %s", redact_log_via_context(staged.stderr or "")[:200]
+        )
+        self._discard_staged(f"a failed stage of {winner.cand_id}")
+        return False
     return True
 
 
@@ -466,7 +478,13 @@ def _stage_bug_winner(self: Driver, winner: Proposal) -> bool:
             redact_log_via_context(err)[:200],
         )
         return False
-    _git(["add", "-A"], self.clone)
+    staged = _git(["add", "-A"], self.clone, config=STAGE_CONFIG)
+    if staged.returncode != 0:
+        self.log.error(
+            "bug fix diff did not stage: %s", redact_log_via_context(staged.stderr or "")[:200]
+        )
+        self._discard_staged(f"a failed stage of {winner.cand_id}")
+        return False
     return True
 
 

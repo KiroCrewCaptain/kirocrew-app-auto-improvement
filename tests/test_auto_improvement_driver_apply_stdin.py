@@ -49,8 +49,11 @@ def test_apply_stdin_is_the_diffs_exact_bytes(tmp_path, monkeypatch, stage):
             err = err.encode()  # a run without text mode answers in bytes
         return subprocess.CompletedProcess(argv, rc, err[:0], err)
 
+    def git_succeeds(args, *_rest, **_kwargs):
+        return subprocess.CompletedProcess(args, 0, "", "")
+
     # Patched through the driver facade, which mirrors both names onto driver_commit.
-    monkeypatch.setattr(drv, "_git", lambda *a, **k: None)
+    monkeypatch.setattr(drv, "_git", git_succeeds)
     monkeypatch.setattr(drv, "subprocess", SimpleNamespace(run=fake_run))
 
     getattr(driver_commit, stage)(_driver(tmp_path), SimpleNamespace(diff=DIFF))
