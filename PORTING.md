@@ -110,6 +110,13 @@ the run retired as unsafe stays where its log line points, an explicit `--data-d
 keeps its data, and a partial removal prints the path left (`spine/dry_run_root.py`,
 `spine/driver.py`, `tests/test_ai_spine_driver_coverage_cycle.py`).
 
+kirodotdev/KiroCrew#42447 is ported with its tests: on Windows the setup clone writes
+`core.longpaths=true` into the new repository's own config, so a tracked path past 260
+characters checks out; a failed checkout reports git's `fatal:` line instead of the
+recovery hint that follows it; and the clone error is bounded at 500 characters, so a long
+tracked path fits (`backend/clone_setup.py`, `tests/test_clone_setup_windows_longpaths.py`,
+`tests/test_clone_setup_git_failure_detail.py`).
+
 Paths with a line number below refer to the snapshot commit. A **gap** is something the
 built-in gets from Kiro Crew that an external app has no public way to get yet;
 closing one is a Kiro Crew change (a generic, app-agnostic App Kit seam), not a
