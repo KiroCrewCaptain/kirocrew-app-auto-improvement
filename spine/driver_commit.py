@@ -179,6 +179,40 @@ def _discard_staged(self: Driver, why: str) -> None:
             self.log.warning("could not remove %s left by %s: %s", rel, why, exc)
 
 
+def _remove_files_the_patch_created(clone: Path, patch: str, log, why: str) -> None:
+    """Remove the files *patch* created in *clone* that the index does not hold.
+
+    The winner is applied with a plain ``git apply``, which writes the working tree only, so
+    after a refused ``add -A`` the files the patch created are untracked: ``reset --hard``
+    keeps them, :func:`_discard_staged` (which reads the index) does not see them, and the
+    next candidate's ``add -A`` would take them in. ``git apply`` refuses to create a path
+    that exists, so a path the patch writes (``--numstat``) that the index does not hold is
+    one it created. Both lists are read with ``-z`` and surrogateescape, so every name
+    compares byte for byte.
+    """
+    listed = subprocess.run(
+        _apply_argv(clone, ["--numstat", "-z"]),
+        input=patch.encode("utf-8", errors="surrogateescape"),
+        capture_output=True,
+    )
+    tracked = subprocess.run(
+        ["git", "-C", str(clone), *GIT_SAFE_CONFIG, *hook_off_args(clone), "ls-files", "-z"],
+        capture_output=True,
+    )
+    if listed.returncode != 0 or tracked.returncode != 0:
+        log.error("could not list the files the patch created after %s", why)
+        return
+    known = set(tracked.stdout.decode("utf-8", errors="surrogateescape").split("\0"))
+    for record in listed.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        rel = record.split("\t", 2)[-1]
+        if not rel or rel in known:
+            continue
+        try:
+            (clone / rel).unlink(missing_ok=True)
+        except OSError as exc:  # a directory or a permission problem — log, continue
+            log.warning("could not remove %s left by %s: %s", rel, why, exc)
+
+
 def _stage_winner(self: Driver, winner: Proposal) -> bool:
     """Apply the winner's diff to the working branch and stage it. Returns False when
     the diff does not apply (the caller records an error and does not draft).
@@ -208,7 +242,9 @@ def _stage_winner(self: Driver, winner: Proposal) -> bool:
         self.log.error(
             "winner diff did not stage: %s", redact_log_via_context(staged.stderr or "")[:200]
         )
-        self._discard_staged(f"a failed stage of {winner.cand_id}")
+        why = f"a failed stage of {winner.cand_id}"
+        self._discard_staged(why)
+        _remove_files_the_patch_created(self.clone, winner.diff, self.log, why)
         return False
     return True
 
@@ -480,7 +516,9 @@ def _stage_bug_winner(self: Driver, winner: Proposal) -> bool:
         self.log.error(
             "bug fix diff did not stage: %s", redact_log_via_context(staged.stderr or "")[:200]
         )
-        self._discard_staged(f"a failed stage of {winner.cand_id}")
+        why = f"a failed stage of {winner.cand_id}"
+        self._discard_staged(why)
+        _remove_files_the_patch_created(self.clone, winner.diff, self.log, why)
         return False
     return True
 

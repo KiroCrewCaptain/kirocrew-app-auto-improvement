@@ -328,6 +328,38 @@ def test_a_winner_commits_when_the_clone_holds_an_untracked_lf_file(tmp_path, mo
     assert "tests/test_repro.py" in tree
 
 
+@pytest.mark.parametrize("track", ["perf", "bug"])
+def test_a_refused_stage_removes_the_files_the_winner_created(tmp_path, monkeypatch, track):
+    # The winner is applied to the working tree only, so after a refused stage its new test is
+    # in no index: the reset and the index-based cleanup left it, and the next candidate's
+    # `add -A` took it in.
+    from auto_improvement.spine.driver import Driver
+
+    up, base = _repo(tmp_path)
+    payload = _clean_payload(tmp_path, up, base)
+    clone = tmp_path / "clone"
+    _g(tmp_path, "clone", "-q", str(up), str(clone))
+    _g(clone, "checkout", "-qb", "work")
+    _write(clone / "notes.txt", "the operator's own untracked file\n")
+    _operator(monkeypatch, tmp_path, {})
+    _lock_index(clone)
+    _unredacted(monkeypatch, driver_commit)
+    driver = object.__new__(Driver)
+    driver.clone = clone  # type: ignore[attr-defined]
+    driver.branch = "work"  # type: ignore[attr-defined]
+    driver.log = logging.getLogger("test.line_endings")  # type: ignore[attr-defined]
+    winner = SimpleNamespace(diff=payload, cand_id="c1")
+
+    if track == "perf":
+        staged = driver._stage_winner(winner)
+    else:
+        staged = driver._stage_bug_winner(winner)
+
+    assert staged is False
+    assert not (clone / "tests" / "test_repro.py").exists()
+    assert (clone / "notes.txt").exists()
+
+
 def test_the_dry_run_commits_its_stub_base_under_safecrlf(tmp_path, monkeypatch):
     # Unpinned, the stub's own LF files are refused and the dry run carries on with no base.
     from auto_improvement.spine import driver as D
