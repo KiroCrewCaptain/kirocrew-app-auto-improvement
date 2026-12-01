@@ -138,7 +138,10 @@ change here.
   (`displayName`, `description`, `tags`, `highlights`, `useCases`, `configuration`).
   `tests/test_manifest_contract.py` compares them with the built-in's manifest
   (`tests/fixtures/builtin-app.json`), because adoption refuses a manifest that
-  widens a grant or forces the app off.
+  widens a grant or forces the app off. `permissions.members` (App Kit level 31: the
+  app's own Bots, created, run through `ctx.turns` and retired, never anyone else's)
+  is declared by the built-in too, so adoption sees no widening; the Scout and
+  Engineer move onto `ctx.members` in their own change.
 - `agents/*.json` and `skills/*/SKILL.md`, byte for byte, so the materialized agent
   names (`auto-improvement-discovery`, `-pr-author`, `-scout`, `-engineer`) and skill
   names (`ai-discover`, `metric-design`) are the built-in's.
