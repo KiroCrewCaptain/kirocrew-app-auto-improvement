@@ -373,10 +373,15 @@ def _pin(git_dir_owner: Path | str) -> str:
                         refusing harmless calls while still failing closed on a real repo.
 
     Raises :class:`GitSafetyError` if a gitdir EXISTS but the pin cannot be safely written (a
-    symlink swap on any component, an unwritable ``info``). Link-checks every component and
+    symlink swap on any component, an unwritable ``info``), or if the metadata that names the
+    gitdir (a linked worktree's ``.git`` file, its ``gitdir`` backpointer or ``commondir``)
+    cannot be read. Link-checks every component and
     atomically replaces ``attributes`` so symlinks/hardlinks are never written through.
     """
-    gitdir = _resolve_gitdir(git_dir_owner)  # may raise GitSafetyError on a linked `.git`
+    try:
+        gitdir = _resolve_gitdir(git_dir_owner)  # may raise GitSafetyError on a linked `.git`
+    except (OSError, ValueError) as exc:
+        raise GitSafetyError(f"cannot read the git metadata under {git_dir_owner}: {exc}") from exc
     if gitdir is None:
         return "no-repo"
     try:
@@ -388,7 +393,7 @@ def _pin(git_dir_owner: Path | str) -> str:
         if (
             target.is_file()
             and target.lstat().st_nlink == 1
-            and target.read_text(encoding="utf-8") == _ATTRIBUTES_PIN
+            and target.read_bytes() == _ATTRIBUTES_PIN.encode("utf-8")
         ):
             return "pinned"
         # Replace the directory entry atomically rather than truncating it in
@@ -423,7 +428,8 @@ def require_pinned(cwd: Path | str) -> None:
     written (symlink swap, unwritable ``info``) — running git there undefended is exactly the
     sandbox escape the pin prevents. A path with NO gitdir is allowed through: there is no
     repo-local config or in-tree ``.gitattributes`` to bind a driver, so no attribute-execution
-    surface exists to defend (a pre-clone probe must not be refused).
+    surface exists to defend (a pre-clone probe must not be refused). Metadata that names the
+    gitdir but cannot be read is refused too, since whether a gitdir exists is then unknown.
 
     Also refuses a tree holding an initialized NESTED repo (a gitlink) whose own config
     declares a driver: ``add``/``status``/``diff`` start a child git there, the pin above is
@@ -473,7 +479,7 @@ def _index_may_hold_gitlink(cwd: Path) -> bool:
         if any(gitdir.glob("sharedindex.*")):
             return True
         data = _read_regular_bounded(gitdir / "index")
-    except OSError:
+    except (OSError, ValueError):
         return True
     return data is None or _GITLINK_MODE_BYTES in data
 
