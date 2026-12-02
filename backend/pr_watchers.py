@@ -1337,6 +1337,10 @@ class PRWatcherRegistry:
                     )
                     st.unexported_work = True
                     isolated = False
+                except Exception:
+                    # Any other failure here keeps the clone too: it may hold the only copy.
+                    st.unexported_work = True
+                    raise
         # An isolation breach or an unverifiable tree is terminal and OUTRANKS a runner
         # fault: a tree we can neither verify nor trust must stop getting turns, even when
         # the pass that ran in it also faulted.
