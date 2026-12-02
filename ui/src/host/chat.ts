@@ -85,7 +85,8 @@ const seedWire: SendWire = async (payload, signal) => {
     return await request('/api/chat?ws=1', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: payload.message, slot: payload.slot }),
+      // No person typed the seed, so it goes out as context.
+      body: JSON.stringify({ message: payload.message, slot: payload.slot, launch_origin: 'software' }),
       signal,
     })
   } catch (e) {

@@ -2111,7 +2111,8 @@ var seedWire = async (payload, signal) => {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
 				message: payload.message,
-				slot: payload.slot
+				slot: payload.slot,
+				launch_origin: "software"
 			}),
 			signal
 		});

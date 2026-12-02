@@ -5,7 +5,8 @@
  *   client sent, through the host's scoped transport, and a refusal comes back as an
  *   `ApiError` carrying the status and the backend's own sentence.
  * - A slot is "gone" only on a 404 status.
- * - The seed's wire resolves a refused send as a refusal the receipt reads.
+ * - The seed's wire marks the seed as written by software (`launch_origin`), so the
+ *   host sends it as context, and resolves a refused send as a refusal the receipt reads.
  * - Every catalog key the page uses exists in English, every locale carries the same
  *   keys, and a locale falls back to English.
  * - The host's `Select` is used when present, a native `<select>` otherwise.
@@ -97,11 +98,11 @@ describe('the chat endpoints go through the scoped transport', () => {
     expect(isMissingSlotError(new Error('HTTP 404'))).toBe(true)
   })
 
-  it('posts the seed to /api/chat and reads a refused send as `refused` with its reason', async () => {
+  it('posts the seed to /api/chat as context and reads a refused send as `refused` with its reason', async () => {
     const seen = recordTransport(() => json({ error: 'slot is stopping' }, 409))
     const receipt = await sendSeed('hello', 'slot-1')
     expect(seen[0].path).toBe('/api/chat?ws=1')
-    expect(JSON.parse(String(seen[0].init?.body))).toEqual({ message: 'hello', slot: 'slot-1' })
+    expect(JSON.parse(String(seen[0].init?.body))).toEqual({ message: 'hello', slot: 'slot-1', launch_origin: 'software' })
     expect(receipt).toMatchObject({ status: 'refused', reason: 'slot is stopping' })
   })
 
