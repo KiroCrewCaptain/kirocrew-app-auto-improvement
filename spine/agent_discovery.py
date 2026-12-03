@@ -440,14 +440,16 @@ def _normalize_surface(
     file_field = str(raw.get("file") or raw.get("path") or "").strip()
     if not file_field:
         return None
-    # Relativize to the clone (the agent may answer with an absolute path).
+    # Relativize to the clone (the agent may answer with an absolute path). Use the
+    # forward-slash form, as ``git diff --name-only`` (the scope) and the ledger key do;
+    # str() of a Windows path gives ``src\a.py`` and misses both (KiroCrew#42336).
     rel = file_field
     try:
         if Path(file_field).is_absolute():
-            rel = str(Path(file_field).relative_to(Path(clone)))
+            rel = Path(file_field).relative_to(Path(clone)).as_posix()
     except ValueError:
         rel = Path(file_field).name
-    rel = rel.lstrip("./")
+    rel = rel.replace("\\", "/").lstrip("./")
     # Reject paths that don't exist in the clone — a fabricated surface can't be reproduced
     # and would burn a cycle as an un-collectible RED.
     if not (Path(clone) / rel).is_file():

@@ -19,7 +19,7 @@ findings are trusted:
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 
 import pytest
 
@@ -294,8 +294,30 @@ class TestNormalizeSurface:
 
     def test_an_absolute_path_inside_the_clone_is_relativized(self, clone) -> None:
         out = self._norm({"file": str(clone / "src" / "pkg" / "mod.py")}, clone)
-        # Relativized with the native separator, so compare as paths.
-        assert out is not None and Path(out["file"]) == Path("src/pkg/mod.py")
+        # Forward slashes on every host, as git diff --name-only and the ledger key use.
+        assert out is not None and out["file"] == "src/pkg/mod.py"
+
+    @pytest.mark.parametrize("given", ["absolute", "src\\pkg\\mod.py"])
+    def test_a_windows_path_matches_the_scope_and_the_ledger_key(
+        self, clone, given, monkeypatch
+    ) -> None:
+        # kirodotdev/KiroCrew#42336. Simulate Windows on any host: relative_to's
+        # result renders with backslashes, as str() of a WindowsPath does.
+        from auto_improvement.spine.ledger import fingerprint
+
+        real_relative_to = PurePath.relative_to
+        monkeypatch.setattr(
+            ad.Path,
+            "relative_to",
+            lambda self, other: PureWindowsPath(real_relative_to(self, other)),
+        )
+        file_field = str(clone / "src" / "pkg" / "mod.py") if given == "absolute" else given
+        out = self._norm({"file": file_field, "symbol": "f"}, clone, scope={"src/pkg/mod.py"})
+        assert out is not None
+        assert (out["file"], out["target"]) == ("src/pkg/mod.py", "src/pkg/mod.py::f")
+        assert fingerprint(kind="bug", target=out["target"]) == fingerprint(
+            kind="bug", target="src/pkg/mod.py::f"
+        )
 
     def test_an_absolute_path_outside_the_clone_is_not_trusted(self, clone, tmp_path) -> None:
         # Reduced to its basename, which is not a file at the clone root.
