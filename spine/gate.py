@@ -320,7 +320,9 @@ class Gate:
         # test_invalid — the reason no bug CR was ever produced.
         _head_sha(proposal.worktree)
         cand_src = proposal.worktree / "src"
-        base_src = self._stage_test_only_base(proposal, base_sha)
+        base_src = self._stage_test_only_base(
+            proposal, base_sha, language=getattr(profile, "language", None)
+        )
         try:
             return self.bug_gate.run(
                 runner=runner,
@@ -337,7 +339,9 @@ class Gate:
 
                 rmtree_force(base_src.parent)
 
-    def _stage_test_only_base(self, proposal: Proposal, base_sha: str) -> Path:
+    def _stage_test_only_base(
+        self, proposal: Proposal, base_sha: str, *, language=None
+    ) -> Path:
         """Build the RED base tree: the base source (bug still present) + ONLY the
         reproducing test file(s) the candidate added. Returns the base tree's ``src`` dir.
 
@@ -365,7 +369,14 @@ class Gate:
         try:
             changed = _changed_paths(wt, base_sha)
 
+            # A profile that declares its language also says what a test file is. Go keeps
+            # ``foo_test.go`` beside ``foo.go``, which the Python shapes below never match:
+            # the new test would be "reverted" to base, i.e. deleted, and RED could not run.
+            lang_is_test = getattr(language, "is_test_path", None)
+
             def _is_test(p: str) -> bool:
+                if callable(lang_is_test) and lang_is_test(p):
+                    return True
                 return (
                     "/test/" in f"/{p}"
                     or "/tests/" in f"/{p}"
