@@ -1766,9 +1766,9 @@ function activityLine(a) {
 	})();
 	return time ? `${time}  ${body}` : body;
 }
-async function postJson(path, body) {
+async function postJson(path, body, method = "POST") {
 	try {
-		return await sendJson("POST", `${API}${path}`, body ?? {});
+		return await sendJson(method, `${API}${path}`, body ?? {});
 	} catch (err) {
 		const data = refusalBody(err);
 		if (err instanceof ApiError && data?.error) return data;
@@ -1812,8 +1812,14 @@ function SetupPanel({ config }) {
 		clone.mutate(u);
 	};
 	const saveConfig = useMutation({
-		mutationFn: (patch) => sendJson("PUT", `${API}/config`, patch).catch((err) => refusalBody(err)),
-		onSuccess: () => qc.invalidateQueries({ queryKey: ["auto-improvement-config"] })
+		mutationFn: (patch) => postJson("/config", patch, "PUT"),
+		onSuccess: (r) => {
+			if (r?.error) setBranch(configBranch);
+		},
+		onError: () => {
+			setBranch(configBranch);
+		},
+		onSettled: () => qc.invalidateQueries({ queryKey: ["auto-improvement-config"] })
 	});
 	const directCommit = Boolean(config?.directCommit);
 	const { data: run } = useQuery({
@@ -1920,6 +1926,7 @@ function SetupPanel({ config }) {
 				})
 			]
 		}) : null,
+		configured ? /* @__PURE__ */ jsx(ErrorNotice, { message: saveConfig.data?.error || saveConfig.error?.message }) : null,
 		configured ? /* @__PURE__ */ jsxs("div", {
 			className: "mt-4 flex items-center gap-3 border-t border-border pt-3",
 			children: [running ? /* @__PURE__ */ jsxs(Btn, {
