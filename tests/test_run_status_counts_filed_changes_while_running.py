@@ -35,18 +35,6 @@ class _Stats:
     cost_usd = 0.0
 
 
-@pytest.fixture(autouse=True)
-def _isolated_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from auto_improvement.backend import store
-
-    data = tmp_path / "data"
-    scratch = tmp_path / "scratch"
-    data.mkdir()
-    scratch.mkdir()
-    monkeypatch.setattr(store, "data_dir", lambda: data)
-    monkeypatch.setattr(store, "scratch_dir", lambda: scratch)
-
-
 def _filed(fp: str) -> dict[str, Any]:
     return {"cr_filed": {"fp": fp, "cr": f"https://example.invalid/o/r/pull/{fp}", "kind": "bug"}}
 
