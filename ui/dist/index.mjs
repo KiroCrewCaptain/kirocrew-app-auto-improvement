@@ -1955,6 +1955,7 @@ function SetupPanel({ config }) {
 				}) : run?.status === "error" ? run?.error || i18nT("autoImprovement.runError") : i18nT("autoImprovement.idleStatus")
 			})]
 		}) : null,
+		configured ? /* @__PURE__ */ jsx(ErrorNotice, { message: startRun.data?.error || startRun.error?.message }) : null,
 		running && run?.activity && run.activity.length > 0 ? /* @__PURE__ */ jsx("div", {
 			className: "mt-3 max-h-40 overflow-auto rounded border border-border bg-card p-2 font-mono text-[11px] text-muted",
 			children: run.activity.slice(-30).map((item, i) => /* @__PURE__ */ jsx("div", {
