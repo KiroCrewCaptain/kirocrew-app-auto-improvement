@@ -853,6 +853,7 @@ _SITES: dict[str, tuple[str, ...]] = {
     "spine/gate.py:_changed_paths": ('"-z"', 'split("\\0")', "--no-renames"),
     "spine/gate.py:_changed_status_paths": ('"-z"', 'split("\\0")', "--find-renames"),
     "spine/proposer.py:Proposer._capture_diff": ("payload_env()",),
+    "spine/proposer.py:Proposer.sweep_killed_run": (),  # porcelain paths ignore core.quotePath
     "spine/scope.py:scoped_relpaths": ('"-z"', 'split("\\0")'),
 }
 

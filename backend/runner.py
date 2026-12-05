@@ -360,6 +360,51 @@ def _left_by_this_process(record: dict[str, Any]) -> bool:
     )
 
 
+def _a_run_thread_is_alive() -> bool:
+    """Whether a run's worker thread is alive in this process, under any supervisor.
+
+    A run's thread outlives an app disable or update: the unload re-imports this module with an
+    empty `_LIVE_RUNS`, so that run's in-flight record alone reads as one a restart cut off. The
+    prefix is the thread name `start()` gives a run (`auto-improvement-<run_id>`).
+    """
+    return any(t.name.startswith("auto-improvement-run-") for t in threading.enumerate())
+
+
+def _sweepable_clone(config: dict[str, Any]) -> Path | None:
+    """The clone a new run may clear a killed run's worktrees from, or ``None``.
+
+    Only the clone setup-clone recorded in ``config["clone"]`` (a key only that setup path
+    writes), and only while it still sits directly in the scratch folder where setup-clone
+    puts it: a repository anywhere else is the person's. And none while an earlier run's
+    thread is alive in this process or any workspace's in-flight record names a writer that
+    may still be alive, because a run that is still stopping owns its worktrees. Called
+    before this run's own thread and in-flight record exist.
+    """
+    recorded = str(config.get("clone") or "").strip()
+    if not recorded:
+        return None
+    clone = Path(recorded).resolve()
+    if clone.parent != store.scratch_path().resolve():
+        return None
+    if _a_run_thread_is_alive():
+        logger.info(
+            "%s: an earlier run's thread is still live; its worktrees are kept", store.APP_NAME
+        )
+        return None
+    for path in (store.data_dir() / "repos").glob(f"*/results/{TERMINAL_RECORD_NAME}"):
+        record = store.read_json(path, None)
+        if not (isinstance(record, dict) and record.get("in_flight") is True):
+            continue
+        if _in_flight_writer_alive(record) is not False:
+            logger.info(
+                "%s: run %s may still be live; its worktrees are kept",
+                store.APP_NAME,
+                record.get("run_id") or "?",
+            )
+            return None
+    return clone
+
+
 def _as_count(value: Any) -> int:
     """A non-negative counter read back off disk, or ``0``.
 
@@ -859,6 +904,7 @@ class RunSupervisor:
             direct_commit=_as_bool(config.get("directCommit"), False)
             and bool(str(config.get("branch") or "").strip()),
             candidate_admission=candidate_admission,
+            own_clone=_sweepable_clone(config),
         )
 
     def _in_flight(self) -> bool:

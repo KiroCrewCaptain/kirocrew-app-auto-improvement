@@ -860,6 +860,17 @@ class TestBuildDriver:
         assert driver.kwargs["on_progress"] == sup._on_progress
         assert driver.kwargs["agent_runner"] is None  # offline: unconfined credentials
 
+    def test_only_the_recorded_clone_in_the_scratch_folder_is_handed_over_to_sweep(
+        self, sup: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(R, "_a_run_thread_is_alive", lambda: False)  # another test's run
+        elsewhere = self._locked(sup, self._config(tmp_path), _profile(tmp_path / "clone"))
+        clone = R.store.scratch_path() / "owner--repo"
+        clone.mkdir(parents=True)
+        recorded = self._locked(sup, {"clone": str(clone), "branch": "feat/x"}, _profile(clone))
+        assert elsewhere.kwargs["own_clone"] is None
+        assert recorded.kwargs["own_clone"] == clone.resolve()
+
     def test_build_driver_holds_the_clone_lock(
         self, sup: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
