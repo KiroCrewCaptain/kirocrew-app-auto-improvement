@@ -1127,6 +1127,80 @@ class TestRunCutOffByARestart:
         assert after["run_id"] not in R._LIVE_RUNS
 
 
+class TestWhichCloneANewRunMaySweep:
+    """``_sweepable_clone``: only the recorded clone in the scratch folder, and only while no
+    run that may still be live owns worktrees in it."""
+
+    @staticmethod
+    def _a_run_that_is_still_stopping(
+        supervisor: R.RunSupervisor, config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> threading.Event:
+        """Start a run, ask it to stop, and leave it running until the event is set."""
+        release = threading.Event()
+
+        class _StillInItsAgentPass:
+            def run(self, **_kw: Any) -> Any:
+                release.wait(timeout=30.0)
+                return _FakeStats()
+
+            def request_stop(self) -> None:
+                """The stop lands between candidates, so this run keeps going for now."""
+
+        monkeypatch.setattr(supervisor, "_build_driver", lambda _cfg: _StillInItsAgentPass())
+        monkeypatch.setattr(R, "STOP_JOIN_TIMEOUT_S", 0.01)
+        supervisor.start(config)
+        assert supervisor.stop()["status"] == R.STATUS_STOPPING
+        return release
+
+    def test_the_recorded_clone_in_the_scratch_folder_is_sweepable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(R, "_a_run_thread_is_alive", lambda: False)  # another test's run
+        clone = store.scratch_path() / "owner--repo"
+        clone.mkdir(parents=True)
+        assert R._sweepable_clone({"clone": str(clone)}) == clone.resolve()
+
+    def test_a_clone_the_person_pointed_at_directly_is_not(self, tmp_path: Path) -> None:
+        mine = tmp_path / "home" / "my-project"
+        mine.mkdir(parents=True)
+        assert R._sweepable_clone({"clone": str(mine)}) is None
+        assert R._sweepable_clone({}) is None
+
+    def test_no_clone_is_sweepable_while_a_prior_run_is_still_stopping(
+        self, supervisor: R.RunSupervisor, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        clone = store.scratch_path() / "owner--repo"
+        clone.mkdir(parents=True)
+        config = {"clone": str(clone)}
+        release = self._a_run_that_is_still_stopping(supervisor, config, monkeypatch)
+        try:
+            stopping = R._sweepable_clone(config)
+        finally:
+            release.set()
+            _join(supervisor)
+
+        assert stopping is None
+
+    def test_a_stopping_run_still_counts_after_the_app_is_reloaded(
+        self, supervisor: R.RunSupervisor, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A disable or update re-imports this module: `_LIVE_RUNS` is empty again and the
+        new supervisor rewrites the old run's record as interrupted, while its thread runs on."""
+        clone = store.scratch_path() / "owner--repo"
+        clone.mkdir(parents=True)
+        config = {"clone": str(clone)}
+        release = self._a_run_that_is_still_stopping(supervisor, config, monkeypatch)
+        try:
+            monkeypatch.setattr(R, "_LIVE_RUNS", R._LiveRuns())
+            R._terminal_record_path().unlink()
+            after_reload = R._sweepable_clone(config)
+        finally:
+            release.set()
+            _join(supervisor)
+
+        assert after_reload is None
+
+
 class TestASpawnFailureKeepsTheSupervisorUntilItIsRecorded:
     """``start()`` records a spawn failure before it releases the supervisor.
 
