@@ -98,9 +98,9 @@ export function activityLine(a: ActivityItem): string {
   return time ? `${time}  ${body}` : body
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
+async function postJson<T>(path: string, body: unknown, method = 'POST'): Promise<T> {
   try {
-    return await sendJson<T>('POST', `${API}${path}`, body ?? {})
+    return await sendJson<T>(method, `${API}${path}`, body ?? {})
   } catch (err) {
     // Read the body even on a non-2xx: the backend returns a structured
     // {error: ...} that the user needs to see, not a bare status code.
@@ -165,8 +165,17 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
   // this cannot be used to retarget the repository.
   const saveConfig = useMutation({
     mutationFn: (patch: Record<string, unknown>) =>
-      sendJson<Record<string, unknown>>('PUT', `${API}/config`, patch).catch((err) => refusalBody(err)),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['auto-improvement-config'] }),
+      postJson<{ error?: string }>('/config', patch, 'PUT'),
+    // A refused write (the run-in-progress 409) leaves the stored config as it was, so the
+    // picker goes back to it; `configBranch` did not change, so the effect above will not.
+    onSuccess: (r) => {
+      if (r?.error) setBranch(configBranch)
+    },
+    onError: () => {
+      setBranch(configBranch)
+    },
+    // A failed request may still have been applied, so every outcome rereads the config.
+    onSettled: () => qc.invalidateQueries({ queryKey: ['auto-improvement-config'] }),
   })
 
   const directCommit = Boolean(config?.directCommit)
@@ -286,6 +295,10 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
             </span>
           </label>
         </div>
+      ) : null}
+
+      {configured ? (
+        <ErrorNotice message={saveConfig.data?.error || saveConfig.error?.message} />
       ) : null}
 
       {/* Step 3 — run control */}
