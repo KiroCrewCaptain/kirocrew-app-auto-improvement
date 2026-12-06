@@ -45,8 +45,10 @@ describe('SetupPanel while a run is stopping', () => {
 
   it.each(['stopped', 'idle', 'done'])('offers Run once the run is %s', async (status) => {
     installRun({ status })
-    renderWithProviders(<SetupPanel config={CONFIGURED} />)
-    expect(await screen.findByRole('button', { name: RUN })).toBeInTheDocument()
+    const { queryClient } = renderWithProviders(<SetupPanel config={CONFIGURED} />)
+    // The first render has no run yet and offers Run either way, so wait for the fetched status.
+    await waitFor(() => expect(queryClient.getQueryData(['auto-improvement-run'])).toEqual({ status }))
+    expect(screen.getByRole('button', { name: RUN })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: STOP })).toBeNull()
   })
 
