@@ -194,8 +194,9 @@ class RunState:
     #: That is a DIFFERENT live process -- the gateway, when this one is the stdio MCP server, or
     #: an old gateway still alive during an overlapping restart -- or, only where one process
     #: builds more than one supervisor, a run another supervisor of this process started (see
-    #: :data:`_LIVE_RUNS`). A record naming this process with no such run behind it is never this
-    #: state: it reads as interrupted. The owner holds the run's thread, so
+    #: :data:`_LIVE_RUNS`), the one an app update's re-import builds included (see
+    #: :func:`_a_run_thread_is_alive`). A record naming this process with no such run behind it
+    #: is never this state: it reads as interrupted. The owner holds the run's thread, so
     #: :meth:`RunSupervisor.status` does not apply its "no thread behind it" guard to this state,
     #: and re-reads the record instead of serving it from memory: the answer then follows the run
     #: to its terminal record, or to the interrupted error once the writer is gone. A run this
@@ -287,7 +288,11 @@ class _LiveRuns:
     and :func:`pid_identity_alive` calls that writer alive. A fresh import is the one thing an
     exec guarantees (``safety_override._IMAGE_TOKEN`` relies on the same fact), so this registry
     is empty in the new image: a record naming this process whose run is not here has no thread
-    behind it. Counted, because two supervisors of one process can mint the same id in one second.
+    behind it, unless an app update emptied it instead. That re-import keeps the image and the
+    run's thread, so :func:`_in_flight_writer_alive` also asks :func:`_a_run_thread_is_alive`
+    for the record's run: this registry covers the window before the thread starts, the thread
+    the time after a re-import. Counted, because two supervisors of one process can mint the
+    same id in one second.
     """
 
     def __init__(self) -> None:
@@ -322,10 +327,11 @@ def _in_flight_writer_alive(record: dict[str, Any]) -> bool | None:
 
     ``False`` when nothing is behind the run any more, which is a run a restart cut off: the
     writer is confirmed gone -- its PID names no process, or names a later one -- or the record
-    names THIS process but no run of this process image wrote it, as after an in-place restart
-    (see :class:`_LiveRuns`). ``True`` while the run is live elsewhere: a reader in another
-    process (the stdio MCP server reads this same file) is looking at that process's run, or a
-    second supervisor of this process at a run the first started. ``None`` when nothing here can
+    names THIS process but no run of this process image wrote it and no thread of that run is
+    alive, as after an in-place restart (see :class:`_LiveRuns`). ``True`` while the run is live
+    elsewhere: a reader in another process (the stdio MCP server reads this same file) is looking
+    at that process's run, or a second supervisor of this process at a run the first started,
+    the one an app update's re-import builds included. ``None`` when nothing here can
     tell: the PID belongs to another PID domain (another host sharing the data home, a replaced
     container), or the record names no writer this module would have written. The judgement of
     another process is :func:`pid_identity_alive`, the one
@@ -340,7 +346,8 @@ def _in_flight_writer_alive(record: dict[str, Any]) -> bool | None:
         return None
     alive = pid_identity_alive(pid, domain, start)
     if alive and pid == os.getpid():
-        return str(record.get("run_id") or "") in _LIVE_RUNS
+        run_id = str(record.get("run_id") or "")
+        return run_id in _LIVE_RUNS or _a_run_thread_is_alive(run_id)
     return alive
 
 
@@ -360,13 +367,18 @@ def _left_by_this_process(record: dict[str, Any]) -> bool:
     )
 
 
-def _a_run_thread_is_alive() -> bool:
+def _a_run_thread_is_alive(run_id: str | None = None) -> bool:
     """Whether a run's worker thread is alive in this process, under any supervisor.
 
     A run's thread outlives an app disable or update: the unload re-imports this module with an
     empty `_LIVE_RUNS`, so that run's in-flight record alone reads as one a restart cut off. The
-    prefix is the thread name `start()` gives a run (`auto-improvement-<run_id>`).
+    prefix is the thread name `start()` gives a run (`auto-improvement-<run_id>`). With
+    ``run_id``, only the thread of that run counts.
     """
+    if run_id is not None:
+        # shortcut: a run id is `run-<second>`, so a run started in the same second as the one a
+        # record names shares its thread name; upgrade if run ids ever stop being unique per second.
+        return any(t.name == f"auto-improvement-{run_id}" for t in threading.enumerate())
     return any(t.name.startswith("auto-improvement-run-") for t in threading.enumerate())
 
 
@@ -932,10 +944,19 @@ class RunSupervisor:
         requests could both pass and two workers would mutate the same clone and overwrite
         each other's ``RunState``. Verified directly: an unstarted thread reports not-alive.
         Raised by the GPT review.
+
+        Also any run or calibration thread of this process: one of an earlier load of this
+        module (an app update re-imports it) is behind no ``_thread`` of this supervisor but
+        still owns the clone and the ruler.
         """
         if self._reserved:
             return True
-        return self._thread is not None and self._thread.is_alive()
+        if self._thread is not None and self._thread.is_alive():
+            return True
+        return any(
+            t.name.startswith(("auto-improvement-run-", "auto-improvement-cal-"))
+            for t in threading.enumerate()
+        )
 
     def _stop_check(self) -> bool:
         with self._lock:

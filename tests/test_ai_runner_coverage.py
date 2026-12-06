@@ -1004,7 +1004,11 @@ class TestStart:
                 return False
 
         monkeypatch.setattr(
-            R, "threading", SimpleNamespace(Thread=_UnstartableThread, Lock=threading.Lock)
+            R,
+            "threading",
+            SimpleNamespace(
+                Thread=_UnstartableThread, Lock=threading.Lock, enumerate=threading.enumerate
+            ),
         )
         monkeypatch.setattr(sup, "_build_driver", lambda config: FakeDriver())
         with pytest.raises(RuntimeError, match="can't start new thread"):
