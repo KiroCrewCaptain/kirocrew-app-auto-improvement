@@ -1025,6 +1025,19 @@ def test_resolve_factory_falls_back_to_the_configured_provider(monkeypatch):
     assert runner._resolve_factory() is made  # cached on the instance
 
 
+def test_resolve_factory_uses_the_loader_factory_when_the_config_method_is_gone(monkeypatch):
+    made = object()
+    monkeypatch.setattr(R, "KiroCrewConfig", SimpleNamespace(load=lambda: SimpleNamespace()))
+
+    def _require(module, name):
+        assert (module, name) == ("config.loader", "build_provider_factory")
+        return lambda _cfg: made
+
+    monkeypatch.setattr(R._host, "require", _require)
+    assert R.SessionAgentRunner()._resolve_factory() is made
+    assert R.SessionAgentRunner.available() is True
+
+
 def test_session_runner_emit_activity_is_a_noop_without_a_sink():
     R.SessionAgentRunner()._emit_activity({"kind": "text"})  # must not raise
 
