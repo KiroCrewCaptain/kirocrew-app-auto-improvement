@@ -1,0 +1,58 @@
+// A run that was asked to stop keeps the clone until its current candidate ends, and the
+// backend refuses a new run, a config write and a clone meanwhile. The panel must not
+// present that state as an idle one with a Run button.
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { screen, waitFor } from '@testing-library/react'
+
+import { renderWithProviders } from './helpers'
+import { i18nT } from '../src/i18n'
+import SetupPanel from '../src/SetupPanel'
+
+const CONFIGURED = { clone: { path: '/srv/u/clone' }, target_display: 'owner/repo', branch: 'main', directCommit: false }
+const RUN = i18nT('autoImprovement.runBtn')
+const STOP = i18nT('autoImprovement.stopBtn')
+const IDLE = i18nT('autoImprovement.idleStatus')
+
+function installRun(run: Record<string, unknown>) {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input).replace('/api/apps/auto-improvement', '')
+    const body = path === '/branches' ? { branches: ['main'] } : path === '/run' ? run : { ok: true }
+    return new Response(JSON.stringify(body), { status: 200 })
+  }))
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+/** The poll interval the panel's run query picks once it has read `status`. */
+async function pollIntervalFor(status: string) {
+  installRun({ status })
+  const { client, unmount } = renderWithProviders(<SetupPanel config={CONFIGURED} />)
+  const query = client.getQueryCache().find({ queryKey: ['auto-improvement-run'] })!
+  await waitFor(() => expect(query.state.data).toEqual({ status }))
+  const interval = query.options.refetchInterval
+  unmount()
+  return typeof interval === 'function' ? interval(query) : interval
+}
+
+describe('SetupPanel while a run is stopping', () => {
+  it('does not offer Run or say idle while the run is still stopping', async () => {
+    installRun({ status: 'stopping', cycle: 2, kept: 0, drafted: 1 })
+    renderWithProviders(<SetupPanel config={CONFIGURED} />)
+    expect(await screen.findByRole('button', { name: STOP })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: RUN })).toBeNull()
+    expect(screen.queryByText(IDLE)).toBeNull()
+  })
+
+  it.each(['stopped', 'idle', 'done'])('offers Run once the run is %s', async (status) => {
+    installRun({ status })
+    renderWithProviders(<SetupPanel config={CONFIGURED} />)
+    expect(await screen.findByRole('button', { name: RUN })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: STOP })).toBeNull()
+  })
+
+  it('polls a stopping run as often as a running one', async () => {
+    const running = await pollIntervalFor('running')
+    expect(await pollIntervalFor('stopping')).toBe(running)
+    expect(await pollIntervalFor('stopped')).not.toBe(running)
+  })
+})

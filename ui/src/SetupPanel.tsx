@@ -110,6 +110,10 @@ async function postJson<T>(path: string, body: unknown, method = 'POST'): Promis
   }
 }
 
+/** A run owns the clone while it works and while it winds down after a Stop: the backend
+ *  refuses a new run, a clone and a config write in both (`_ACTIVE_RUN_STATUSES`). */
+const isActive = (status?: string) => status === 'running' || status === 'stopping'
+
 export default function SetupPanel({ config }: { config?: Record<string, unknown> }) {
   const ime = useImeGuard()
   const qc = useQueryClient()
@@ -188,9 +192,9 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
   const { data: run } = useQuery({
     queryKey: ['auto-improvement-run'],
     queryFn: () => getJson<RunStatus>(`${API}/run`),
-    refetchInterval: (q) => (q.state.data?.status === 'running' ? 3000 : 15000),
+    refetchInterval: (q) => (isActive(q.state.data?.status) ? 3000 : 15000),
   })
-  const running = run?.status === 'running'
+  const running = isActive(run?.status)
 
   const startRun = useMutation({
     mutationFn: () => postJson<RunStatus>('/run', {}),
