@@ -2,7 +2,7 @@
 // backend refuses a new run, a config write and a clone meanwhile. The panel must not
 // present that state as an idle one with a Run button.
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 
 import { renderWithProviders } from './helpers'
 import { i18nT } from '../src/i18n'
@@ -12,6 +12,8 @@ const CONFIGURED = { clone: { path: '/srv/u/clone' }, target_display: 'owner/rep
 const RUN = i18nT('autoImprovement.runBtn')
 const STOP = i18nT('autoImprovement.stopBtn')
 const IDLE = i18nT('autoImprovement.idleStatus')
+const STOPPING = i18nT('autoImprovement.stoppingBtn')
+const STOPPING_LINE = i18nT('autoImprovement.stoppingStatus')
 
 function installRun(run: Record<string, unknown>) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -38,9 +40,30 @@ describe('SetupPanel while a run is stopping', () => {
   it('does not offer Run or say idle while the run is still stopping', async () => {
     installRun({ status: 'stopping', cycle: 2, kept: 0, drafted: 1 })
     renderWithProviders(<SetupPanel config={CONFIGURED} />)
-    expect(await screen.findByRole('button', { name: STOP })).toBeInTheDocument()
+    // Marked aria-disabled, not disabled, so a keyboard user keeps focus on it.
+    const button = await screen.findByRole('button', { name: STOPPING })
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).toBeEnabled()
+    expect(screen.getByRole('status')).toHaveTextContent(STOPPING_LINE)
     expect(screen.queryByRole('button', { name: RUN })).toBeNull()
     expect(screen.queryByText(IDLE)).toBeNull()
+  })
+
+  it('sends no second stop when the Stopping button is pressed', async () => {
+    installRun({ status: 'stopping', cycle: 2, kept: 0, drafted: 1 })
+    renderWithProviders(<SetupPanel config={CONFIGURED} />)
+    const button = await screen.findByRole('button', { name: STOPPING })
+    // A stop request is sent from a mutation, after the click's own task; act flushes it.
+    await act(async () => { fireEvent.click(button) })
+    const posts = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')
+    expect(posts).toEqual([])
+  })
+
+  it('keeps a live Stop for a run that is still running', async () => {
+    installRun({ status: 'running', cycle: 2, kept: 0, drafted: 1 })
+    renderWithProviders(<SetupPanel config={CONFIGURED} />)
+    expect(await screen.findByRole('button', { name: STOP })).toBeEnabled()
+    expect(screen.queryByText(STOPPING_LINE)).toBeNull()
   })
 
   it.each(['stopped', 'idle', 'done'])('offers Run once the run is %s', async (status) => {
