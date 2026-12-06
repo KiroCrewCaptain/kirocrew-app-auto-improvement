@@ -88,6 +88,16 @@ redact_via_context = _host.need("platform.context", "redact_via_context")
 SIGKILL = _host.need("platform_compat", "SIGKILL")
 kill_process_tree = _host.need("platform_compat", "kill_process_tree")
 popen_limited = _host.need("sandbox", "popen_limited")
+
+
+def _make_provider_factory(cfg):
+    """Build the host provider factory across the config API move."""
+    method = getattr(cfg, "create_provider_factory", None)
+    if method is not None:
+        return method()
+    return _host.require("config.loader", "build_provider_factory")(cfg)
+
+
 sandboxed_spawn_argv = _host.need("sandbox", "sandboxed_spawn_argv")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
@@ -713,7 +723,7 @@ class SessionAgentRunner:
         self._total_cost_usd = 0.0
         self._stop_check = stop_check
         self._on_activity = on_activity if callable(on_activity) else None
-        # The Kiro Crew provider factory (``cfg.create_provider_factory()``). Injectable for
+        # The host provider factory. Injectable for
         # tests; resolved lazily from config when None so importing this module never loads
         # the whole config/provider stack.
         self._provider_factory = provider_factory
@@ -730,7 +740,7 @@ class SessionAgentRunner:
         try:
 
             cfg = KiroCrewConfig.load()
-            return cfg.create_provider_factory() is not None
+            return _make_provider_factory(cfg) is not None
         except Exception:  # noqa: BLE001 — any failure → not available, caller falls back
             # Do NOT discard this. ``create_provider_factory`` has a single method-level
             # return and cannot yield None, so False is reachable ONLY from this handler —
@@ -798,7 +808,7 @@ class SessionAgentRunner:
             return self._provider_factory
 
         cfg = KiroCrewConfig.load()
-        self._provider_factory = cfg.create_provider_factory()
+        self._provider_factory = _make_provider_factory(cfg)
         return self._provider_factory
 
     def _allows_tool(self, event: object, tool: str, allowed: list[str] | None) -> bool:
