@@ -111,7 +111,8 @@ async function postJson<T>(path: string, body: unknown, method = 'POST'): Promis
 }
 
 /** A run owns the clone while it works and while it winds down after a Stop: the backend
- *  refuses a new run, a clone and a config write in both (`_ACTIVE_RUN_STATUSES`). */
+ *  refuses a new run, a clone and a config write in both. Its `_ACTIVE_RUN_STATUSES` also
+ *  holds `calibrating`, which this page neither starts nor shows. */
 const isActive = (status?: string) => status === 'running' || status === 'stopping'
 
 export default function SetupPanel({ config }: { config?: Record<string, unknown> }) {
@@ -316,13 +317,12 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
       {configured ? (
         <div className="mt-4 flex items-center gap-3 border-t border-border pt-3">
           {running ? (
-            // aria-disabled, not disabled, while stopping: a disabled button drops the
-            // focus of the keyboard user who just pressed it, for the whole wind-down.
+            // aria-disabled, not disabled, while the stop is sent and the run winds down:
+            // a disabled button drops the focus of the keyboard user who just pressed it.
             <Btn
               danger
-              onClick={() => { if (!stopping) stopRun.mutate() }}
-              disabled={stopRun.isPending}
-              aria-disabled={stopping || undefined}
+              onClick={() => { if (!stopping && !stopRun.isPending) stopRun.mutate() }}
+              aria-disabled={stopping || stopRun.isPending || undefined}
               className="aria-disabled:opacity-60 aria-disabled:cursor-default"
             >
               <Square className="lucide-inline" size={14} />{' '}
@@ -343,10 +343,15 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
                   drafted: run?.drafted ?? 0,
                 })
               : run?.status === 'error'
-                ? run?.error || i18nT('autoImprovement.runError')
+                ? null
                 : i18nT('autoImprovement.idleStatus')}
           </span>
         </div>
+      ) : null}
+      {/* No hand-off: the repository URL typed above is unsaved, and "Ask the
+          agent" unmounts this panel and discards it. */}
+      {configured && run?.status === 'error' ? (
+        <ErrorNotice message={run?.error || i18nT('autoImprovement.runError')} />
       ) : null}
       {/* No hand-off: the repository URL typed above is unsaved, and "Ask the
           agent" unmounts this panel and discards it. A refused start answers

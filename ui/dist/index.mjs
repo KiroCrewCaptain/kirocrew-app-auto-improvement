@@ -1800,7 +1800,8 @@ async function postJson(path, body, method = "POST") {
 	}
 }
 /** A run owns the clone while it works and while it winds down after a Stop: the backend
-*  refuses a new run, a clone and a config write in both (`_ACTIVE_RUN_STATUSES`). */
+*  refuses a new run, a clone and a config write in both. Its `_ACTIVE_RUN_STATUSES` also
+*  holds `calibrating`, which this page neither starts nor shows. */
 var isActive = (status) => status === "running" || status === "stopping";
 function SetupPanel({ config }) {
 	const ime = useImeGuard();
@@ -1961,10 +1962,9 @@ function SetupPanel({ config }) {
 			children: [running ? /* @__PURE__ */ jsxs(Btn, {
 				danger: true,
 				onClick: () => {
-					if (!stopping) stopRun.mutate();
+					if (!stopping && !stopRun.isPending) stopRun.mutate();
 				},
-				disabled: stopRun.isPending,
-				"aria-disabled": stopping || void 0,
+				"aria-disabled": stopping || stopRun.isPending || void 0,
 				className: "aria-disabled:opacity-60 aria-disabled:cursor-default",
 				children: [
 					/* @__PURE__ */ jsx(Square, {
@@ -1993,9 +1993,10 @@ function SetupPanel({ config }) {
 					cycle: run?.cycle ?? 0,
 					kept: run?.kept ?? 0,
 					drafted: run?.drafted ?? 0
-				}) : run?.status === "error" ? run?.error || i18nT("autoImprovement.runError") : i18nT("autoImprovement.idleStatus")
+				}) : run?.status === "error" ? null : i18nT("autoImprovement.idleStatus")
 			})]
 		}) : null,
+		configured && run?.status === "error" ? /* @__PURE__ */ jsx(ErrorNotice, { message: run?.error || i18nT("autoImprovement.runError") }) : null,
 		configured ? /* @__PURE__ */ jsx(ErrorNotice, { message: startRun.data?.error || startRun.error?.message }) : null,
 		running && run?.activity && run.activity.length > 0 ? /* @__PURE__ */ jsx("div", {
 			className: "mt-3 max-h-40 overflow-auto rounded border border-border bg-card p-2 font-mono text-[11px] text-muted",
