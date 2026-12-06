@@ -84,6 +84,8 @@ describe('Discuss buttons report a chat that could not be started', () => {
     await screen.findByText(/p95 latency/)
     fireEvent.click(screen.getByRole('button', { name: 'Discuss the ruler' }))
     expect(await screen.findByText(/chat is unavailable right now/)).toBeTruthy()
+    // The notice names the action that failed, not only the host's raw reason.
+    expect(screen.getByText('Could not start a new session')).toBeTruthy()
   })
 
   it('shows the reason beside a pull request whose discussion cannot start', async () => {
@@ -159,6 +161,8 @@ describe('Discuss buttons report a chat that could not be started', () => {
     await screen.findByText(/p95 latency/)
     fireEvent.click(screen.getByRole('button', { name: 'Discuss the ruler' }))
     expect(await screen.findByText(/host is busy/)).toBeTruthy()
+    // The refused turn's message already opens with the failed action, so it is said once.
+    expect(screen.getAllByText(/Could not start a new session/)).toHaveLength(1)
     expect(chat.deleteSlot).toHaveBeenCalledWith('slot-1')
   })
 

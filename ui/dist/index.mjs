@@ -2742,6 +2742,13 @@ function statusVariant(status) {
 	if (status === "discarded_noise" || status === "no_defect") return "warn";
 	return "muted";
 }
+/** The notice's title for a Discuss that could not start its chat. Left out when the
+*  message already opens with it (a refused first turn reads "Could not start a new
+*  session (reason)"), so the notice never says it twice. */
+function startFailureTitle(message) {
+	const title = i18nT("pages.chatPage.could_not_start_a_new_session");
+	return message?.startsWith(title) ? void 0 : title;
+}
 function PrRow({ finding, repo }) {
 	const url = prUrlOf(finding);
 	const { openSession, busy, error: sessionError } = useAgentSession();
@@ -2837,6 +2844,7 @@ function PrRow({ finding, repo }) {
 					})]
 				}), /* @__PURE__ */ jsx(ErrorNotice, {
 					variant: "inline",
+					title: startFailureTitle(sessionError?.message),
 					message: sessionError?.message
 				})]
 			})
@@ -2964,7 +2972,10 @@ function AutoImprovementPage() {
 					className: "text-[13px] text-muted",
 					children: i18nT("autoImprovement.rulerNotReady")
 				}),
-				errorFor?.kind === "ruler" ? /* @__PURE__ */ jsx(ErrorNotice, { message: sessionError?.message }) : null
+				errorFor?.kind === "ruler" ? /* @__PURE__ */ jsx(ErrorNotice, {
+					title: startFailureTitle(sessionError?.message),
+					message: sessionError?.message
+				}) : null
 			] }),
 			/* @__PURE__ */ jsxs(Card, { children: [/* @__PURE__ */ jsxs(CardTitle, {
 				className: "flex items-center gap-2",
@@ -3136,7 +3147,10 @@ function AutoImprovementPage() {
 								className: "text-[12px] text-warn",
 								children: commitFinding.error?.message || i18nT("autoImprovement.commitFailed")
 							}) : null,
-							errorFor?.kind === "finding" && errorFor.id === f.fp ? /* @__PURE__ */ jsx(ErrorNotice, { message: sessionError?.message }) : null,
+							errorFor?.kind === "finding" && errorFor.id === f.fp ? /* @__PURE__ */ jsx(ErrorNotice, {
+								title: startFailureTitle(sessionError?.message),
+								message: sessionError?.message
+							}) : null,
 							expanded === f.fp ? /* @__PURE__ */ jsx(FindingDetail, { fp: f.fp }) : null
 						]
 					}, f.fp))
