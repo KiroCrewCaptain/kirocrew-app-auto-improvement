@@ -1811,13 +1811,14 @@ function SetupPanel({ config }) {
 		cloning.current = true;
 		clone.mutate(u);
 	};
+	const storedBranch = () => String(qc.getQueryData(["auto-improvement-config"])?.branch || "");
 	const saveConfig = useMutation({
 		mutationFn: (patch) => postJson("/config", patch, "PUT"),
 		onSuccess: (r) => {
-			if (r?.error) setBranch(configBranch);
+			if (r?.error) setBranch(storedBranch());
 		},
 		onError: () => {
-			setBranch(configBranch);
+			setBranch(storedBranch());
 		},
 		onSettled: () => qc.invalidateQueries({ queryKey: ["auto-improvement-config"] })
 	});
