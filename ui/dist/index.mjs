@@ -2737,7 +2737,7 @@ function statusVariant(status) {
 }
 function PrRow({ finding, repo }) {
 	const url = prUrlOf(finding);
-	const { openSession, busy } = useAgentSession();
+	const { openSession, busy, error: sessionError } = useAgentSession();
 	const { data, refetch, isFetching } = useQuery({
 		queryKey: ["auto-improvement-pr", url],
 		queryFn: () => getJson(`${API}${prStatusQuery(url)}`),
@@ -2805,9 +2805,9 @@ function PrRow({ finding, repo }) {
 					children: data.verdictReason
 				}) : null]
 			}),
-			/* @__PURE__ */ jsx("td", {
+			/* @__PURE__ */ jsxs("td", {
 				className: "py-2 align-top",
-				children: /* @__PURE__ */ jsxs("div", {
+				children: [/* @__PURE__ */ jsxs("div", {
 					className: "flex items-center gap-1",
 					children: [/* @__PURE__ */ jsx(Clickable, {
 						onClick: () => refetch(),
@@ -2828,13 +2828,17 @@ function PrRow({ finding, repo }) {
 							size: 14
 						})
 					})]
-				})
+				}), /* @__PURE__ */ jsx(ErrorNotice, {
+					variant: "inline",
+					message: sessionError?.message
+				})]
 			})
 		]
 	});
 }
 function AutoImprovementPage() {
-	const { openSession } = useAgentSession();
+	const { openSession, error: sessionError } = useAgentSession();
+	const [discussed, setDiscussed] = useState(null);
 	const [expanded, setExpanded] = useState(null);
 	const { data: config } = useQuery({
 		queryKey: ["auto-improvement-config"],
@@ -2875,18 +2879,21 @@ function AutoImprovementPage() {
 			qc.invalidateQueries({ queryKey: ["auto-improvement-finding"] });
 		}
 	});
-	const discussRuler = () => openSession({
-		kind: "ruler",
-		id: "current",
-		repo,
-		title: i18nT("autoImprovement.rulerSessionTitle"),
-		prompt: rulerPrompt({
-			status: ruler?.status || "uncalibrated",
-			primary: ruler?.primary?.label || ruler?.primary?.name,
-			noiseBand: ruler?.noiseBand?.value !== void 0 ? `${ruler.noiseBand.value}${ruler.noiseBand.unit || ""}` : void 0,
-			canary: ruler?.canary?.result
-		})
-	});
+	const discussRuler = () => {
+		setDiscussed("ruler");
+		return openSession({
+			kind: "ruler",
+			id: "current",
+			repo,
+			title: i18nT("autoImprovement.rulerSessionTitle"),
+			prompt: rulerPrompt({
+				status: ruler?.status || "uncalibrated",
+				primary: ruler?.primary?.label || ruler?.primary?.name,
+				noiseBand: ruler?.noiseBand?.value !== void 0 ? `${ruler.noiseBand.value}${ruler.noiseBand.unit || ""}` : void 0,
+				canary: ruler?.canary?.result
+			})
+		});
+	};
 	return /* @__PURE__ */ jsxs("div", {
 		className: "mx-auto flex w-full max-w-[1100px] flex-col gap-4 p-4",
 		children: [
@@ -2927,31 +2934,35 @@ function AutoImprovementPage() {
 					})
 				]
 			}),
-			/* @__PURE__ */ jsxs(Card, { children: [/* @__PURE__ */ jsxs("div", {
-				className: "flex items-center justify-between gap-2",
-				children: [/* @__PURE__ */ jsxs(CardTitle, {
-					className: "flex items-center gap-2",
-					children: [/* @__PURE__ */ jsx(Ruler, {
-						className: "lucide-inline",
-						size: 15
-					}), i18nT("autoImprovement.rulerHeading")]
-				}), /* @__PURE__ */ jsx(Clickable, {
-					onClick: discussRuler,
-					"aria-label": i18nT("autoImprovement.discussRuler"),
-					title: i18nT("autoImprovement.discussRuler"),
-					className: "rounded p-1 hover:bg-accent/20",
-					children: /* @__PURE__ */ jsx(MessageSquare, {
-						className: "lucide-inline",
-						size: 14
-					})
-				})]
-			}), calibrated ? /* @__PURE__ */ jsxs("p", {
-				className: "text-[13px] text-muted",
-				children: [ruler?.primary?.label || ruler?.primary?.name || i18nT("autoImprovement.rulerReady"), ruler?.noiseBand?.value !== void 0 ? ` · ${i18nT("autoImprovement.band")} ${ruler.noiseBand.value}${ruler.noiseBand.unit || ""}` : ""]
-			}) : /* @__PURE__ */ jsx("p", {
-				className: "text-[13px] text-muted",
-				children: i18nT("autoImprovement.rulerNotReady")
-			})] }),
+			/* @__PURE__ */ jsxs(Card, { children: [
+				/* @__PURE__ */ jsxs("div", {
+					className: "flex items-center justify-between gap-2",
+					children: [/* @__PURE__ */ jsxs(CardTitle, {
+						className: "flex items-center gap-2",
+						children: [/* @__PURE__ */ jsx(Ruler, {
+							className: "lucide-inline",
+							size: 15
+						}), i18nT("autoImprovement.rulerHeading")]
+					}), /* @__PURE__ */ jsx(Clickable, {
+						onClick: discussRuler,
+						"aria-label": i18nT("autoImprovement.discussRuler"),
+						title: i18nT("autoImprovement.discussRuler"),
+						className: "rounded p-1 hover:bg-accent/20",
+						children: /* @__PURE__ */ jsx(MessageSquare, {
+							className: "lucide-inline",
+							size: 14
+						})
+					})]
+				}),
+				calibrated ? /* @__PURE__ */ jsxs("p", {
+					className: "text-[13px] text-muted",
+					children: [ruler?.primary?.label || ruler?.primary?.name || i18nT("autoImprovement.rulerReady"), ruler?.noiseBand?.value !== void 0 ? ` · ${i18nT("autoImprovement.band")} ${ruler.noiseBand.value}${ruler.noiseBand.unit || ""}` : ""]
+				}) : /* @__PURE__ */ jsx("p", {
+					className: "text-[13px] text-muted",
+					children: i18nT("autoImprovement.rulerNotReady")
+				}),
+				discussed === "ruler" ? /* @__PURE__ */ jsx(ErrorNotice, { message: sessionError?.message }) : null
+			] }),
 			/* @__PURE__ */ jsxs(Card, { children: [/* @__PURE__ */ jsxs(CardTitle, {
 				className: "flex items-center gap-2",
 				children: [/* @__PURE__ */ jsx(GitPullRequest, {
@@ -3093,20 +3104,23 @@ function AutoImprovementPage() {
 											})]
 										}) : null,
 										/* @__PURE__ */ jsx(Clickable, {
-											onClick: () => openSession({
-												kind: "finding",
-												id: f.fp,
-												repo,
-												title: `${i18nT("autoImprovement.findingTitlePrefix")} ${truncate(f.target, 32)}`,
-												prompt: findingPrompt({
-													fingerprint: f.fp,
-													kind: f.kind,
-													target: f.target,
-													status: f.status,
-													note: f.note,
-													pr: prUrlOf(f) || void 0
-												})
-											}),
+											onClick: () => {
+												setDiscussed(f.fp);
+												openSession({
+													kind: "finding",
+													id: f.fp,
+													repo,
+													title: `${i18nT("autoImprovement.findingTitlePrefix")} ${truncate(f.target, 32)}`,
+													prompt: findingPrompt({
+														fingerprint: f.fp,
+														kind: f.kind,
+														target: f.target,
+														status: f.status,
+														note: f.note,
+														pr: prUrlOf(f) || void 0
+													})
+												});
+											},
 											"aria-label": i18nT("autoImprovement.discussFinding"),
 											title: i18nT("autoImprovement.discussFinding"),
 											className: "rounded p-1 hover:bg-accent/20",
@@ -3122,6 +3136,7 @@ function AutoImprovementPage() {
 								className: "text-[12px] text-warn",
 								children: commitFinding.error?.message || i18nT("autoImprovement.commitFailed")
 							}) : null,
+							discussed === f.fp ? /* @__PURE__ */ jsx(ErrorNotice, { message: sessionError?.message }) : null,
 							expanded === f.fp ? /* @__PURE__ */ jsx(FindingDetail, { fp: f.fp }) : null
 						]
 					}, f.fp))

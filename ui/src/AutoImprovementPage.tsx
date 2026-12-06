@@ -29,7 +29,7 @@ import {
   Ruler,
 } from 'lucide-react'
 
-import { Badge, Card, CardTitle, Clickable, StatCard } from '@kirocrew/app-sdk/ui'
+import { Badge, Card, CardTitle, Clickable, ErrorNotice, StatCard } from '@kirocrew/app-sdk/ui'
 
 import { API, ApiError, getJson, refusalBody, sendJson } from './api'
 import { i18nT } from './i18n'
@@ -193,7 +193,7 @@ function statusVariant(status: string): 'ok' | 'err' | 'warn' | 'muted' {
 
 function PrRow({ finding, repo }: { finding: Finding; repo: string }) {
   const url = prUrlOf(finding)
-  const { openSession, busy } = useAgentSession()
+  const { openSession, busy, error: sessionError } = useAgentSession()
   // Only poll a row that actually has a pull request; a queued finding has
   // nothing to fetch and would burn a request per refresh interval.
   const { data, refetch, isFetching } = useQuery({
@@ -271,13 +271,18 @@ function PrRow({ finding, repo }: { finding: Finding; repo: string }) {
             <MessageSquare className={`lucide-inline ${busy ? 'opacity-50' : ''}`} size={14} />
           </Clickable>
         </div>
+        <ErrorNotice variant="inline" message={sessionError?.message} />
       </td>
     </tr>
   )
 }
 
 export default function AutoImprovementPage() {
-  const { openSession } = useAgentSession()
+  const { openSession, error: sessionError } = useAgentSession()
+  // What the last Discuss on this page was for: 'ruler' or a finding's fingerprint.
+  // The ruler and the findings share one session hook, so its error is shown only
+  // beside the button that was pressed, not at a ruler card the person never touched.
+  const [discussed, setDiscussed] = useState<string | null>(null)
   // Fingerprint of the finding whose evidence panel is open, or null. One at a
   // time: each panel fetches its own detail, and the interesting comparison is
   // between a finding and the code, not between two findings.
@@ -342,8 +347,9 @@ export default function AutoImprovementPage() {
     },
   })
 
-  const discussRuler = () =>
-    openSession({
+  const discussRuler = () => {
+    setDiscussed('ruler')
+    return openSession({
       kind: 'ruler',
       id: 'current',
       repo,
@@ -358,6 +364,7 @@ export default function AutoImprovementPage() {
         canary: ruler?.canary?.result,
       }),
     })
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-4 p-4">
@@ -405,6 +412,7 @@ export default function AutoImprovementPage() {
         ) : (
           <p className="text-[13px] text-muted">{i18nT('autoImprovement.rulerNotReady')}</p>
         )}
+        {discussed === 'ruler' ? <ErrorNotice message={sessionError?.message} /> : null}
       </Card>
 
       <Card>
@@ -551,7 +559,8 @@ export default function AutoImprovementPage() {
                       </Clickable>
                     ) : null}
                     <Clickable
-                      onClick={() =>
+                      onClick={() => {
+                        setDiscussed(f.fp)
                         openSession({
                           kind: 'finding',
                           id: f.fp,
@@ -566,7 +575,7 @@ export default function AutoImprovementPage() {
                             pr: prUrlOf(f) || undefined,
                           }),
                         })
-                      }
+                      }}
                       aria-label={i18nT('autoImprovement.discussFinding')}
                       title={i18nT('autoImprovement.discussFinding')}
                       className="rounded p-1 hover:bg-accent/20"
@@ -586,6 +595,7 @@ export default function AutoImprovementPage() {
                       i18nT('autoImprovement.commitFailed')}
                   </p>
                 ) : null}
+                {discussed === f.fp ? <ErrorNotice message={sessionError?.message} /> : null}
                 {expanded === f.fp ? <FindingDetail fp={f.fp} /> : null}
               </li>
             ))}
