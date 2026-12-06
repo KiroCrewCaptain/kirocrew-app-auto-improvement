@@ -855,6 +855,8 @@ _SITES: dict[str, tuple[str, ...]] = {
     "spine/proposer.py:Proposer._capture_diff": ("payload_env()",),
     "spine/proposer.py:Proposer.sweep_killed_run": (),  # porcelain paths ignore core.quotePath
     "spine/scope.py:scoped_relpaths": ('"-z"', 'split("\\0")'),
+    # ``gofmt -l``, not git: it lists unformatted files and no git setting reaches it.
+    "profiles/go_repo/profile.py:GoBugRunner._lint_findings": (),
 }
 
 #: The helpers the discovery sites and test adoption read their lists through.

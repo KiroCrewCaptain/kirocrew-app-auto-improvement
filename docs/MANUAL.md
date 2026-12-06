@@ -168,6 +168,43 @@ because its RED→GREEN regression gate is the verdict and it has no noise band.
 > default strict canary a perf run that uses it halts; it is usable only together with
 > `canaryAdvisory: true`.
 
+### Go repositories
+
+A clone with a `go.mod` at its root and no Python project file (`pyproject.toml`,
+`setup.py`, `setup.cfg`, `pytest.ini`, `tox.ini`) runs on the **Go profile**. Set
+`"profile": "go-repo"` (or `"github-repo"`) to choose by hand. The Go profile replaces
+every Python-shaped part; the clone, the draft PR/MR and the safety model are the same.
+
+| Part | Go profile |
+|---|---|
+| Gate | `go build ./...`, `go vet`, `go test` over `goTestPackages` (default `./...`) |
+| Bug track test | a new `bug_<slug>_test.go` beside the code, run with `go test -run` |
+| Lint (T1) | `golangci-lint` when installed, else `go vet`; `gofmt -l` always |
+| Off-limits | every `*_test.go`, `test/`, `testdata/`, `vendor/`, `go.mod`, `go.sum`, CI and build files |
+| Ruler | geomean `ns/op` of a benchmark set, as a percent change |
+| Noise band | `max(2σ, noiseFloorPct)` over A/A pairs of the untouched base |
+| Canary | the benchmark built with inlining off (`-gcflags=all=-l`) vs on |
+| Guardrails | the benchmark still passes; `allocs/op` grows less than 1 % |
+| Reward-hack guards | every base benchmark still reports; the test count does not drop |
+
+The perf track needs a benchmark. Name it in `config.json` (hand-edited, like
+`benchmarkCommand`; each value is checked before it reaches `go`):
+
+```json
+{
+  "track": "perf",
+  "goBenchPackage": "./internal/modules/sdui/adapters/httpapi",
+  "goBenchPattern": "^BenchmarkHomeEncode$",
+  "goBenchTime": "1s",
+  "noiseFloorPct": 1.0
+}
+```
+
+Pick a benchmark that does no I/O: a benchmark that waits on a network or a database
+measures the network. The canary is a lower bound, like the Python one: it proves the
+ruler sees a win the size of turning the inliner off, and the band is what bounds the
+smallest win a run will keep.
+
 ---
 
 ## 4. Run a loop

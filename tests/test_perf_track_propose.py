@@ -175,7 +175,13 @@ class TestProposerDispatch:
 
         bug = inspect.signature(author_bug_fix).parameters
         perf = inspect.signature(author_perf_fix).parameters
-        assert set(bug) == set(perf) == {"runner", "candidate", "worktree", "test_cmd_hint"}
+        assert set(bug) == set(perf) == {
+            "runner",
+            "candidate",
+            "worktree",
+            "test_cmd_hint",
+            "language",
+        }
 
     def test_track_constants_are_distinct(self) -> None:
         assert TRACK_PERF != TRACK_BUG

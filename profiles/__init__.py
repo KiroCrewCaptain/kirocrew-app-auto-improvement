@@ -20,7 +20,7 @@ __all__ = ["PROFILE_IDS", "build_profile"]
 #: Selectable profile ids (config key ``profile``). ``github-repo`` is the reference
 #: implementation and the default; an unknown id falls back to it rather than raising,
 #: because a stale config value should not brick the Start button.
-PROFILE_IDS = ("github-repo",)
+PROFILE_IDS = ("github-repo", "go-repo")
 
 #: The hosts that mean "GitHub", for the whole app (intake, transport rewrites,
 #: provider dispatch). Every other host the app accepts is a GitLab.
@@ -116,7 +116,28 @@ def build_profile(config: dict[str, Any]) -> Any:
 
     Raises :class:`ValueError` when no repository is configured — a user-fixable setup
     problem the supervisor turns into a 409, not a crash.
+
+    Which profile: the config's ``profile`` id when it names one in
+    :data:`PROFILE_IDS`; otherwise ``go-repo`` when the clone has a root ``go.mod`` and
+    no Python project file; otherwise the ``github-repo`` reference profile.
     """
+    from pathlib import Path
+
+    cfg = config or {}
+    chosen = str(cfg.get("profile") or "").strip()
+    if chosen not in PROFILE_IDS:
+        chosen = ""
+    if not chosen:
+        clone = str(cfg.get("clone") or "").strip()
+        if clone:
+            from .go_repo.profile import looks_like_go
+
+            if looks_like_go(Path(clone)):
+                chosen = "go-repo"
+    if chosen == "go-repo":
+        from .go_repo.profile import build_profile as _build_go_repo
+
+        return _build_go_repo(cfg)
     from .github_repo.profile import build_profile as _build_github_repo
 
-    return _build_github_repo(config or {})
+    return _build_github_repo(cfg)

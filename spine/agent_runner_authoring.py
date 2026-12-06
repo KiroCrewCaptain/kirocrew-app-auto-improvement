@@ -91,9 +91,14 @@ def author_bug_fix(
     candidate,
     worktree: Path,
     test_cmd_hint: str | None = None,
+    language: Any = None,
 ) -> bool:
     """Drive the agent to author a bug fix (reproducing test + minimal source edit) in
-    ``worktree``. Returns True iff the agent left a real diff. Mirrors the original
+    ``worktree``.
+
+    ``language`` is the profile's :class:`~.language.SourceLanguage`. When it carries its
+    own ``repro_test_block`` / ``lint_block`` those replace the Python wording for where
+    the test goes and how to lint; omitted, the prompt is the Python one, unchanged. Returns True iff the agent left a real diff. Mirrors the original
     framework's ``implement()`` prompt shape (05_*.md §1.3: the agent writes the RED
     test + the fix; the spine's RED→GREEN gate then verifies the boolean transition).
 
@@ -106,6 +111,11 @@ def author_bug_fix(
     ~20-minute environment hunt seen in practice — the agent should NOT rediscover
     which interpreter has the deps / why a plugin won't load; the gate already knows.
     """
+    # Imported here, not at module scope: this module's top-level names are mirrored by
+    # the ``agent_runner`` facade, and the language types are not its to serve.
+    from .language import PYTHON
+
+    lang = language if language is not None else PYTHON
     tdir = _repro_test_dir(worktree)
     rt = getattr(candidate, "reproducing_test", None)
     test_hint = ""
@@ -125,6 +135,51 @@ def author_bug_fix(
             f"  {test_cmd_hint}\n"
             "Replace <test_path> with the test file (or file::case) you are running.\n"
         )
+    # Where the reproducing test goes and what keeps it valid on the base tree. The Python
+    # wording below is the original prompt; a profile for another language supplies its own.
+    if lang.repro_test_block is not None:
+        test_block = lang.repro_test_block(Path(worktree))
+    else:
+        test_block = (
+            f"     NAME THE TEST FILE ``{tdir}/test_bug_<short_slug>.py`` (it MUST start with "
+            f"``{tdir}/test_bug_`` — e.g. ``{tdir}/test_bug_format_schedule_tz.py``). This "
+            "exact naming is REQUIRED: the edit fence permits a NEW reproducing test only "
+            f"under ``{tdir}/test_bug_*.py``, and ``{tdir}`` is the directory THIS repo "
+            "actually keeps its tests in — writing to any other directory means the gate "
+            "cannot collect your test and the whole fix is rejected unmeasured. Any other "
+            "path is treated as editing the existing suite. Do NOT add to or modify an "
+            "existing test file — create this new one.\n"
+        )
+    if lang.repro_test_block is not None:
+        coupling_block = (
+            "  • do not reference any function, field, type or constant that only EXISTS "
+            "after your fix — on the original code that is a BUILD error, not a failure, "
+            "and the gate will reject your fix as 'cannot be RED'.\n"
+            "  • assert on OUTPUT/behavior, not on the fix's internal helpers.\n"
+        )
+    else:
+        coupling_block = (
+            "  • do not import, reference, monkeypatch, or attribute-access any name/symbol/"
+            "import that only EXISTS after your fix (e.g. patching ``module.datetime`` when "
+            "the buggy code has no ``datetime`` import yet — that is a COLLECTION error on the "
+            "original code, not a failure, and the gate will reject your fix as 'cannot be "
+            "RED').\n"
+            "  • patch/observe only symbols ALREADY present in the unmodified module; assert "
+            "on OUTPUT/behavior, not on the fix's internal helpers.\n"
+            "  • if you used ``monkeypatch.setattr(mod, 'X', ...)`` make sure ``mod.X`` exists "
+            "BEFORE your edit (use ``raising=True``, the default — if it errors on the base "
+            "tree your test is collection-coupled to the fix and is INVALID).\n"
+        )
+    if lang.lint_block is not None:
+        lint_block = lang.lint_block(Path(worktree))
+    else:
+        lint_block = (
+            "  • run ``ruff check --output-format=concise <files you touched>`` if ruff is "
+            "available, else ``python -m pyflakes <files>``;\n"
+            "  • remove unused imports and unused local variables — do NOT silence them with "
+            "``# noqa``, which reads as gaming the gate;\n"
+        )
+    unused_example = "``import pytest``" if lang.repro_test_block is None else "import"
     prompt = (
         "You are the implementation step of an autonomous Kiro Crew BUG-fix loop.\n"
         f"Working dir is an isolated git worktree: {worktree}\n"
@@ -137,14 +192,7 @@ def author_bug_fix(
         "Procedure (keep it BOUNDED — do not exceed a few investigation steps):\n"
         "  1. Read the named surface and write a MINIMAL deterministic test that would "
         "reproduce the hypothesised defect.\n"
-        f"     NAME THE TEST FILE ``{tdir}/test_bug_<short_slug>.py`` (it MUST start with "
-        f"``{tdir}/test_bug_`` — e.g. ``{tdir}/test_bug_format_schedule_tz.py``). This "
-        "exact naming is REQUIRED: the edit fence permits a NEW reproducing test only "
-        f"under ``{tdir}/test_bug_*.py``, and ``{tdir}`` is the directory THIS repo "
-        "actually keeps its tests in — writing to any other directory means the gate "
-        "cannot collect your test and the whole fix is rejected unmeasured. Any other "
-        "path is treated as editing the existing suite. Do NOT add to or modify an "
-        "existing test file — create this new one.\n"
+        f"{test_block}"
         "  2. RUN that test against the CURRENT (unmodified) code FIRST, BEFORE editing "
         "any source.\n"
         "     - If it FAILS (defect confirmed): apply the smallest source fix that makes "
@@ -156,16 +204,7 @@ def author_bug_fix(
         "CRITICAL — the reproducing test is re-run by a downstream gate against the "
         "ORIGINAL un-fixed code, where it MUST COLLECT and FAIL (this is what proves the "
         "bug is real). So the test must NOT depend on ANYTHING your fix introduces:\n"
-        "  • do not import, reference, monkeypatch, or attribute-access any name/symbol/"
-        "import that only EXISTS after your fix (e.g. patching ``module.datetime`` when "
-        "the buggy code has no ``datetime`` import yet — that is a COLLECTION error on the "
-        "original code, not a failure, and the gate will reject your fix as 'cannot be "
-        "RED').\n"
-        "  • patch/observe only symbols ALREADY present in the unmodified module; assert "
-        "on OUTPUT/behavior, not on the fix's internal helpers.\n"
-        "  • if you used ``monkeypatch.setattr(mod, 'X', ...)`` make sure ``mod.X`` exists "
-        "BEFORE your edit (use ``raising=True``, the default — if it errors on the base "
-        "tree your test is collection-coupled to the fix and is INVALID).\n"
+        f"{coupling_block}"
         "  After writing the test, VERIFY this yourself: it must import/collect and FAIL "
         "on the current code with NO edits applied.\n"
         "Do NOT fabricate a fix or a passing test for a defect you could not reproduce — "
@@ -177,12 +216,9 @@ def author_bug_fix(
         "BEFORE YOU FINISH — the T1 gate rejects the whole candidate if your diff adds ANY "
         "new lint finding, INCLUDING one in the test you just wrote. This is the single "
         "most common way a correct, fully-verified fix gets thrown away (observed live: a "
-        "real fix lost to one unused ``import pytest``). So lint what you changed and "
+        f"real fix lost to one unused {unused_example}). So lint what you changed and "
         "clean it up:\n"
-        "  • run ``ruff check --output-format=concise <files you touched>`` if ruff is "
-        "available, else ``python -m pyflakes <files>``;\n"
-        "  • remove unused imports and unused local variables — do NOT silence them with "
-        "``# noqa``, which reads as gaming the gate;\n"
+        f"{lint_block}"
         "  • only findings YOUR diff introduced matter; the repo's pre-existing ones are "
         "not yours to fix and must be left alone.\n"
         "When you DO fix, reply with a one-line summary of the edit."
@@ -256,11 +292,13 @@ def author_bug_fix(
     # ("reproducing test does not collect") for every candidate no matter how good the fix
     # — observed live: two independent, verified RED→GREEN fixes both rejected. Point the
     # candidate at the real file so the gate verifies the test that was actually authored.
-    _adopt_authored_test(candidate, worktree, st.stdout)
+    _adopt_authored_test(candidate, worktree, st.stdout, language=lang)
     return True
 
 
-def _adopt_authored_test(candidate, worktree: Path, porcelain: str) -> None:
+def _adopt_authored_test(
+    candidate, worktree: Path, porcelain: str, *, language: Any = None
+) -> None:
     """Retarget ``candidate.reproducing_test`` at the repro test the agent added.
 
     Best-effort and non-fatal: if no added ``test_bug_*.py`` is found we leave the
@@ -270,6 +308,9 @@ def _adopt_authored_test(candidate, worktree: Path, porcelain: str) -> None:
     rt = getattr(candidate, "reproducing_test", None)
     if rt is None:
         return
+    from .language import PYTHON
+
+    is_repro = (language if language is not None else PYTHON).is_repro_test
     try:
         # ``-z`` records: ``XY <path>``, each name verbatim. A rename or copy is
         # ``XY <new>`` followed by its source as one more field, which is skipped.
@@ -282,7 +323,7 @@ def _adopt_authored_test(candidate, worktree: Path, porcelain: str) -> None:
             if "R" in record[:2] or "C" in record[:2]:
                 next(fields, None)
             name = Path(path).name
-            if name.startswith("test_bug_") and name.endswith(".py"):
+            if is_repro(name):
                 added.append(path)
         if not added:
             return
@@ -314,6 +355,7 @@ def author_perf_fix(
     candidate,
     worktree: Path,
     test_cmd_hint: str | None = None,
+    language: Any = None,
 ) -> bool:
     """Drive the agent to author a BEHAVIOR-PRESERVING speedup in ``worktree``.
 
@@ -343,6 +385,19 @@ def author_perf_fix(
             "not hunt for another interpreter):\n"
             f"  {test_cmd_hint}\n"
         )
+    # Imported here, not at module scope: this module's top-level names are mirrored by
+    # the ``agent_runner`` facade, and the language types are not its to serve.
+    from .language import PYTHON
+
+    lang = language if language is not None else PYTHON
+    if lang.lint_block is not None:
+        perf_lint = (
+            "  • LINT what you changed before finishing: the T1 gate rejects the candidate "
+            "for ANY new lint finding your diff adds. The repo's pre-existing findings are "
+            "not yours to fix.\n" + lang.lint_block(Path(worktree)) + "\n"
+        )
+    else:
+        perf_lint = "  • LINT what you changed before finishing: the T1 gate rejects the candidate for ANY new lint finding your diff adds (``ruff check --output-format=concise <files>``, else ``python -m pyflakes``). Remove unused imports/variables rather than silencing them with ``# noqa``; the repo's pre-existing findings are not yours to fix.\n\n"
     prompt = (
         "You are the implementation step of an autonomous PERFORMANCE loop.\n"
         f"Working dir is an isolated git worktree: {worktree}\n"
@@ -366,7 +421,7 @@ def author_perf_fix(
         "  • Do NOT delete, skip, or weaken tests to go faster.\n"
         "  • Keep the diff MINIMAL and reviewable — one locus, not a refactor.\n"
         "  • Run the suite before you finish; it MUST still pass (that is a guardrail).\n"
-        "  • LINT what you changed before finishing: the T1 gate rejects the candidate for ANY new lint finding your diff adds (``ruff check --output-format=concise <files>``, else ``python -m pyflakes``). Remove unused imports/variables rather than silencing them with ``# noqa``; the repo's pre-existing findings are not yours to fix.\n\n"
+        f"{perf_lint}"
         "You do NOT decide whether this is kept. The spine measures your edit A/B against "
         "the unmodified base, requires the win to clear a calibrated noise band, and "
         "reproduces it independently. So do NOT report an estimated speedup as a fact — "
