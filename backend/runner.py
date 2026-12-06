@@ -374,8 +374,9 @@ def _sweepable_clone(config: dict[str, Any]) -> Path | None:
     """The clone a new run may clear a killed run's worktrees from, or ``None``.
 
     Only the clone setup-clone recorded in ``config["clone"]`` (a key only that setup path
-    writes), and only while it still sits directly in the scratch folder where setup-clone
-    puts it: a repository anywhere else is the person's. And none while an earlier run's
+    writes), and only while it is exactly the folder setup-clone makes for the configured
+    ``target_url`` and carries the identity setup-clone writes for that repository: any other
+    repository is the person's. And none while an earlier run's
     thread is alive in this process or any workspace's in-flight record names a writer that
     may still be alive, because a run that is still stopping owns its worktrees. Called
     before this run's own thread and in-flight record exist.
@@ -384,7 +385,18 @@ def _sweepable_clone(config: dict[str, Any]) -> Path | None:
     if not recorded:
         return None
     clone = Path(recorded).resolve()
+    spec, _err = clone_setup.validate_target_url(str(config.get("target_url") or ""))
+    # The resolved clone itself must sit in the scratch folder: a link planted there resolves
+    # to its target, and that target's parent is not the scratch folder.
+    if spec is None or clone.name != spec.dir_name:
+        return None
     if clone.parent != store.scratch_path().resolve():
+        return None
+    try:
+        identity = clone_setup._local_config_values(clone, clone_setup._CLONE_IDENTITY_KEY)
+    except clone_setup.IsolationProbeError:
+        return None
+    if identity != [clone_setup._clone_identity(spec)]:
         return None
     if _a_run_thread_is_alive():
         logger.info(
