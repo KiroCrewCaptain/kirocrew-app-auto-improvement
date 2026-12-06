@@ -1262,7 +1262,9 @@ class TestWhichCloneANewRunMaySweep:
         config = self._recorded_clone()
         release = self._a_run_that_is_still_stopping(supervisor, config, monkeypatch)
         try:
-            monkeypatch.setattr(R, "_LIVE_RUNS", R._LiveRuns())
+            # Out of the registry itself, not by swapping it: the run's own discard then lands
+            # here too, so no stale id of this second is left for a later test of this worker.
+            R._LIVE_RUNS.discard(supervisor.status()["run_id"])
             R._terminal_record_path().unlink()
             after_reload = R._sweepable_clone(config)
         finally:
