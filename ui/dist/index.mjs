@@ -2522,73 +2522,76 @@ function useAgentSession() {
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState(null);
 	const inFlight = useRef(/* @__PURE__ */ new Set());
-	return {
-		openSession: useCallback(async ({ kind, id, repo, title, prompt, url }) => {
-			const key = sessionKey(kind, id, repo);
-			if (inFlight.current.has(key)) return null;
-			inFlight.current.add(key);
-			setBusy(true);
-			setFailure(null);
-			let createdSlotKey = null;
-			try {
-				const existing = await loadRecord(key);
-				if (existing?.slot_key) {
-					let resumed = false;
-					try {
-						await probeSlotExists(existing.slot_key);
-						resumed = true;
-					} catch (e) {
-						if (!isMissingSlotError(e)) throw e;
-					}
-					if (resumed) {
-						openChat({ slotKey: existing.slot_key });
-						return existing;
-					}
+	const openSession = useCallback(async ({ kind, id, repo, title, prompt, url }) => {
+		const key = sessionKey(kind, id, repo);
+		if (inFlight.current.has(key)) return null;
+		inFlight.current.add(key);
+		setBusy(true);
+		setFailure(null);
+		let createdSlotKey = null;
+		try {
+			const existing = await loadRecord(key);
+			if (existing?.slot_key) {
+				let resumed = false;
+				try {
+					await probeSlotExists(existing.slot_key);
+					resumed = true;
+				} catch (e) {
+					if (!isMissingSlotError(e)) throw e;
 				}
-				const folderId = await resolveFolderId(repo);
-				const slot = await createSlot({
-					folder_id: folderId,
-					title: truncate(title),
-					memory_mode: "persistent",
-					no_session_folder: true
-				});
-				createdSlotKey = slot.key;
-				const seedInFlight = sendSeed(prompt, slot.key);
-				createdSlotKey = null;
-				const verdict = await settleSeedReceipt(await seedInFlight, slot.key);
-				if (!verdict.ran) {
-					await deleteSlot(slot.key).catch(() => {});
-					throw new Error(verdict.reason);
+				if (resumed) {
+					openChat({ slotKey: existing.slot_key });
+					return existing;
 				}
-				const record = await saveRecord(key, {
-					slot_key: slot.key,
-					folder_id: folderId,
-					status: "open",
-					subject: String(id),
-					title,
-					url
-				});
-				if (hostSdkLevel() < LAUNCHER_AWAITS_NEW_SESSION_LEVEL && sessionOpenTiming.newSessionSettleMs > 0) await new Promise((resolve) => setTimeout(resolve, sessionOpenTiming.newSessionSettleMs));
-				openChat({ slotKey: slot.key });
-				return record;
-			} catch (e) {
-				if (createdSlotKey) await deleteSlot(createdSlotKey).catch(() => {});
-				setFailure({
-					error: e,
-					subject: {
-						kind,
-						id
-					}
-				});
-				return null;
-			} finally {
-				inFlight.current.delete(key);
-				setBusy(false);
 			}
-		}, [openChat]),
+			const folderId = await resolveFolderId(repo);
+			const slot = await createSlot({
+				folder_id: folderId,
+				title: truncate(title),
+				memory_mode: "persistent",
+				no_session_folder: true
+			});
+			createdSlotKey = slot.key;
+			const seedInFlight = sendSeed(prompt, slot.key);
+			createdSlotKey = null;
+			const verdict = await settleSeedReceipt(await seedInFlight, slot.key);
+			if (!verdict.ran) {
+				await deleteSlot(slot.key).catch(() => {});
+				throw new Error(verdict.reason);
+			}
+			const record = await saveRecord(key, {
+				slot_key: slot.key,
+				folder_id: folderId,
+				status: "open",
+				subject: String(id),
+				title,
+				url
+			});
+			if (hostSdkLevel() < LAUNCHER_AWAITS_NEW_SESSION_LEVEL && sessionOpenTiming.newSessionSettleMs > 0) await new Promise((resolve) => setTimeout(resolve, sessionOpenTiming.newSessionSettleMs));
+			openChat({ slotKey: slot.key });
+			return record;
+		} catch (e) {
+			if (createdSlotKey) await deleteSlot(createdSlotKey).catch(() => {});
+			setFailure({
+				error: e,
+				subject: {
+					kind,
+					id
+				}
+			});
+			return null;
+		} finally {
+			inFlight.current.delete(key);
+			setBusy(false);
+		}
+	}, [openChat]);
+	const dismissError = useCallback(() => setFailure(null), []);
+	return {
+		openSession,
 		busy,
 		error: failure?.error ?? null,
-		errorFor: failure?.subject ?? null
+		errorFor: failure?.subject ?? null,
+		dismissError
 	};
 }
 // src/lib/prompts.ts
@@ -2751,7 +2754,7 @@ function startFailureTitle(message) {
 }
 function PrRow({ finding, repo }) {
 	const url = prUrlOf(finding);
-	const { openSession, busy, error: sessionError } = useAgentSession();
+	const { openSession, busy, error: sessionError, dismissError } = useAgentSession();
 	const { data, refetch, isFetching } = useQuery({
 		queryKey: ["auto-improvement-pr", url],
 		queryFn: () => getJson(`${API}${prStatusQuery(url)}`),
@@ -2845,6 +2848,7 @@ function PrRow({ finding, repo }) {
 				}), /* @__PURE__ */ jsx(ErrorNotice, {
 					variant: "inline",
 					title: startFailureTitle(sessionError?.message),
+					onDismiss: dismissError,
 					message: sessionError?.message
 				})]
 			})
@@ -2852,7 +2856,7 @@ function PrRow({ finding, repo }) {
 	});
 }
 function AutoImprovementPage() {
-	const { openSession, error: sessionError, errorFor } = useAgentSession();
+	const { openSession, error: sessionError, errorFor, dismissError } = useAgentSession();
 	const [expanded, setExpanded] = useState(null);
 	const { data: config } = useQuery({
 		queryKey: ["auto-improvement-config"],
@@ -2974,6 +2978,7 @@ function AutoImprovementPage() {
 				}),
 				errorFor?.kind === "ruler" ? /* @__PURE__ */ jsx(ErrorNotice, {
 					title: startFailureTitle(sessionError?.message),
+					onDismiss: dismissError,
 					message: sessionError?.message
 				}) : null
 			] }),
@@ -3149,6 +3154,7 @@ function AutoImprovementPage() {
 							}) : null,
 							errorFor?.kind === "finding" && errorFor.id === f.fp ? /* @__PURE__ */ jsx(ErrorNotice, {
 								title: startFailureTitle(sessionError?.message),
+								onDismiss: dismissError,
 								message: sessionError?.message
 							}) : null,
 							expanded === f.fp ? /* @__PURE__ */ jsx(FindingDetail, { fp: f.fp }) : null

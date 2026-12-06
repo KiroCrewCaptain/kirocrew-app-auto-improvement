@@ -201,7 +201,7 @@ function startFailureTitle(message?: string): string | undefined {
 
 function PrRow({ finding, repo }: { finding: Finding; repo: string }) {
   const url = prUrlOf(finding)
-  const { openSession, busy, error: sessionError } = useAgentSession()
+  const { openSession, busy, error: sessionError, dismissError } = useAgentSession()
   // Only poll a row that actually has a pull request; a queued finding has
   // nothing to fetch and would burn a request per refresh interval.
   const { data, refetch, isFetching } = useQuery({
@@ -284,6 +284,7 @@ function PrRow({ finding, repo }: { finding: Finding; repo: string }) {
         <ErrorNotice
           variant="inline"
           title={startFailureTitle(sessionError?.message)}
+          onDismiss={dismissError}
           message={sessionError?.message}
         />
       </td>
@@ -294,7 +295,7 @@ function PrRow({ finding, repo }: { finding: Finding; repo: string }) {
 export default function AutoImprovementPage() {
   // The ruler and the findings share one session hook, so its error is shown only
   // beside the button whose open failed (`errorFor`), never at another subject.
-  const { openSession, error: sessionError, errorFor } = useAgentSession()
+  const { openSession, error: sessionError, errorFor, dismissError } = useAgentSession()
   // Fingerprint of the finding whose evidence panel is open, or null. One at a
   // time: each panel fetches its own detail, and the interesting comparison is
   // between a finding and the code, not between two findings.
@@ -427,6 +428,7 @@ export default function AutoImprovementPage() {
         {errorFor?.kind === 'ruler' ? (
           <ErrorNotice
             title={startFailureTitle(sessionError?.message)}
+            onDismiss={dismissError}
             message={sessionError?.message}
           />
         ) : null}
@@ -616,6 +618,7 @@ export default function AutoImprovementPage() {
                 {errorFor?.kind === 'finding' && errorFor.id === f.fp ? (
                   <ErrorNotice
                     title={startFailureTitle(sessionError?.message)}
+                    onDismiss={dismissError}
                     message={sessionError?.message}
                   />
                 ) : null}
