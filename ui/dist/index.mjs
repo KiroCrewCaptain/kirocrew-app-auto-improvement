@@ -224,6 +224,8 @@ var CATALOGS = {
 			"statusSeen": "দেখা হয়েছে",
 			"statusUnavailable": "অনুপলব্ধ",
 			"stopBtn": "রান থামান",
+			"stoppingBtn": "থামানো হচ্ছে…",
+			"stoppingStatus": "থামানো হচ্ছে — বর্তমান পরিবর্তনটি শেষ করা হচ্ছে, তারপর রান শেষ হবে।",
 			"title": "স্বয়ংক্রিয় উন্নতি",
 			"toggleDetail": "প্রাপ্তির বিবরণ দেখান",
 			"truncated": "সংক্ষিপ্ত",
@@ -332,6 +334,8 @@ var CATALOGS = {
 			"statusSeen": "Gesehen",
 			"statusUnavailable": "Nicht verfügbar",
 			"stopBtn": "Lauf stoppen",
+			"stoppingBtn": "Wird gestoppt…",
+			"stoppingStatus": "Wird gestoppt — die aktuelle Änderung wird abgeschlossen, dann endet der Lauf.",
 			"title": "Selbstverbesserung",
 			"toggleDetail": "Befunddetails anzeigen",
 			"truncated": "gekürzt",
@@ -440,6 +444,8 @@ var CATALOGS = {
 			"statusSeen": "Seen",
 			"statusUnavailable": "Unavailable",
 			"stopBtn": "Stop run",
+			"stoppingBtn": "Stopping…",
+			"stoppingStatus": "Stopping — finishing the current change, then the run ends.",
 			"title": "Auto-Improvement",
 			"toggleDetail": "Show finding details",
 			"truncated": "truncated",
@@ -548,6 +554,8 @@ var CATALOGS = {
 			"statusSeen": "Visto",
 			"statusUnavailable": "No disponible",
 			"stopBtn": "Detener ejecución",
+			"stoppingBtn": "Deteniendo…",
+			"stoppingStatus": "Deteniendo — se termina el cambio actual y luego la ejecución finaliza.",
 			"title": "Automejora",
 			"toggleDetail": "Mostrar detalles del hallazgo",
 			"truncated": "truncado",
@@ -656,6 +664,8 @@ var CATALOGS = {
 			"statusSeen": "Vu",
 			"statusUnavailable": "Indisponible",
 			"stopBtn": "Arrêter",
+			"stoppingBtn": "Arrêt en cours…",
+			"stoppingStatus": "Arrêt en cours — la modification actuelle se termine, puis l’exécution prend fin.",
 			"title": "Auto-amélioration",
 			"toggleDetail": "Afficher les détails du constat",
 			"truncated": "tronqué",
@@ -764,6 +774,8 @@ var CATALOGS = {
 			"statusSeen": "देखा गया",
 			"statusUnavailable": "अनुपलब्ध",
 			"stopBtn": "रन रोकें",
+			"stoppingBtn": "रोका जा रहा है…",
+			"stoppingStatus": "रोका जा रहा है — मौजूदा बदलाव पूरा किया जा रहा है, फिर रन खत्म होगा।",
 			"title": "स्वतः सुधार",
 			"toggleDetail": "निष्कर्ष विवरण दिखाएँ",
 			"truncated": "संक्षिप्त",
@@ -872,6 +884,8 @@ var CATALOGS = {
 			"statusSeen": "Visto",
 			"statusUnavailable": "Non disponibile",
 			"stopBtn": "Ferma esecuzione",
+			"stoppingBtn": "Arresto in corso…",
+			"stoppingStatus": "Arresto in corso — completamento della modifica attuale, poi l’esecuzione termina.",
 			"title": "Automiglioramento",
 			"toggleDetail": "Mostra i dettagli del rilievo",
 			"truncated": "troncato",
@@ -980,6 +994,8 @@ var CATALOGS = {
 			"statusSeen": "確認済み",
 			"statusUnavailable": "利用不可",
 			"stopBtn": "実行を停止",
+			"stoppingBtn": "停止中…",
+			"stoppingStatus": "停止中 — 現在の変更を完了してから実行を終了します。",
 			"title": "Auto-Improvement",
 			"toggleDetail": "検出結果の詳細を表示",
 			"truncated": "省略",
@@ -1088,6 +1104,8 @@ var CATALOGS = {
 			"statusSeen": "확인됨",
 			"statusUnavailable": "사용 불가",
 			"stopBtn": "실행 중지",
+			"stoppingBtn": "중지 중…",
+			"stoppingStatus": "중지 중 — 현재 변경을 마친 후 실행이 종료됩니다.",
 			"title": "Auto-Improvement",
 			"toggleDetail": "발견 항목 상세 보기",
 			"truncated": "생략됨",
@@ -1196,6 +1214,8 @@ var CATALOGS = {
 			"statusSeen": "Visto",
 			"statusUnavailable": "Indisponível",
 			"stopBtn": "Parar execução",
+			"stoppingBtn": "Parando…",
+			"stoppingStatus": "Parando — concluindo a alteração atual, depois a execução termina.",
 			"title": "Automelhoria",
 			"toggleDetail": "Mostrar detalhes da constatação",
 			"truncated": "truncado",
@@ -1304,6 +1324,8 @@ var CATALOGS = {
 			"statusSeen": "Замечено",
 			"statusUnavailable": "Недоступно",
 			"stopBtn": "Остановить",
+			"stoppingBtn": "Остановка...",
+			"stoppingStatus": "Остановка — текущее изменение завершается, затем прогон закончится.",
 			"title": "Автоулучшение",
 			"toggleDetail": "Показать детали находки",
 			"truncated": "обрезано",
@@ -1412,6 +1434,8 @@ var CATALOGS = {
 			"statusSeen": "已发现",
 			"statusUnavailable": "不可用",
 			"stopBtn": "停止运行",
+			"stoppingBtn": "正在停止…",
+			"stoppingStatus": "正在停止 — 先完成当前更改，然后结束运行。",
 			"title": "自动改进",
 			"toggleDetail": "显示发现项详情",
 			"truncated": "已截断",
@@ -1832,6 +1856,7 @@ function SetupPanel({ config }) {
 		refetchInterval: (q) => isActive(q.state.data?.status) ? 3e3 : 15e3
 	});
 	const running = isActive(run?.status);
+	const stopping = run?.status === "stopping";
 	const startRun = useMutation({
 		mutationFn: () => postJson("/run", {}),
 		onSuccess: () => qc.invalidateQueries({ queryKey: ["auto-improvement-run"] })
@@ -1935,15 +1960,19 @@ function SetupPanel({ config }) {
 			className: "mt-4 flex items-center gap-3 border-t border-border pt-3",
 			children: [running ? /* @__PURE__ */ jsxs(Btn, {
 				danger: true,
-				onClick: () => stopRun.mutate(),
+				onClick: () => {
+					if (!stopping) stopRun.mutate();
+				},
 				disabled: stopRun.isPending,
+				"aria-disabled": stopping || void 0,
+				className: "aria-disabled:opacity-60 aria-disabled:cursor-default",
 				children: [
 					/* @__PURE__ */ jsx(Square, {
 						className: "lucide-inline",
 						size: 14
 					}),
 					" ",
-					i18nT("autoImprovement.stopBtn")
+					i18nT(stopping ? "autoImprovement.stoppingBtn" : "autoImprovement.stopBtn")
 				]
 			}) : /* @__PURE__ */ jsxs(Btn, {
 				primary: true,
@@ -1959,7 +1988,8 @@ function SetupPanel({ config }) {
 				]
 			}), /* @__PURE__ */ jsx("span", {
 				className: "text-[13px] text-muted",
-				children: running ? i18nT("autoImprovement.runningStatus", {
+				role: "status",
+				children: stopping ? i18nT("autoImprovement.stoppingStatus") : running ? i18nT("autoImprovement.runningStatus", {
 					cycle: run?.cycle ?? 0,
 					kept: run?.kept ?? 0,
 					drafted: run?.drafted ?? 0

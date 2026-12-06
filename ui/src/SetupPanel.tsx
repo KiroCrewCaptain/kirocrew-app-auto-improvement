@@ -195,6 +195,8 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
     refetchInterval: (q) => (isActive(q.state.data?.status) ? 3000 : 15000),
   })
   const running = isActive(run?.status)
+  // Stop was accepted: the run finishes its current candidate, then ends.
+  const stopping = run?.status === 'stopping'
 
   const startRun = useMutation({
     mutationFn: () => postJson<RunStatus>('/run', {}),
@@ -314,16 +316,27 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
       {configured ? (
         <div className="mt-4 flex items-center gap-3 border-t border-border pt-3">
           {running ? (
-            <Btn danger onClick={() => stopRun.mutate()} disabled={stopRun.isPending}>
-              <Square className="lucide-inline" size={14} /> {i18nT('autoImprovement.stopBtn')}
+            // aria-disabled, not disabled, while stopping: a disabled button drops the
+            // focus of the keyboard user who just pressed it, for the whole wind-down.
+            <Btn
+              danger
+              onClick={() => { if (!stopping) stopRun.mutate() }}
+              disabled={stopRun.isPending}
+              aria-disabled={stopping || undefined}
+              className="aria-disabled:opacity-60 aria-disabled:cursor-default"
+            >
+              <Square className="lucide-inline" size={14} />{' '}
+              {i18nT(stopping ? 'autoImprovement.stoppingBtn' : 'autoImprovement.stopBtn')}
             </Btn>
           ) : (
             <Btn primary onClick={() => startRun.mutate()} disabled={startRun.isPending}>
               <Play className="lucide-inline" size={14} /> {i18nT('autoImprovement.runBtn')}
             </Btn>
           )}
-          <span className="text-[13px] text-muted">
-            {running
+          <span className="text-[13px] text-muted" role="status">
+            {stopping
+              ? i18nT('autoImprovement.stoppingStatus')
+              : running
               ? i18nT('autoImprovement.runningStatus', {
                   cycle: run?.cycle ?? 0,
                   kept: run?.kept ?? 0,
