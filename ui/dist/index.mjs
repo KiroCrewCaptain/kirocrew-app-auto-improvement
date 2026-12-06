@@ -1775,6 +1775,9 @@ async function postJson(path, body, method = "POST") {
 		throw err instanceof ApiError ? /* @__PURE__ */ new Error(`HTTP ${err.status}`) : err;
 	}
 }
+/** A run owns the clone while it works and while it winds down after a Stop: the backend
+*  refuses a new run, a clone and a config write in both (`_ACTIVE_RUN_STATUSES`). */
+var isActive = (status) => status === "running" || status === "stopping";
 function SetupPanel({ config }) {
 	const ime = useImeGuard();
 	const qc = useQueryClient();
@@ -1826,9 +1829,9 @@ function SetupPanel({ config }) {
 	const { data: run } = useQuery({
 		queryKey: ["auto-improvement-run"],
 		queryFn: () => getJson(`${API}/run`),
-		refetchInterval: (q) => q.state.data?.status === "running" ? 3e3 : 15e3
+		refetchInterval: (q) => isActive(q.state.data?.status) ? 3e3 : 15e3
 	});
-	const running = run?.status === "running";
+	const running = isActive(run?.status);
 	const startRun = useMutation({
 		mutationFn: () => postJson("/run", {}),
 		onSuccess: () => qc.invalidateQueries({ queryKey: ["auto-improvement-run"] })
