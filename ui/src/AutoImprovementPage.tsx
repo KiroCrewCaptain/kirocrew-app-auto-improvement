@@ -191,6 +191,14 @@ function statusVariant(status: string): 'ok' | 'err' | 'warn' | 'muted' {
   return 'muted'
 }
 
+/** The notice's title for a Discuss that could not start its chat. Left out when the
+ *  message already opens with it (a refused first turn reads "Could not start a new
+ *  session (reason)"), so the notice never says it twice. */
+function startFailureTitle(message?: string): string | undefined {
+  const title = i18nT('pages.chatPage.could_not_start_a_new_session')
+  return message?.startsWith(title) ? undefined : title
+}
+
 function PrRow({ finding, repo }: { finding: Finding; repo: string }) {
   const url = prUrlOf(finding)
   const { openSession, busy, error: sessionError } = useAgentSession()
@@ -271,7 +279,13 @@ function PrRow({ finding, repo }: { finding: Finding; repo: string }) {
             <MessageSquare className={`lucide-inline ${busy ? 'opacity-50' : ''}`} size={14} />
           </Clickable>
         </div>
-        <ErrorNotice variant="inline" message={sessionError?.message} />
+        {/* No hand-off: the setup panel above holds an unsaved repository URL,
+            and the hand-off navigates to /chat, which would drop it. */}
+        <ErrorNotice
+          variant="inline"
+          title={startFailureTitle(sessionError?.message)}
+          message={sessionError?.message}
+        />
       </td>
     </tr>
   )
@@ -408,7 +422,14 @@ export default function AutoImprovementPage() {
         ) : (
           <p className="text-[13px] text-muted">{i18nT('autoImprovement.rulerNotReady')}</p>
         )}
-        {errorFor?.kind === 'ruler' ? <ErrorNotice message={sessionError?.message} /> : null}
+        {/* No hand-off: the setup panel above holds an unsaved repository URL,
+            and the hand-off navigates to /chat, which would drop it. */}
+        {errorFor?.kind === 'ruler' ? (
+          <ErrorNotice
+            title={startFailureTitle(sessionError?.message)}
+            message={sessionError?.message}
+          />
+        ) : null}
       </Card>
 
       <Card>
@@ -590,7 +611,14 @@ export default function AutoImprovementPage() {
                       i18nT('autoImprovement.commitFailed')}
                   </p>
                 ) : null}
-                {errorFor?.kind === 'finding' && errorFor.id === f.fp ? <ErrorNotice message={sessionError?.message} /> : null}
+                {/* No hand-off: the setup panel above holds an unsaved repository URL,
+                    and the hand-off navigates to /chat, which would drop it. */}
+                {errorFor?.kind === 'finding' && errorFor.id === f.fp ? (
+                  <ErrorNotice
+                    title={startFailureTitle(sessionError?.message)}
+                    message={sessionError?.message}
+                  />
+                ) : null}
                 {expanded === f.fp ? <FindingDetail fp={f.fp} /> : null}
               </li>
             ))}
