@@ -79,6 +79,8 @@ describe('Discuss buttons report a chat that could not be started', () => {
   it('shows the reason when the ruler discussion cannot create its slot', async () => {
     chat.createSlot.mockRejectedValue(new Error('chat is unavailable right now'))
     mountPage()
+    // The folder name comes from /config and the button from /ruler: wait for both.
+    await screen.findByText('zzq/fabric')
     await screen.findByText(/p95 latency/)
     fireEvent.click(screen.getByRole('button', { name: 'Discuss the ruler' }))
     expect(await screen.findByText(/chat is unavailable right now/)).toBeTruthy()
@@ -95,6 +97,8 @@ describe('Discuss buttons report a chat that could not be started', () => {
   it('shows the reason under the finding whose discussion cannot create its slot', async () => {
     chat.createSlot.mockRejectedValue(new Error('slot create refused'))
     mountPage()
+    // The folder name comes from /config: wait for it before pressing.
+    await screen.findByText('zzq/fabric')
     const buttons = await screen.findAllByRole('button', { name: 'Discuss this finding' })
     expect(buttons).toHaveLength(FINDINGS.length)
     const pressed = buttons[buttons.length - 1]
@@ -108,6 +112,8 @@ describe('Discuss buttons report a chat that could not be started', () => {
   it('shows the reason when the host declines the first turn', async () => {
     chat.sendSeed.mockResolvedValue({ status: 'refused', reason: 'host is busy' })
     mountPage()
+    // The folder name comes from /config and the button from /ruler: wait for both.
+    await screen.findByText('zzq/fabric')
     await screen.findByText(/p95 latency/)
     fireEvent.click(screen.getByRole('button', { name: 'Discuss the ruler' }))
     expect(await screen.findByText(/host is busy/)).toBeTruthy()
@@ -117,6 +123,8 @@ describe('Discuss buttons report a chat that could not be started', () => {
   it('clears the reason when a later try starts the chat', async () => {
     chat.createSlot.mockRejectedValueOnce(new Error('chat is unavailable right now'))
     mountPage()
+    // The folder name comes from /config and the button from /ruler: wait for both.
+    await screen.findByText('zzq/fabric')
     await screen.findByText(/p95 latency/)
     const discuss = screen.getByRole('button', { name: 'Discuss the ruler' })
     fireEvent.click(discuss)
@@ -128,6 +136,8 @@ describe('Discuss buttons report a chat that could not be started', () => {
 
   it('shows nothing when the chat starts', async () => {
     mountPage()
+    // The folder name comes from /config and the button from /ruler: wait for both.
+    await screen.findByText('zzq/fabric')
     await screen.findByText(/p95 latency/)
     fireEvent.click(screen.getByRole('button', { name: 'Discuss the ruler' }))
     await waitFor(() => expect(stubOpenChat).toHaveBeenCalledWith({ slotKey: 'slot-1' }))
