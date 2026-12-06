@@ -66,6 +66,29 @@ describe('SetupPanel while a run is stopping', () => {
     expect(screen.queryByText(STOPPING_LINE)).toBeNull()
   })
 
+  it('sends one stop while the first stop request is still in flight', async () => {
+    installRun({ status: 'running', cycle: 2, kept: 0, drafted: 1 })
+    const answered = vi.mocked(fetch).getMockImplementation()!
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/run/stop')) await held
+      return answered(input, init)
+    })
+    renderWithProviders(<SetupPanel config={CONFIGURED} />)
+    const button = await screen.findByRole('button', { name: STOP })
+    try {
+      await act(async () => { fireEvent.click(button) })
+      await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+      await act(async () => { fireEvent.click(button) })
+      const stops = vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/run/stop'))
+      expect(stops).toHaveLength(1)
+      expect(button).toBeEnabled()
+    } finally {
+      release()
+    }
+  })
+
   it.each(['stopped', 'idle', 'done'])('offers Run once the run is %s', async (status) => {
     installRun({ status })
     const { queryClient } = renderWithProviders(<SetupPanel config={CONFIGURED} />)
