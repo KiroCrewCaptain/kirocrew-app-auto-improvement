@@ -180,6 +180,24 @@ describe('Discuss buttons report a chat that could not be started', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('lets a person dismiss the notice, in the pull request row and on the ruler', async () => {
+    chat.listChatFolders.mockRejectedValue(new Error('folder list refused'))
+    mountPage()
+    await screen.findByText('zzq/fabric')
+    const prDiscuss = await screen.findByRole('button', { name: 'Discuss this pull request' }, { timeout: 5000 })
+    fireEvent.click(prDiscuss)
+    const row = prDiscuss.closest('tr') as HTMLElement
+    await within(row).findByText(/folder list refused/)
+    fireEvent.click(within(row).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(within(row).queryByText(/folder list refused/)).toBeNull())
+
+    await screen.findByText(/p95 latency/)
+    fireEvent.click(screen.getByRole('button', { name: 'Discuss the ruler' }))
+    await screen.findByText(/folder list refused/)
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(screen.queryByText(/folder list refused/)).toBeNull())
+  })
+
   it('shows nothing when the chat starts', async () => {
     mountPage()
     // The folder name comes from /config and the button from /ruler: wait for both.

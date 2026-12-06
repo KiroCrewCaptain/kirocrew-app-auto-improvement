@@ -209,6 +209,8 @@ export interface UseAgentSession {
    *  this hook shows the reason beside the button that failed. Kind and id only:
    *  the repository can change under a pending open when the config loads. */
   errorFor: { kind: SubjectKind; id: string | number } | null
+  /** Clears `error` and `errorFor`, for a notice the person dismisses. */
+  dismissError: () => void
 }
 
 export function useAgentSession(): UseAgentSession {
@@ -332,5 +334,13 @@ export function useAgentSession(): UseAgentSession {
     [openChat],
   )
 
-  return { openSession, busy, error: failure?.error ?? null, errorFor: failure?.subject ?? null }
+  const dismissError = useCallback(() => setFailure(null), [])
+
+  return {
+    openSession,
+    busy,
+    error: failure?.error ?? null,
+    errorFor: failure?.subject ?? null,
+    dismissError,
+  }
 }
