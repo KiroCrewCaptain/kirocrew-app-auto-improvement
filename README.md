@@ -93,7 +93,7 @@ empty.</sub>
 4. The app installs switched off. Choose **Enable** on its page. It then shows up
    as **Auto-Improve** under **Apps** in the sidebar and in **Apps → Library**.
 
-What it needs: a Mac, Linux or Windows computer running Kiro Crew 0.13.0 or
+What it needs: a Mac, Linux or Windows computer running Kiro Crew 0.15.0 or
 later, where ordinary chats already work; `git` on the same computer, with the
 GitHub command-line tool (`gh`) signed in for a GitHub repository, or the GitLab
 one (`glab`) signed in for a GitLab repository; and a repository you can open pull
