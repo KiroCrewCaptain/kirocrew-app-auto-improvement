@@ -38,6 +38,11 @@ needs two kinds of host surface:
    no policy. :func:`capability_issues` names every missing one, and
    ``register_routes`` reports them through ``ctx.health``.
 
+   A helper the gateway's public backend SDK (``kiro_crew.apps.backend_sdk``) has
+   since published is bound with :func:`need_sdk` (or :func:`require_sdk` at call
+   time): the SDK's name where the gateway has it, the private name it wraps on an
+   older one.
+
 Nothing else in this app names ``kiro_crew`` (``tests/test_no_host_imports.py``
 pins that), and this module has no ``import kiro_crew`` statement: every host
 name goes through :func:`_host_attr`, so a missing one never breaks the load.
@@ -275,6 +280,42 @@ def fallback(module: str, name: str) -> Any:
     """
     value = _host_attr(_qualify(module), name)
     return value if value is not None else Unavailable(f"{_qualify(module)}.{name}")
+
+
+#: The gateway's public backend SDK, where a host helper an app may name lives.
+_SDK_MODULE = "apps.backend_sdk"
+
+
+def _sdk_attr(sdk_name: str) -> Any | None:
+    """The backend SDK's ``sdk_name``, or ``None`` when the gateway's SDK lacks it."""
+    sdk = _host_module(_qualify(_SDK_MODULE))
+    if sdk is None:
+        return None
+    try:
+        return getattr(sdk, sdk_name, None)
+    except Exception:  # noqa: BLE001 - a name the SDK cannot load is a name it lacks
+        return None
+
+
+def need_sdk(module: str, name: str, *, sdk: str = "") -> Any:
+    """:func:`need`'s ``module.name``, taken from the public backend SDK when it has it.
+
+    For a host helper the backend SDK (``kiro_crew.apps.backend_sdk``) publishes under
+    *sdk* (by default the same name): that SDK name is the private
+    ``kiro_crew.<module>.<name>``, or a wrapper that calls it, so a gateway whose SDK
+    has it hands back the public one, and an older gateway (whose SDK predates the
+    name, or that has no SDK) the private one, and the app runs the same on both. A
+    gateway with neither gets :func:`need`'s stand-in, with the private name recorded
+    as missing.
+    """
+    value = _sdk_attr(sdk or name)
+    return value if value is not None else need(module, name)
+
+
+def require_sdk(module: str, name: str, *, sdk: str = "") -> Any:
+    """:func:`need_sdk` for a name resolved at call time; raises like :func:`require`."""
+    value = _sdk_attr(sdk or name)
+    return value if value is not None else require(module, name)
 
 
 def missing_names() -> list[str]:

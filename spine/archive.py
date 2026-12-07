@@ -32,9 +32,11 @@ import time
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 
-read_json_or = _host.need("atomic_write", "read_json_or")
-ensure_directory = _host.need("owner_only_files", "ensure_directory")
-owner_only_opener_for = _host.need("owner_only_files", "owner_only_opener_for")
+read_json_or = _host.need_sdk("atomic_write", "read_json_or")
+ensure_directory = _host.need_sdk(
+    "owner_only_files", "ensure_directory", sdk="ensure_owner_only_dir"
+)
+owner_only_opener_for = _host.need_sdk("owner_only_files", "owner_only_opener_for")
 write_text_owner_only_in_home = _host.need("owner_only_files", "write_text_owner_only_in_home")
 
 logger = logging.getLogger(__name__)

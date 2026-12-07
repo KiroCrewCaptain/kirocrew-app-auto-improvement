@@ -17,7 +17,9 @@ PACKAGE = "auto_improvement"
 #: The directories that hold the app's code.
 APP_CODE_DIRS = ("backend", "spine", "profiles")
 #: The host-shim calls that bind a gateway name, the way ``from kiro_crew.x import y`` did.
-_HOST_BINDERS = frozenset({"need", "require", "need_module", "require_module"})
+_HOST_BINDERS = frozenset(
+    {"need", "require", "need_module", "require_module", "need_sdk", "require_sdk"}
+)
 
 
 def app_sources() -> dict[str, str]:

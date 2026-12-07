@@ -12,7 +12,7 @@ from ..backend import _host
 import os
 from pathlib import Path
 
-rmtree_force = _host.need("platform_compat", "rmtree_force")
+rmtree_force = _host.need_sdk("platform_compat", "rmtree_force")
 
 
 def remove_dry_root(tmp: Path, clone: Path) -> None:

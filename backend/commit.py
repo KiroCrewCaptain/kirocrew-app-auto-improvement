@@ -41,7 +41,7 @@ from .clone_setup import (
     resolve_origin_url,
 )
 
-reap_stale_tmp_packs = _host.need("git_tmp_packs", "reap_stale_tmp_packs")
+reap_stale_tmp_packs = _host.need_sdk("git_tmp_packs", "reap_stale_tmp_packs")
 redact_via_context = _host.need("platform.context", "redact_via_context")
 redact = _host.need("security", "redact")
 

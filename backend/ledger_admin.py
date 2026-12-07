@@ -57,8 +57,10 @@ from typing import Any
 from ..spine.ledger_lock import LEDGER_WRITE_LOCK as _LEDGER_LOCK
 from . import store
 
-ensure_directory = _host.need("owner_only_files", "ensure_directory")
-owner_only_opener_for = _host.need("owner_only_files", "owner_only_opener_for")
+ensure_directory = _host.need_sdk(
+    "owner_only_files", "ensure_directory", sdk="ensure_owner_only_dir"
+)
+owner_only_opener_for = _host.need_sdk("owner_only_files", "owner_only_opener_for")
 
 logger = logging.getLogger(__name__)
 
