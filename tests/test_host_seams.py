@@ -106,6 +106,71 @@ class TestResolution:
             pass
 
 
+class TestBackendSdkNames:
+    """``_host.need_sdk``: the public backend SDK's name first, the private one it wraps
+    on an older gateway, and :func:`_host.need`'s refusing stand-in when neither is there."""
+
+    @pytest.fixture
+    def hosts(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+        """A gateway whose SDK and private modules hold exactly what each test puts here."""
+        found: dict[str, Any] = {}
+
+        def _module(module: str) -> Any:
+            return found.get(module)
+
+        def _attr(module: str, name: str) -> Any:
+            return getattr(found.get(module), name, None)
+
+        monkeypatch.setattr(_host, "_host_module", _module)
+        monkeypatch.setattr(_host, "_host_attr", _attr)
+        monkeypatch.setattr(_host, "_missing", set())
+        return found
+
+    def test_the_sdk_name_is_taken_when_the_gateway_has_it(self, hosts: dict[str, Any]) -> None:
+        public, private = object(), object()
+        hosts["kiro_crew.apps.backend_sdk"] = SimpleNamespace(rmtree_force=public)
+        hosts["kiro_crew.platform_compat"] = SimpleNamespace(rmtree_force=private)
+        assert _host.need_sdk("platform_compat", "rmtree_force") is public
+        assert _host.require_sdk("platform_compat", "rmtree_force") is public
+        assert _host.missing_names() == []
+
+    def test_a_renamed_sdk_name_is_read_under_its_sdk_spelling(self, hosts: dict[str, Any]) -> None:
+        public = object()
+        hosts["kiro_crew.apps.backend_sdk"] = SimpleNamespace(ensure_owner_only_dir=public)
+        found = _host.need_sdk("owner_only_files", "ensure_directory", sdk="ensure_owner_only_dir")
+        assert found is public
+
+    def test_an_older_gateway_gives_the_private_name(self, hosts: dict[str, Any]) -> None:
+        private = object()
+        hosts["kiro_crew.apps.backend_sdk"] = SimpleNamespace()
+        hosts["kiro_crew.platform_compat"] = SimpleNamespace(rmtree_force=private)
+        assert _host.need_sdk("platform_compat", "rmtree_force") is private
+        del hosts["kiro_crew.apps.backend_sdk"]
+        assert _host.require_sdk("platform_compat", "rmtree_force") is private
+        assert _host.missing_names() == []
+
+    def test_an_sdk_name_that_cannot_load_is_one_the_sdk_lacks(self, hosts: dict[str, Any]) -> None:
+        class _Sdk:
+            def __getattr__(self, name: str) -> Any:
+                raise ImportError(name)
+
+        private = object()
+        hosts["kiro_crew.apps.backend_sdk"] = _Sdk()
+        hosts["kiro_crew.platform_compat"] = SimpleNamespace(rmtree_force=private)
+        assert _host.need_sdk("platform_compat", "rmtree_force") is private
+
+    def test_neither_refuses_like_need_and_names_the_private_name(self, no_host: None) -> None:
+        rmtree_force = _host.need_sdk("platform_compat", "rmtree_force")
+        assert not rmtree_force
+        with pytest.raises(_host.HostCapabilityMissing):
+            rmtree_force("/nowhere")
+        with pytest.raises(_host.HostCapabilityMissing):
+            _host.require_sdk("platform_compat", "rmtree_force")
+        assert "kiro_crew.platform_compat.rmtree_force" in _host.missing_names()
+        error = _host.need_sdk("git_config_hooks", "ConfigHookScanError", sdk="GitHookScanError")
+        assert issubclass(error, _host.HostCapabilityMissing)
+
+
 class TestCapabilityReport:
     def test_a_level_1_gateway_with_everything_reports_nothing(self, bound_ctx: Any) -> None:
         bound_ctx.http_app = web.Application()

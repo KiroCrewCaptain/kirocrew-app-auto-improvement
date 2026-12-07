@@ -214,6 +214,27 @@ becomes unredacted text, and a missing tool gate never becomes an approved tool 
 `register_routes` reports every missing name through `ctx.health`
 (`_host.capability_issues`).
 
+A name the gateway's public backend SDK (`kiro_crew.apps.backend_sdk`) has since
+published is bound with `_host.need_sdk` (`_host.require_sdk` where the built-in
+imported inside a function): the SDK's name on a gateway that has it, and on an older
+one the private name it is or wraps, so the app runs the same on both and the private
+name stops being needed once every supported gateway has the SDK name. The binding
+names are unchanged, so a test that patches the app's binding still reaches it. Bound
+that way: `atomic_write`, `read_json_or` and `replace_with_retry`
+(`kiro_crew.atomic_write`); `current_process_identity` and `pid_identity_alive`
+(`kiro_crew.dashboard.crash_dump_store`); `gitlab_hosts_blocking` as the SDK's
+`gitlab_hosts`; `ConfigHookScanError` as the SDK's `GitHookScanError`;
+`reap_stale_tmp_packs`; `gitlab_ambient_token_allowed`; `ensure_directory` as the SDK's
+`ensure_owner_only_dir`, `mkdirs_owner_only` and `owner_only_opener_for`
+(`kiro_crew.owner_only_files`); `first_linked_ancestor`, `is_link_or_junction` and
+`rmtree_force` (`kiro_crew.platform_compat`); and `effective_sandbox_mode`
+(`kiro_crew.sandbox`). The table below still lists them, as the names an older gateway
+answers with. The SDK names that would change behaviour are not switched: `scrub_outbound`
+for `security.redact`, `security.redact_and_truncate` and
+`platform.context.redact_via_context` adds the blocked-link pass and changes what the
+tests patch, and the SDK's `isolated_python_argv` and an `open` over
+`owner_only_opener_for` replace a module attribute and a helper call the tests patch.
+
 | Kiro Crew module | Names | Built-in call sites | What it does for the app | Without it | Seam Kiro Crew needs |
 |---|---|---|---|---|---|
 | `kiro_crew` | `_facade_mirror`, `agent`, `platform_compat` | `backend/deps.py:24` `profiles/github_repo/profile.py:83` `spine/agent_runner.py:45` `spine/agent_runner.py:772` `spine/driver.py:44` | `_facade_mirror` keeps the `spine.driver` / `spine.agent_runner` facades' patch seams whole; `agent` (the shared agents-spec lock and foreign-spec decision); `platform_compat` (the platform helper module) | `driver` / `agent_runner` refuse to load (an import-time stand-in that refuses); no agent self-registration; no platform helpers (every caller refuses) | `platform_compat` is the module App Kit already names for platform decisions (`docs/app-kit/manifest-reference.md`); the facade mirror is a pure helper an SDK could export; an agent-spec install seam for an app's own agents |
@@ -358,6 +379,22 @@ between a seam and the host's internals would be two policies.
     created before it opens it, so the page opens a new session at once when the host
     exports `APP_SDK_LEVEL >= 2` (`ui/src/hostSdk.ts`, `hostSdkLevel`); the 1.5 s wait
     is kept only below level 2.
+13. **A Bot on one of the app's own agents (App Kit level 63, not used yet).** From
+    level 63, `ctx.members.create(name, agent=...)` makes a Bot the dashboard's way, on its
+    own file, and gives it one of the app's own agents through the Bot editor's Add
+    abilities. This app still makes its Scout and Engineer bound to their agent specs
+    (`backend/crew.py`, as the built-in does) and runs their turns on that binding
+    (`spine/crew_runner.py`), for two reasons. Add abilities carries an agent's `@server`
+    selectors and its `excludedTools`, not a list of built-in `tools`, so a Scout made
+    that way would run its unattended turns with the worker's default tools instead of
+    the list its spec names (the Scout's has no `fs_write`): a wider reach than the
+    built-in's.
+    And the turns resolve the agent to run from the member's binding, which on such a
+    Bot names the Bot's own file. Moving onto it needs the role's tool list carried as
+    a restriction, and `ctx.members.run` to take the run controls the worktree loop
+    uses (a work directory, unattended approvals, a tool allowlist, a step cap and tool
+    events); then `crew.py`'s eight member-provisioning names and the crew runner's
+    member-execution names go.
 
 ## UI
 

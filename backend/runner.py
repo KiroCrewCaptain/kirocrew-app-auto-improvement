@@ -51,8 +51,8 @@ from typing import Any
 from ..spine.candidate_admission import parse_command
 from . import clone_setup, deps, store
 
-current_process_identity = _host.need("dashboard.crash_dump_store", "current_process_identity")
-pid_identity_alive = _host.need("dashboard.crash_dump_store", "pid_identity_alive")
+current_process_identity = _host.need_sdk("dashboard.crash_dump_store", "current_process_identity")
+pid_identity_alive = _host.need_sdk("dashboard.crash_dump_store", "pid_identity_alive")
 
 logger = logging.getLogger(__name__)
 
@@ -225,7 +225,7 @@ def _credentials_are_unconfined() -> str:
         return ""
     try:
         KiroCrewConfig = _host.require("config", "KiroCrewConfig")
-        effective_sandbox_mode = _host.require("sandbox", "effective_sandbox_mode")
+        effective_sandbox_mode = _host.require_sdk("sandbox", "effective_sandbox_mode")
 
         mode = effective_sandbox_mode(KiroCrewConfig.load().agent.sandbox)
     except Exception as exc:  # noqa: BLE001 — an unverifiable sandbox is an unconfined one

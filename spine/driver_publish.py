@@ -36,7 +36,7 @@ from .driver_git import (
 )
 from .git_safety import hook_off_args, require_pinned
 
-reap_stale_tmp_packs = _host.need("git_tmp_packs", "reap_stale_tmp_packs")
+reap_stale_tmp_packs = _host.need_sdk("git_tmp_packs", "reap_stale_tmp_packs")
 redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
 redact_via_context = _host.need("platform.context", "redact_via_context")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")

@@ -39,13 +39,13 @@ from ..profiles.gitlab_repo.glab_cli import host_pinned_env as _glab_host_pinned
 from ..spine.git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
 
 data_home = _host.need("config.paths", "data_home")
-reap_stale_tmp_packs = _host.need("git_tmp_packs", "reap_stale_tmp_packs")
-mkdirs_owner_only = _host.need("owner_only_files", "mkdirs_owner_only")
+reap_stale_tmp_packs = _host.need_sdk("git_tmp_packs", "reap_stale_tmp_packs")
+mkdirs_owner_only = _host.need_sdk("owner_only_files", "mkdirs_owner_only")
 redact_via_context = _host.need("platform.context", "redact_via_context")
 IS_WINDOWS = _host.need("platform_compat", "IS_WINDOWS")
-first_linked_ancestor = _host.need("platform_compat", "first_linked_ancestor")
-is_link_or_junction = _host.need("platform_compat", "is_link_or_junction")
-rmtree_force = _host.need("platform_compat", "rmtree_force")
+first_linked_ancestor = _host.need_sdk("platform_compat", "first_linked_ancestor")
+is_link_or_junction = _host.need_sdk("platform_compat", "is_link_or_junction")
+rmtree_force = _host.need_sdk("platform_compat", "rmtree_force")
 _LAUNCHER_SCRIPT_SUFFIX = _host.need("sandbox", "_LAUNCHER_SCRIPT_SUFFIX")
 _SANDBOX_ARTIFACT_PREFIX = _host.need("sandbox", "_SANDBOX_ARTIFACT_PREFIX")
 LAUNCHER_EXIT_PREFIXES = _host.need("sandbox", "LAUNCHER_EXIT_PREFIXES")
@@ -787,8 +787,8 @@ def _gitlab_hosts() -> frozenset[str]:
     not provide the reader, so only the SaaS hosts are accepted there.
     """
     try:
-        gitlab_hosts_blocking = _host.require(
-            "dashboard.source_providers.hosts", "gitlab_hosts_blocking"
+        gitlab_hosts_blocking = _host.require_sdk(
+            "dashboard.source_providers.hosts", "gitlab_hosts_blocking", sdk="gitlab_hosts"
         )
         return frozenset(gitlab_hosts_blocking())
     except Exception:
