@@ -1525,6 +1525,10 @@ function fmtDateFields(value, fields) {
 }
 // src/FindingDetail.tsx
 var QUEUED_PREFIX = "QUEUED:";
+/** How long a finding's detail read counts as fresh. The host never ages a read on its
+*  own and the run, not this panel, changes a finding's pull request, gate and history,
+*  so a detail older than this is re-read when the row opens again or the tab is shown. */
+var FINDING_DETAIL_STALE_MS = 3e4;
 /** Tri-state gate flag: pass / fail / not-applicable. A missing flag is NOT a
 *  failure — the perf track never runs the bug ladder, and showing a red X there
 *  would misreport the run. */
@@ -1558,7 +1562,8 @@ function Row({ label, children }) {
 function FindingDetail({ fp }) {
 	const { data, isLoading, error } = useQuery({
 		queryKey: ["auto-improvement-finding", fp],
-		queryFn: async () => (await getJson(`${API}/findings/${encodeURIComponent(fp)}`)).finding
+		queryFn: async () => (await getJson(`${API}/findings/${encodeURIComponent(fp)}`)).finding,
+		staleTime: FINDING_DETAIL_STALE_MS
 	});
 	if (isLoading) return /* @__PURE__ */ jsx("div", {
 		className: "p-2 text-[12px] text-muted",
