@@ -5,6 +5,7 @@ from __future__ import annotations
 from . import _host
 
 import asyncio
+import logging
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any
 from . import store
 
 KiroCrewConfig = _host.need("config", "KiroCrewConfig")
+DEGRADED_WHOLE_CONFIG = _host.need("config.resolution", "DEGRADED_WHOLE_CONFIG")
 KiroCrewAgentConfig = _host.need("config.sections", "KiroCrewAgentConfig")
 default_icon_avatar = _host.need("crew_avatar_seed", "default_icon_avatar")
 member_config_for_id = _host.need("execution_context", "member_config_for_id")
@@ -26,6 +28,8 @@ require_member_memory_store = _host.need("memory_stores", "require_member_memory
 retire_unpublished_allocation = _host.need("memory_stores", "retire_unpublished_allocation")
 loads_user_json = _host.need("user_json", "loads_user_json")
 _await_owned = _host.need("workflows.registry", "_await_owned")
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -82,15 +86,33 @@ def resolve_role(role: str, identity: str):
     return config, name, member
 
 
+def _recorded_member_is_gone(config, identity: str) -> bool:
+    """Whether *config* has no row for the recorded *identity*.
+
+    Only a load that read every row can tell: one that dropped an ``agents`` entry the
+    file still names, or could not read a whole file, may lack a member that exists.
+    """
+    if set(config.degraded_sections) & {"agents", DEGRADED_WHOLE_CONFIG}:
+        return False
+    return all(getattr(member, "member_id", "") != identity for member in config.agents.values())
+
+
 def ensure_team() -> dict[str, str]:
-    """Create missing roles once; retain member edits, IDs, rules and memory."""
+    """Create missing roles; retain member edits, IDs, rules and memory.
+
+    A role whose recorded member is missing from config is created afresh, as on the
+    first enable, and only that role's entry in ``crew.json`` changes. The old identity
+    keeps its retained memory: its store is never bound to the new member, and while
+    the store is retained it reserves the old ID, so the new member gets another one.
+    """
     with _team_lock:
         identities = _read_team()
         for role, spec in ROLES.items():
-            if role in identities:
-                resolve_role(role, identities[role])
-                continue
             config = KiroCrewConfig.load()
+            replaced = identities.get(role)
+            if replaced is not None and not _recorded_member_is_gone(config, replaced):
+                resolve_role(role, replaced)
+                continue
             existing = config.agents.get(spec.name)
             if existing is None:
                 member = KiroCrewAgentConfig(
@@ -134,6 +156,15 @@ def ensure_team() -> dict[str, str]:
                 raise ValueError(f"Bot {spec.name!r} has no private member identity")
             identities[role] = existing.member_id
             store.write_json_atomic(_team_path(), identities)
+            if replaced is not None:
+                logger.warning(
+                    "%s: re-created the %s role: its recorded member %s is no longer in"
+                    " config, and the role now has member %s",
+                    store.APP_NAME,
+                    role,
+                    replaced,
+                    existing.member_id,
+                )
         return identities
 
 

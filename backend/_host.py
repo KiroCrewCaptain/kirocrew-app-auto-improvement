@@ -173,6 +173,7 @@ _LITERALS: dict[str, Any] = {
     "acp.types.EVENT_TOOL_CALL": "tool_call",
     "acp.types.EVENT_TOOL_CALL_UPDATE": "tool_call_update",
     "acp.types.STOP_REASON_STALE_RECOVER": "stale_recover",
+    "config.resolution.DEGRADED_WHOLE_CONFIG": "*",
     "constants.DENY_CAUSE_AUDIT_UNAVAILABLE": "audit_unavailable",
     "constants.DENY_CAUSE_HOOK_ERROR": "hook_error",
     "constants.DENY_CAUSE_POLICY": "policy",
