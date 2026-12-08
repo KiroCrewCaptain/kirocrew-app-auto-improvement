@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from auto_improvement.backend import pr_checks, pr_watchers, store
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 WAIT_S = 10.0
 
@@ -712,16 +713,30 @@ class TestGitOutputDecoding:
     def _repo_with_binary(self, tmp_path: Path) -> Path:
         repo = tmp_path / "binrepo"
         repo.mkdir()
-        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-        subprocess.run(["git", "config", "user.email", "t@t"], cwd=repo, check=True)
-        subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True, timeout=FALLBACK_TIMEOUT_SECS)
+        subprocess.run(
+            ["git", "config", "user.email", "t@t"],
+            cwd=repo,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "config", "user.name", "t"], cwd=repo, check=True, timeout=FALLBACK_TIMEOUT_SECS
+        )
         (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
-        subprocess.run(["git", "commit", "-qm", "seed"], cwd=repo, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True, timeout=FALLBACK_TIMEOUT_SECS)
+        subprocess.run(
+            ["git", "commit", "-qm", "seed"], cwd=repo, check=True, timeout=FALLBACK_TIMEOUT_SECS
+        )
         # 0x89 is the PNG magic byte — the exact byte that raised in the field.
         (repo / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8)
-        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
-        subprocess.run(["git", "commit", "-qm", "add binary"], cwd=repo, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True, timeout=FALLBACK_TIMEOUT_SECS)
+        subprocess.run(
+            ["git", "commit", "-qm", "add binary"],
+            cwd=repo,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         return repo
 
     def test_a_binary_diff_does_not_raise(self, tmp_path: Path) -> None:

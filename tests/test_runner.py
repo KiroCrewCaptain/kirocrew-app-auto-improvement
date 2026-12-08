@@ -40,6 +40,7 @@ from auto_improvement.backend import routes
 from auto_improvement.backend import runner as R
 from auto_improvement.backend import store
 from kiro_crew.dashboard.crash_dump_store import current_process_identity
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 # ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -54,6 +55,7 @@ def _git(*args: str, cwd: Path) -> None:
         text=True,
         encoding="utf-8",
         cwd=str(cwd),
+        timeout=FALLBACK_TIMEOUT_SECS,
     )
 
 
@@ -65,6 +67,7 @@ def _tiny_repo(root: Path, *, push_disabled: bool = True) -> Path:
         check=True,
         capture_output=True,
         cwd=str(root),
+        timeout=FALLBACK_TIMEOUT_SECS,
     )
     _git("config", "user.email", "test@example.invalid", cwd=root)
     _git("config", "user.name", "Test", cwd=root)
@@ -1163,7 +1166,12 @@ class TestWhichCloneANewRunMaySweep:
         assert spec is not None
         clone = store.scratch_path() / spec.dir_name
         clone.mkdir(parents=True)
-        subprocess.run(["git", "init", "-q", str(clone)], check=True, cwd=str(clone))
+        subprocess.run(
+            ["git", "init", "-q", str(clone)],
+            check=True,
+            cwd=str(clone),
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         value = R.clone_setup._clone_identity(spec) if identity is None else identity
         _git("config", "--local", R.clone_setup._CLONE_IDENTITY_KEY, value, cwd=clone)
         return {"clone": str(clone), "target_url": cls._TARGET}

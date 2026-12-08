@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
+
 
 def test_a_host_hook_that_refuses_commits_does_not_reach_a_fixture_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -32,9 +34,11 @@ def test_a_host_hook_that_refuses_commits_does_not_reach_a_fixture_commit(
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "init", "-q", "-b", "main"], cwd=repo, check=True, timeout=FALLBACK_TIMEOUT_SECS
+    )
     (repo / "seed.py").write_text("x = 1\n", encoding="utf-8")
-    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, timeout=FALLBACK_TIMEOUT_SECS)
     result = subprocess.run(
         ["git", "commit", "-qm", "seed"],
         cwd=repo,
@@ -42,5 +46,6 @@ def test_a_host_hook_that_refuses_commits_does_not_reach_a_fixture_commit(
         text=True,
         encoding="utf-8",
         errors="replace",
+        timeout=FALLBACK_TIMEOUT_SECS,
     )
     assert result.returncode == 0, result.stderr

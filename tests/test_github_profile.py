@@ -31,6 +31,7 @@ from auto_improvement.spine.profile import (
     Ruler,
     TargetProfile,
 )
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 
 def _profile(tmp_path: Path, **kw) -> gp.GitHubRepoProfile:
@@ -195,11 +196,17 @@ class TestIsolation:
 
         clone = tmp_path / "clone"
         clone.mkdir()
-        subprocess.run(["git", "init", "-q", str(clone)], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "init", "-q", str(clone)],
+            check=True,
+            capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         subprocess.run(
             ["git", "-C", str(clone), "remote", "add", "origin", "https://example.invalid/x.git"],
             check=True,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         iso = gp.RepoIsolation(clone_path=clone)
         assert iso.push_disabled() is False
@@ -212,6 +219,7 @@ class TestIsolation:
             ["git", "-C", str(clone), "remote", "set-url", "--push", "origin", "DISABLED_NO_PUSH"],
             check=True,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         assert iso.push_disabled() is False, "a live FETCH url is still a push target"
 
@@ -221,6 +229,7 @@ class TestIsolation:
             ["git", "-C", str(clone), "remote", "set-url", "origin", "DISABLED_NO_PUSH"],
             check=True,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         assert iso.push_disabled() is True
 
@@ -229,6 +238,7 @@ class TestIsolation:
                 ["git", "-C", str(clone), "config", "--add", key, "https://example.invalid/x"],
                 check=True,
                 capture_output=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
             )
         assert iso.push_disabled() is False
 

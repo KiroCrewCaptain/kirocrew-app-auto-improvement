@@ -23,6 +23,7 @@ from auto_improvement.tests.dogfood_learnings_helpers import (  # noqa: F401
 )
 from auto_improvement.tests.driver_family import patch_family
 from auto_improvement.tests.synthetic_credentials_helpers import synth
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 #: A GitLab personal access token in its published form (``glpat-`` and 20 characters).
 _GLPAT = "glpat-" + synth(20, seed=7)
@@ -114,6 +115,7 @@ class TestEachBugPRCarriesOnlyItsOwnFix:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
 
         (clone / "a.py").write_text("FIX_A = 1\n", encoding="utf-8")
@@ -129,6 +131,7 @@ class TestEachBugPRCarriesOnlyItsOwnFix:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout
         assert "FIX_A" in chained and "FIX_B" in chained, "the chaining premise no longer holds"
 
@@ -143,13 +146,20 @@ class TestEachBugPRCarriesOnlyItsOwnFix:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout
         assert "FIX_B" in isolated
         assert "FIX_A" not in isolated, "the reset did not isolate the second winner"
 
     @staticmethod
     def _git(*args: str, cwd) -> None:
-        subprocess.run(["git", "-C", str(cwd), *args], cwd=cwd, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(cwd), *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
 
 
 class TestTheCredentialScanCannotSelfDiff:
@@ -168,26 +178,60 @@ class TestTheCredentialScanCannotSelfDiff:
     @staticmethod
     def _repo(tmp_path: Path) -> tuple[Path, Path]:
         remote = tmp_path / "r.git"
-        subprocess.run(["git", "init", "-q", "--bare", str(remote)], cwd=remote.parent, check=True)
+        subprocess.run(
+            ["git", "init", "-q", "--bare", str(remote)],
+            cwd=remote.parent,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         clone = tmp_path / "c"
         subprocess.run(
             ["git", "clone", "-q", str(remote), str(clone)],
             cwd=clone.parent,
             check=True,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         for k, v in (("user.email", "a@b.c"), ("user.name", "T")):
-            subprocess.run(["git", "-C", str(clone), "config", k, v], cwd=clone, check=True)
+            subprocess.run(
+                ["git", "-C", str(clone), "config", k, v],
+                cwd=clone,
+                check=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
+            )
         (clone / "m.py").write_text("x = 1\n", encoding="utf-8")
-        subprocess.run(["git", "-C", str(clone), "add", "-A"], cwd=clone, check=True)
-        subprocess.run(["git", "-C", str(clone), "commit", "-qm", "base"], cwd=clone, check=True)
-        subprocess.run(["git", "-C", str(clone), "branch", "-M", "work"], cwd=clone, check=True)
         subprocess.run(
-            ["git", "-C", str(clone), "push", "-q", "origin", "work"], cwd=clone, check=True
+            ["git", "-C", str(clone), "add", "-A"],
+            cwd=clone,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "-C", str(clone), "commit", "-qm", "base"],
+            cwd=clone,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "-C", str(clone), "branch", "-M", "work"],
+            cwd=clone,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "-C", str(clone), "push", "-q", "origin", "work"],
+            cwd=clone,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         # The winner commit carries a credential.
         (clone / "m.py").write_text(f"x = 1\nAWS_KEY = '{_GLPAT}'\n", encoding="utf-8")
-        subprocess.run(["git", "-C", str(clone), "commit", "-qam", "fix"], cwd=clone, check=True)
+        subprocess.run(
+            ["git", "-C", str(clone), "commit", "-qam", "fix"],
+            cwd=clone,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         return remote, clone
 
     def _recipe(self, tmp_path: Path, base_ref: str):
@@ -244,7 +288,12 @@ class TestProvisionalCommitFailsClosed:
             "GIT_COMMITTER_EMAIL": "t@t",
         }
         subprocess.run(
-            ["git", "-C", str(cwd), *args], cwd=cwd, check=True, capture_output=True, env=env
+            ["git", "-C", str(cwd), *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            env=env,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
 
     def _clone_on_a_branch(self, tmp_path: Path) -> Path:
@@ -286,6 +335,7 @@ class TestProvisionalCommitFailsClosed:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
 
         # Force ONLY the `git commit` to fail, letting real staging/reset run. A pre-commit
@@ -312,6 +362,7 @@ class TestProvisionalCommitFailsClosed:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert head_after == head_before, "HEAD moved despite the commit failing"
 
@@ -378,6 +429,7 @@ class TestProvisionalCommitFailsClosed:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert dirty == "", f"the rejected diff was left behind: {dirty!r}"
         assert not (clone / "added.txt").exists(), "a file the rejected patch created survived"
@@ -448,13 +500,31 @@ class TestWinnerIsInTheTreeBeforeDrafting:
 
         from auto_improvement.spine.driver import Driver
 
-        subprocess.run(["git", "init", "-q", str(tmp_path)], cwd=tmp_path, check=True)
-        for k, v in (("user.email", "t@e"), ("user.name", "t")):
-            subprocess.run(["git", "-C", str(tmp_path), "config", k, v], cwd=tmp_path, check=True)
-        (tmp_path / "a.txt").write_text("x", encoding="utf-8")
-        subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], cwd=tmp_path, check=True)
         subprocess.run(
-            ["git", "-C", str(tmp_path), "commit", "-qm", "init"], cwd=tmp_path, check=True
+            ["git", "init", "-q", str(tmp_path)],
+            cwd=tmp_path,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        for k, v in (("user.email", "t@e"), ("user.name", "t")):
+            subprocess.run(
+                ["git", "-C", str(tmp_path), "config", k, v],
+                cwd=tmp_path,
+                check=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
+            )
+        (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+        subprocess.run(
+            ["git", "-C", str(tmp_path), "add", "-A"],
+            cwd=tmp_path,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "-C", str(tmp_path), "commit", "-qm", "init"],
+            cwd=tmp_path,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
 
         drv = Driver.__new__(Driver)  # no full wiring needed for the staging step
@@ -511,19 +581,30 @@ class TestWinnerIsInTheTreeBeforeDrafting:
 
         def git(*args: str, cwd) -> None:
             subprocess.run(
-                ["git", "-C", str(cwd), *args], cwd=cwd, check=True, capture_output=True, env=env
+                ["git", "-C", str(cwd), *args],
+                cwd=cwd,
+                check=True,
+                capture_output=True,
+                env=env,
+                timeout=FALLBACK_TIMEOUT_SECS,
             )
 
         # A clone with a LOCAL `main` tracking `origin/main` — exactly the state
         # `clone_setup.checkout_branch` leaves before the driver runs.
         bare = tmp_path / "up.git"
-        subprocess.run(["git", "init", "-q", "--bare", str(bare)], cwd=bare.parent, check=True)
+        subprocess.run(
+            ["git", "init", "-q", "--bare", str(bare)],
+            cwd=bare.parent,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         clone = tmp_path / "clone"
         subprocess.run(
             ["git", "clone", "-q", str(bare), str(clone)],
             cwd=clone.parent,
             check=True,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         (clone / "f.txt").write_text("base\n", encoding="utf-8")
         git("add", "-A", cwd=clone)
@@ -558,6 +639,7 @@ class TestWinnerIsInTheTreeBeforeDrafting:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
 
         # Cycle 2: the next stage checks out the branch again. An empty-diff winner
@@ -571,13 +653,16 @@ class TestWinnerIsInTheTreeBeforeDrafting:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert (
             head_ref == "main"
         ), f"HEAD detached to {head_ref!r} — cycle-2 checkout orphaned the branch"
         # The load-bearing assertion: cycle 1's commit is still on the branch.
         ancestor = subprocess.run(
-            ["git", "-C", str(clone), "merge-base", "--is-ancestor", c1, "HEAD"], cwd=clone
+            ["git", "-C", str(clone), "merge-base", "--is-ancestor", c1, "HEAD"],
+            cwd=clone,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).returncode
         assert ancestor == 0, "cycle-1 kept commit was discarded by cycle-2's checkout"
 
@@ -988,6 +1073,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
                 encoding="utf-8",
                 cwd=clone,
                 check=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
             )
             return done.stdout.strip()
 
@@ -1050,11 +1136,17 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
 
             def run(self, _prompt: str, **_kw: object):  # type: ignore[no-untyped-def]
                 (clone / "f.py").write_text("def g():\n    return 99\n", encoding="utf-8")
-                subprocess.run(["git", "-C", str(clone), "add", "f.py"], cwd=clone, check=True)
+                subprocess.run(
+                    ["git", "-C", str(clone), "add", "f.py"],
+                    cwd=clone,
+                    check=True,
+                    timeout=FALLBACK_TIMEOUT_SECS,
+                )
                 subprocess.run(
                     ["git", "-C", str(clone), "commit", "-q", "--amend", "--no-edit"],
                     cwd=clone,
                     check=True,
+                    timeout=FALLBACK_TIMEOUT_SECS,
                 )
                 return SimpleNamespace(text="REVIEW: clean")
 
@@ -1069,6 +1161,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert head_now != verified, "the reviewer stub did not move HEAD"
 
@@ -1110,6 +1203,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert publishes[0][3] == full, publishes[0]
         assert publishes[0][3] != "HEAD"
@@ -1142,16 +1236,23 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
 
         def _scan_then_amend(_blob: str):  # type: ignore[no-untyped-def]
             """Stands in for a background amend landing while the scan runs."""
             (clone / "f.py").write_text("def g():\n    return 99\n", encoding="utf-8")
-            subprocess.run(["git", "-C", str(clone), "add", "f.py"], cwd=clone, check=True)
+            subprocess.run(
+                ["git", "-C", str(clone), "add", "f.py"],
+                cwd=clone,
+                check=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
+            )
             subprocess.run(
                 ["git", "-C", str(clone), "commit", "-q", "--amend", "--no-edit"],
                 cwd=clone,
                 check=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
             )
             return True, 0
 
@@ -1174,6 +1275,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert after != before, "the injected move did not apply, so this proves nothing"
 
@@ -1219,11 +1321,17 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             gate_calls.append(1)
             if len(gate_calls) == 1:  # only after the PRE-scan gate, not the post-scan one
                 (clone / "f.py").write_text("def g():\n    return 99\n", encoding="utf-8")
-                subprocess.run(["git", "-C", str(clone), "add", "f.py"], cwd=clone, check=True)
+                subprocess.run(
+                    ["git", "-C", str(clone), "add", "f.py"],
+                    cwd=clone,
+                    check=True,
+                    timeout=FALLBACK_TIMEOUT_SECS,
+                )
                 subprocess.run(
                     ["git", "-C", str(clone), "commit", "-q", "--amend", "--no-edit"],
                     cwd=clone,
                     check=True,
+                    timeout=FALLBACK_TIMEOUT_SECS,
                 )
             return out
 
@@ -1245,6 +1353,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         original = subprocess.run(
             ["git", "-C", str(clone), "rev-list", "-1", f"{verified}^{{commit}}"],
@@ -1253,6 +1362,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert gate_calls, "the pre-scan gate never ran, so nothing was injected"
         assert head_now != original, "the injection did not move HEAD, so this proves nothing"
@@ -1285,6 +1395,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
 
         class _ShadowingReviewer:
@@ -1292,16 +1403,23 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
 
             def run(self, _prompt: str, **_kw: object):  # type: ignore[no-untyped-def]
                 (clone / "f.py").write_text("def g():\n    return 99\n", encoding="utf-8")
-                subprocess.run(["git", "-C", str(clone), "add", "f.py"], cwd=clone, check=True)
+                subprocess.run(
+                    ["git", "-C", str(clone), "add", "f.py"],
+                    cwd=clone,
+                    check=True,
+                    timeout=FALLBACK_TIMEOUT_SECS,
+                )
                 subprocess.run(
                     ["git", "-C", str(clone), "commit", "-q", "--amend", "--no-edit"],
                     cwd=clone,
                     check=True,
+                    timeout=FALLBACK_TIMEOUT_SECS,
                 )
                 subprocess.run(
                     ["git", "-C", str(clone), "branch", short, "HEAD"],
                     cwd=clone,
                     check=True,
+                    timeout=FALLBACK_TIMEOUT_SECS,
                 )
                 return SimpleNamespace(text="REVIEW: clean")
 
@@ -1318,6 +1436,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         head = subprocess.run(
             ["git", "-C", str(clone), "rev-list", "-1", "HEAD^{commit}"],
@@ -1326,6 +1445,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert shadow == head, "the shadow ref did not capture the abbreviation"
 
@@ -1352,6 +1472,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clean_clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
 
         class _CleanReviewer:
@@ -1386,6 +1507,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
                 encoding="utf-8",
                 cwd=clone,
                 check=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
             ).stdout.strip()
 
         # A DECOY commit with clean-looking content, then a replacement ref pointing the
@@ -1426,6 +1548,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout
         assert (
             "777" in replaced_read
@@ -1490,6 +1613,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
                 encoding="utf-8",
                 cwd=clone,
                 check=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
             ).stdout.strip()
 
         # The tree content stays CLEAN; only the identity is poisoned. A commit that carried
@@ -1514,6 +1638,7 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
             encoding="utf-8",
             cwd=clone,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout
         assert _GLPAT not in diff_only, "the content path would catch this"
 

@@ -15,15 +15,31 @@ from auto_improvement.backend.clone_setup import (
     DISABLED_NO_PUSH,
     CloneSpec,
 )
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 
 def _seeded_bare(tmp_path: Path) -> Path:
     bare = tmp_path / "remote.git"
-    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, cwd=tmp_path)
+    subprocess.run(
+        ["git", "init", "-q", "--bare", str(bare)],
+        check=True,
+        cwd=tmp_path,
+        timeout=FALLBACK_TIMEOUT_SECS,
+    )
     seed = tmp_path / "seed"
-    subprocess.run(["git", "clone", "-q", str(bare), str(seed)], check=True, cwd=tmp_path)
+    subprocess.run(
+        ["git", "clone", "-q", str(bare), str(seed)],
+        check=True,
+        cwd=tmp_path,
+        timeout=FALLBACK_TIMEOUT_SECS,
+    )
     (seed / "f.txt").write_text("hi")
-    subprocess.run(["git", "-C", str(seed), "add", "f.txt"], check=True, cwd=tmp_path)
+    subprocess.run(
+        ["git", "-C", str(seed), "add", "f.txt"],
+        check=True,
+        cwd=tmp_path,
+        timeout=FALLBACK_TIMEOUT_SECS,
+    )
     subprocess.run(
         [
             "git",
@@ -39,16 +55,19 @@ def _seeded_bare(tmp_path: Path) -> Path:
         ],
         check=True,
         cwd=tmp_path,
+        timeout=FALLBACK_TIMEOUT_SECS,
     )
     subprocess.run(
         ["git", "-C", str(seed), "push", "-q", "origin", "HEAD:main"],
         check=True,
         cwd=tmp_path,
+        timeout=FALLBACK_TIMEOUT_SECS,
     )
     subprocess.run(
         ["git", "--git-dir", str(bare), "symbolic-ref", "HEAD", "refs/heads/main"],
         check=True,
         cwd=tmp_path,
+        timeout=FALLBACK_TIMEOUT_SECS,
     )
     return bare
 
@@ -205,6 +224,7 @@ def test_extra_origin_value_refuses_reuse(tmp_path: Path) -> None:
         ],
         check=True,
         cwd=tmp_path,
+        timeout=FALLBACK_TIMEOUT_SECS,
     )
 
     branches, branch_err = clone_setup.list_clone_branches(clone)
@@ -222,12 +242,18 @@ def test_extra_origin_value_refuses_reuse(tmp_path: Path) -> None:
 def test_disable_push_replaces_every_url_value(tmp_path: Path) -> None:
     bare = _seeded_bare(tmp_path)
     clone = tmp_path / "clone"
-    subprocess.run(["git", "clone", "-q", str(bare), str(clone)], check=True, cwd=tmp_path)
+    subprocess.run(
+        ["git", "clone", "-q", str(bare), str(clone)],
+        check=True,
+        cwd=tmp_path,
+        timeout=FALLBACK_TIMEOUT_SECS,
+    )
     for key in ("remote.origin.url", "remote.origin.pushurl"):
         subprocess.run(
             ["git", "-C", str(clone), "config", "--add", key, bare.as_uri()],
             check=True,
             cwd=tmp_path,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
 
     clone_setup._disable_push(clone)
@@ -419,6 +445,7 @@ def test_a_clone_made_before_identities_were_recorded_is_adopted(tmp_path: Path)
         ["git", "-C", str(clone), "config", "--unset-all", clone_setup._CLONE_IDENTITY_KEY],
         check=True,
         cwd=tmp_path,
+        timeout=FALLBACK_TIMEOUT_SECS,
     )
 
     again, err = _setup(bare, root)
@@ -442,6 +469,7 @@ def test_a_local_branch_named_origin_main_does_not_rename_the_offered_branches(
         ["git", "-C", str(clone), "branch", "origin/main", "refs/remotes/origin/main"],
         check=True,
         cwd=tmp_path,
+        timeout=FALLBACK_TIMEOUT_SECS,
     )
 
     assert clone_setup.list_clone_branches(clone) == (["origin/main", "main"], "")

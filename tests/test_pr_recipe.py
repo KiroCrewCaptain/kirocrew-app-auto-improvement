@@ -20,6 +20,7 @@ from auto_improvement.spine.pr_pipeline import CrPipeline
 from auto_improvement.spine.profile import PRRecipe, StubPRRecipe
 from auto_improvement.tests.synthetic_credentials_helpers import synth
 from auto_improvement.tests.synthetic_credentials_helpers import aws_secret
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 #: A 40-character AWS secret access key of the real shape (no documentation example).
 _AWS_SECRET = aws_secret(seed=62)
@@ -48,11 +49,17 @@ def test_push_refuses_before_git_when_repository_safety_changed(tmp_path: Path) 
     clone = tmp_path / "clone"
     # ``cwd=tmp_path`` on every test-side git: the child must never inherit pytest's
     # working directory (the checkout).
-    subprocess.run(["git", "init", "-q", str(clone)], check=True, cwd=str(tmp_path))
+    subprocess.run(
+        ["git", "init", "-q", str(clone)],
+        check=True,
+        cwd=str(tmp_path),
+        timeout=FALLBACK_TIMEOUT_SECS,
+    )
     subprocess.run(
         ["git", "-C", str(clone), "config", "diff.external", "/attacker/host-code"],
         check=True,
         cwd=str(tmp_path),
+        timeout=FALLBACK_TIMEOUT_SECS,
     )
     recipe = _recipe(tmp_path)
     recipe._git = MagicMock()  # type: ignore[method-assign]
@@ -701,6 +708,7 @@ class TestEveryPushPathScansContent:
                 encoding="utf-8",
                 env=env,
                 cwd=str(tmp_path),
+                timeout=FALLBACK_TIMEOUT_SECS,
             )
 
         git("init", "-q", "-b", "main", ".")
@@ -972,13 +980,19 @@ class TestAFailedDiffIsNeverVacuouslyClean:
         """Pins the premise the guard rests on, so a git behavior change is caught here."""
         import subprocess
 
-        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, cwd=str(tmp_path))
+        subprocess.run(
+            ["git", "init", "-q", str(tmp_path)],
+            check=True,
+            cwd=str(tmp_path),
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         proc = subprocess.run(
             ["git", "-C", str(tmp_path), "diff", "no-such-branch..HEAD"],
             capture_output=True,
             text=True,
             encoding="utf-8",
             cwd=str(tmp_path),
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         assert proc.returncode != 0
         assert proc.stdout == ""
@@ -1005,13 +1019,38 @@ class TestCloneCannotReachTheRemoteAtAll:
 
         up, work = tmp_path / "upstream.git", tmp_path / "work"
         cwd = str(tmp_path)  # never pytest's own working directory (the checkout)
-        subprocess.run(["git", "init", "-q", "--bare", str(up)], check=True, cwd=cwd)
-        subprocess.run(["git", "clone", "-q", str(up), str(work)], capture_output=True, cwd=cwd)
+        subprocess.run(
+            ["git", "init", "-q", "--bare", str(up)],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "clone", "-q", str(up), str(work)],
+            capture_output=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         for k, v in (("user.email", "t@e"), ("user.name", "t")):
-            subprocess.run(["git", "-C", str(work), "config", k, v], check=True, cwd=cwd)
+            subprocess.run(
+                ["git", "-C", str(work), "config", k, v],
+                check=True,
+                cwd=cwd,
+                timeout=FALLBACK_TIMEOUT_SECS,
+            )
         (work / "a.txt").write_text("x")
-        subprocess.run(["git", "-C", str(work), "add", "-A"], check=True, cwd=cwd)
-        subprocess.run(["git", "-C", str(work), "commit", "-qm", "init"], check=True, cwd=cwd)
+        subprocess.run(
+            ["git", "-C", str(work), "add", "-A"],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "-C", str(work), "commit", "-qm", "init"],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
 
         clone_setup._disable_push(work)
 
@@ -1021,6 +1060,7 @@ class TestCloneCannotReachTheRemoteAtAll:
             text=True,
             encoding="utf-8",
             cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert "DISABLED" in fetch.upper(), "the FETCH url is a live push target"
 
@@ -1030,6 +1070,7 @@ class TestCloneCannotReachTheRemoteAtAll:
             text=True,
             encoding="utf-8",
             cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         by_url = subprocess.run(
             ["git", "-C", str(work), "push", fetch, "HEAD:refs/heads/probe"],
@@ -1037,6 +1078,7 @@ class TestCloneCannotReachTheRemoteAtAll:
             text=True,
             encoding="utf-8",
             cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         assert by_name.returncode != 0
         assert by_url.returncode != 0
@@ -1047,6 +1089,7 @@ class TestCloneCannotReachTheRemoteAtAll:
             text=True,
             encoding="utf-8",
             cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert branches == "", f"a push escaped the sandbox: {branches!r}"
 
@@ -1078,25 +1121,64 @@ class TestTrustedPublisherStillWorksAfterNeutralizing:
 
         up, work = tmp_path / "up.git", tmp_path / "work"
         cwd = str(tmp_path)  # never pytest's own working directory (the checkout)
-        subprocess.run(["git", "init", "-q", "--bare", str(up)], check=True, cwd=cwd)
-        subprocess.run(["git", "clone", "-q", str(up), str(work)], capture_output=True, cwd=cwd)
+        subprocess.run(
+            ["git", "init", "-q", "--bare", str(up)],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "clone", "-q", str(up), str(work)],
+            capture_output=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         for k, v in (("user.email", "t@e"), ("user.name", "t")):
-            subprocess.run(["git", "-C", str(work), "config", k, v], check=True, cwd=cwd)
+            subprocess.run(
+                ["git", "-C", str(work), "config", k, v],
+                check=True,
+                cwd=cwd,
+                timeout=FALLBACK_TIMEOUT_SECS,
+            )
         (work / "a.txt").write_text("x")
-        subprocess.run(["git", "-C", str(work), "add", "-A"], check=True, cwd=cwd)
-        subprocess.run(["git", "-C", str(work), "commit", "-qm", "init"], check=True, cwd=cwd)
+        subprocess.run(
+            ["git", "-C", str(work), "add", "-A"],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "-C", str(work), "commit", "-qm", "init"],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         # A real upstream base, so the pre-push content scan's diff resolves.
         subprocess.run(
             ["git", "-C", str(work), "push", "-q", "origin", "HEAD:refs/heads/main"],
             capture_output=True,
             cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         subprocess.run(
-            ["git", "-C", str(work), "fetch", "-q", "origin"], capture_output=True, cwd=cwd
+            ["git", "-C", str(work), "fetch", "-q", "origin"],
+            capture_output=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         (work / "b.txt").write_text("fix")
-        subprocess.run(["git", "-C", str(work), "add", "-A"], check=True, cwd=cwd)
-        subprocess.run(["git", "-C", str(work), "commit", "-qm", "the fix"], check=True, cwd=cwd)
+        subprocess.run(
+            ["git", "-C", str(work), "add", "-A"],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "-C", str(work), "commit", "-qm", "the fix"],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
 
         clone_setup._disable_push(work)
 
@@ -1115,6 +1197,7 @@ class TestTrustedPublisherStillWorksAfterNeutralizing:
             text=True,
             encoding="utf-8",
             cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout
         assert "auto-improvement/bug-abc123" in branches
 
@@ -1131,8 +1214,18 @@ class TestTrustedPublisherStillWorksAfterNeutralizing:
 
         up, work = tmp_path / "up.git", tmp_path / "work"
         cwd = str(tmp_path)  # never pytest's own working directory (the checkout)
-        subprocess.run(["git", "init", "-q", "--bare", str(up)], check=True, cwd=cwd)
-        subprocess.run(["git", "clone", "-q", str(up), str(work)], capture_output=True, cwd=cwd)
+        subprocess.run(
+            ["git", "init", "-q", "--bare", str(up)],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "clone", "-q", str(up), str(work)],
+            capture_output=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         clone_setup._disable_push(work)
         recipe = GitHubPRRecipe(
             user="u", clone_path=work, pr_queue_dir=tmp_path / "q", base_ref="origin/main"
@@ -1232,20 +1325,49 @@ class TestPushedBranchActuallyContainsTheFix:
 
         up, work = tmp_path / "up.git", tmp_path / "w"
         cwd = str(tmp_path)  # never pytest's own working directory (the checkout)
-        subprocess.run(["git", "init", "-q", "--bare", str(up)], check=True, cwd=cwd)
-        subprocess.run(["git", "clone", "-q", str(up), str(work)], capture_output=True, cwd=cwd)
+        subprocess.run(
+            ["git", "init", "-q", "--bare", str(up)],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "clone", "-q", str(up), str(work)],
+            capture_output=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         for k, v in (("user.email", "t@e"), ("user.name", "t")):
-            subprocess.run(["git", "-C", str(work), "config", k, v], check=True, cwd=cwd)
+            subprocess.run(
+                ["git", "-C", str(work), "config", k, v],
+                check=True,
+                cwd=cwd,
+                timeout=FALLBACK_TIMEOUT_SECS,
+            )
         (work / "a.txt").write_text("original\n")
-        subprocess.run(["git", "-C", str(work), "add", "-A"], check=True, cwd=cwd)
-        subprocess.run(["git", "-C", str(work), "commit", "-qm", "init"], check=True, cwd=cwd)
+        subprocess.run(
+            ["git", "-C", str(work), "add", "-A"],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "-C", str(work), "commit", "-qm", "init"],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         subprocess.run(
             ["git", "-C", str(work), "push", "-q", "origin", "HEAD:refs/heads/main"],
             capture_output=True,
             cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         subprocess.run(
-            ["git", "-C", str(work), "fetch", "-q", "origin"], capture_output=True, cwd=cwd
+            ["git", "-C", str(work), "fetch", "-q", "origin"],
+            capture_output=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         return up, work
 
@@ -1260,11 +1382,17 @@ class TestPushedBranchActuallyContainsTheFix:
         up, work = self._repo(tmp_path)
         cwd = str(tmp_path)
         (work / "a.txt").write_text("FIXED\n")
-        subprocess.run(["git", "-C", str(work), "add", "-A"], check=True, cwd=cwd)
+        subprocess.run(
+            ["git", "-C", str(work), "add", "-A"],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         subprocess.run(
             ["git", "-C", str(work), "commit", "-qm", "wip(auto-improvement): staging c1"],
             check=True,
             cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         clone_setup._disable_push(work)
 
@@ -1283,6 +1411,7 @@ class TestPushedBranchActuallyContainsTheFix:
             text=True,
             encoding="utf-8",
             cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout
         assert got.strip() == "FIXED", f"the drafted branch does not carry the fix: {got!r}"
 
@@ -1294,12 +1423,16 @@ class TestPushedBranchActuallyContainsTheFix:
         cwd = str(tmp_path)
         (work / "a.txt").write_text("FIXED\n")
         subprocess.run(
-            ["git", "-C", str(work), "add", "-A"], check=True, cwd=cwd
+            ["git", "-C", str(work), "add", "-A"],
+            check=True,
+            cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )  # staged, NOT committed
         subprocess.run(
             ["git", "-C", str(work), "push", "-q", str(up), "HEAD:refs/heads/staged-probe"],
             capture_output=True,
             cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         got = subprocess.run(
             ["git", "-C", str(up), "show", "staged-probe:a.txt"],
@@ -1307,6 +1440,7 @@ class TestPushedBranchActuallyContainsTheFix:
             text=True,
             encoding="utf-8",
             cwd=cwd,
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout
         assert got.strip() == "original", "staging alone must not be mistaken for a commit"
 

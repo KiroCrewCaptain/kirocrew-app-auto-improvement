@@ -20,6 +20,7 @@ from git_maintenance_helpers import git_maintenance_off_entries
 
 from auto_improvement.backend import commit as commit_mod
 from auto_improvement.spine import driver_commit
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 pytestmark = [
     pytest.mark.skipif(os.name == "nt", reason="marker programs are POSIX shell scripts"),
@@ -527,7 +528,11 @@ def test_watcher_export_argv_runs_no_repo_named_diff_program(tmp_path):
     _g(clone, "config", "diff.external", str(prog))
     # The fixture is live: a bare range diff runs the program. (The planted program exits 1,
     # so git reports its external differ "died"; the marker it wrote first proves it ran.)
-    subprocess.run(["git", "-C", str(clone), "diff", f"{base}...HEAD"], capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(clone), "diff", f"{base}...HEAD"],
+        capture_output=True,
+        timeout=FALLBACK_TIMEOUT_SECS,
+    )
     assert marker.exists(), "fixture is inert: a bare range diff ran no diff.external program"
     marker.unlink()
 

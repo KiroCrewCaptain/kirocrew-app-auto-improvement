@@ -17,6 +17,7 @@ import pytest
 
 from driver_family import patch_family
 from auto_improvement.spine import driver_commit
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 DIFF = "--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n line1\n-line2\n+line2 changed\n line3\n"
 
@@ -75,7 +76,12 @@ def test_lf_diff_applies_to_an_lf_working_tree(tmp_path, monkeypatch, stage):
         monkeypatch.setenv(f"GIT_{key}_EMAIL", "t@t")
 
     def git(*args: str) -> None:
-        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(tmp_path), *args],
+            check=True,
+            capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
 
     git("init", "-q", "-b", "work")
     git("config", "core.autocrlf", "false")
