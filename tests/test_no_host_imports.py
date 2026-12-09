@@ -279,9 +279,10 @@ def _resolver_reach(tree: ast.Module) -> list[str]:
     The one spelling is ``from <package> import _host``, then ``_host.<public name>``.
     The host-call scan below reads ``_host.<binder>(...)`` alone, so this is what keeps
     it whole: nothing is imported out of the resolver module, it is bound under no other
-    name and nothing else is bound as ``_host``, every use of ``_host`` reads a public
-    attribute off it (never the resolver's own lookup internals), and no string in code
-    names the resolver module.
+    name and nothing else is bound as ``_host``, it is never read as an attribute of its
+    package (``backend._host``), every use of ``_host`` reads a public attribute off it
+    (never the resolver's own lookup internals), and no string in code names the
+    resolver module.
     """
     found: list[str] = []
     parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
@@ -305,6 +306,8 @@ def _resolver_reach(tree: ast.Module) -> list[str]:
                 found.append(f"<_host used as a value at line {node.lineno}>")
             elif parent.attr.startswith("_"):
                 found.append(f"<_host.{parent.attr} at line {node.lineno}>")
+        elif isinstance(node, ast.Attribute) and node.attr == "_host":
+            found.append(f"<{ast.unparse(node)} at line {node.lineno}>")
         elif (
             isinstance(node, ast.Constant)
             and isinstance(node.value, str)
@@ -579,6 +582,13 @@ class TestNoHostImports(unittest.TestCase):
                 "<_host used as a value at line 2>"
             ],
             "import auto_improvement.backend._host as h\n": ["<import of _host at line 1>"],
+            "from .. import backend\nbackend._host.need('sandbox', 'run_limited')\n": [
+                "<backend._host at line 2>"
+            ],
+            "import auto_improvement.backend\n"
+            "auto_improvement.backend._host.require('sandbox', 'run_limited')\n": [
+                "<auto_improvement.backend._host at line 2>"
+            ],
             "from . import store as _host\n": ["<store bound as _host at line 1>"],
             "from . import _host\n_host._host_attr('sandbox', 'run_limited')\n": [
                 "<_host._host_attr at line 2>"
