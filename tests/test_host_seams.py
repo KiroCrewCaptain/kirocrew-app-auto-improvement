@@ -287,6 +287,8 @@ class TestCapabilityReport:
         no_gate = SimpleNamespace(sdk_level=_host.REQUIRED_SDK_LEVEL, http_app=object())
         assert _host.capability_issues(no_gate) == [
             "no ctx.require_owner: every owner-only action is refused",
+            "no ctx.audit: an allowed owner-only action is not recorded in the security "
+            "event log",
             "no ctx.lifecycle and no app lifecycle lock: every run start is refused",
         ]
         _host.need("sandbox", "run_limited")
@@ -298,6 +300,7 @@ class TestCapabilityReport:
         old = SimpleNamespace(
             sdk_level=below,
             require_owner=bound_ctx.require_owner,
+            audit=bound_ctx.audit,
             lifecycle=bound_ctx.lifecycle,
             http_app=bound_ctx.http_app,
         )
@@ -317,6 +320,17 @@ class TestCapabilityReport:
         assert _host.sdk_level(SimpleNamespace(sdk_level=True)) == 0
         assert _host.sdk_level(SimpleNamespace()) == 0
         assert _host.sdk_level(SimpleNamespace(sdk_level=1)) == 1
+
+
+class TestAuditSeam:
+    def test_the_contexts_writer_is_taken(self, bound_ctx: Any) -> None:
+        assert _host.audit(bound_ctx) is bound_ctx.audit
+
+    def test_a_context_that_cannot_record_has_no_writer(self) -> None:
+        assert _host.audit(None) is None
+        assert _host.audit(SimpleNamespace()) is None
+        assert _host.audit(SimpleNamespace(audit=None)) is None
+        assert _host.audit(SimpleNamespace(audit=SimpleNamespace(record="no"))) is None
 
 
 class TestOwnerGate:

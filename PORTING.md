@@ -168,8 +168,8 @@ change here.
   `data/` keeps all of it.
 - The two persistent crew members (`auto-improvement-scout`,
   `auto-improvement-engineer`), with their ids, memory stores and workspaces, and the
-  audit rows the built-in wrote (operation `auto_improvement.<verb>` for an allowed
-  owner action, the runner's `auto-improvement-subprocess` rows).
+  runner's `auto-improvement-subprocess` audit rows. The row for an allowed owner
+  action is now the app's own (`ctx.audit`, below).
 
 ## What changed, and why
 
@@ -179,6 +179,7 @@ change here.
 | `register_routes(app)` adding 32 absolute routes, each wrapped in `_require_enabled` (`backend/routes.py:123-133`, `:1573-1612`) | `register_routes(ctx) -> list[Route]` (relative paths, `_ROUTE_TABLE`), handlers looked up by name at call time | The `hooks.routes` contract. `Route` is the app's own frozen dataclass (`backend/_host.py`), accepted structurally from App Kit level 1. The registry takes an app's routes down on disable, so a disabled app answers 404 and no handler reads the enabled flag; the `app_disabled` 403 is gone except at run start (below). |
 | `app.on_startup` (`_bind_watcher_loop`: the watcher loop and `attach_gateway(app["state"])`), `app.on_cleanup` (`_stop_watchers`, `_stop_run`) and `teardown.register_app_disable_hook` (`backend/routes.py:1614-1729`) | `hooks.on_startup(ctx)` (loop, `ctx.http_app["state"]`, then the members and the supervisor) and `hooks.on_shutdown(ctx)` (watchers, then the run, each contained) | The gateway's application is frozen once it serves; an app must not append to it. The gateway calls `on_shutdown` inside the disable request before the enabled flag is written, and at uninstall, reload and exit, so one hook covers both of the built-in's stop paths. |
 | `require_owner_dashboard_request(request, "auto_improvement.<verb>")` on 17 routes (`backend/routes.py:288-1556`) | `ctx.require_owner(request, "<verb>")` (`routes._require_owner`) | The level-1 owner gate, the same host predicate. The host prefixes the app's own name, so a DENIAL is now audited as `auto-improvement.<verb>`. A gateway without the seam refuses every caller, the owner included. |
+| `sel().log_api_access(caller=<dashboard caller>, operation="auto_improvement.<verb>", outcome="allowed", source="dashboard", resources="owner_route")` after each allowed owner action, and `"auto_improvement.deps_install"` / `"install_deps"` for the dependency install (`backend/routes.py:1402` `backend/routes.py:1432`) | `ctx.audit.record("<verb>", "allowed", resources="owner_route principal=<caller>")`, and `"deps_install"` / `"install_deps principal=<caller>"` (`routes._record_allowed`) | The level-0 audit seam. The gateway writes the row as the app (caller `app:auto-improvement`, source `app`, operation `auto-improvement.<verb>`), so an allowed row and the owner gate's denial row share one operation name and the app cannot write a row that reads as the dashboard's; the requesting principal moves to `resources`. An operator's SEL query on the old caller, source or operation misses the new rows. |
 | `store.data_dir()` = `app_data_dir("auto-improvement")` (`backend/store.py:52-56`) | `ctx.data_dir` of the bound context, created owner-only; the gateway's `app_data_dir` only where there is no context (the stdio MCP server) | An external app's data root is its context's. It is the same directory. |
 | `"command": "python3", "args": ["-m", "kiro_crew.apps.builtins.auto_improvement.backend.mcp_server"]` (`app.json:34-50`) | `"args": ["backend/mcp_launch.py"]` | The gateway resolves a bare `python3` to its own interpreter and a `.py` operand inside the app to its absolute path. The launcher registers the app root as a package under a private name (and drops its own directory from `sys.path` first) so the server's relative imports resolve. |
 | Absolute self-imports `kiro_crew.apps.builtins.auto_improvement.*` (`spine/driver.py:1579`, `spine/agent_runner.py:1368-1379`) | Relative imports | Hook files load into a synthetic package named after the app (App Kit `manifest-reference.md`, "Importing your own modules"). |
@@ -290,7 +291,7 @@ runtime the crew runner borrows, are pinned the same way.
 | `kiro_crew.sandbox_spawn` | `scrub_env` | `backend/deps.py:25` | `scrub_env`, the credential scrub of a child's environment | no dependency install (refused) | part of the sandboxed-subprocess seam |
 | `kiro_crew.security` | `redact`, `redact_and_truncate`, `redact_credentials`, `redact_exfiltration_urls`, `write_protected_home_paths` | `backend/commit.py:25` `backend/deps.py:26` `backend/mcp_server.py:26` `backend/pr_watchers.py:1615` `backend/routes.py:29` `backend/runner.py:408` `profiles/github_repo/pr_recipe.py:116` `profiles/github_repo/profile.py:294` `spine/agent_runner.py:644` `spine/driver_commit.py:110` `spine/push_policy.py:204` | `redact`, `redact_and_truncate`, `redact_credentials`, `redact_exfiltration_urls`, `write_protected_home_paths` | every redaction refuses and its text is withheld; a push is refused as unscannable; no measurement | `ctx.scrub` in the hooks; a scrubber reachable from the app's own threads and child processes |
 | `kiro_crew.security.paths_lists` | `_KIRO_PERMISSION_RULE_LEAVES` | `spine/push_policy.py:303` | the kiro-cli permission-rule leaves on the write tier, which the tests' mask leaves out | nothing is left out: a gateway without the list has none of them on its write tier | part of a sensitive-path predicate on the context |
-| `kiro_crew.sel` | `sel` | `backend/mcp_server.py:27` `backend/routes.py:1402` `backend/routes.py:1432` `spine/agent_runner.py:177` `spine/agent_runner.py:650` `spine/agent_runner.py:1232` `spine/agent_runner.py:1278` | `sel()`: the Security Event Log rows the built-in wrote (owner-route allows, agent approvals, MCP tool calls) | the audit write fails, and an approval that requires its row is refused | `ctx.audit` covers in-gateway rows; the stdio server and the runner threads need the same sink |
+| `kiro_crew.sel` | `sel` | `backend/mcp_server.py:27` `spine/agent_runner.py:177` `spine/agent_runner.py:650` `spine/agent_runner.py:1232` `spine/agent_runner.py:1278` | `sel()`: the Security Event Log rows the built-in wrote for agent approvals and MCP tool calls (the owner-route allows go through `ctx.audit`, below) | the audit write fails, and an approval that requires its row is refused | `ctx.audit` covers in-gateway rows; the stdio server and the runner threads need the same sink |
 | `kiro_crew.shared_crew.admission` | `OperationKind` | `spine/crew_runner.py:163` | `OperationKind` for shared-crew turn admission | no member run | part of the crew-member runtime |
 | `kiro_crew.shared_crew.turn_gate` | `run_admitted_or_raise` | `spine/crew_runner.py:164` | `run_admitted_or_raise`: a member turn is admitted like every other turn | no member run | part of the crew-member runtime |
 | `kiro_crew.subprocess_utf8` | `UTF8_TEXT` | `backend/clone_setup.py:46` `backend/deps.py:27` `backend/pr_watchers.py:64` `profiles/github_repo/pr_recipe.py:47` `spine/agent_discovery.py:60` `spine/agent_runner.py:68` `spine/agent_runner_authoring.py:24` `spine/driver.py:46` `spine/driver_publish.py:26` `spine/gate.py:38` `spine/proposer.py:29` `spine/scope.py:26` | `UTF8_TEXT`, the UTF-8 subprocess keywords | the host's current literal | none: a literal |
@@ -299,12 +300,21 @@ runtime the crew runner borrows, are pinned the same way.
 | `kiro_crew.workflows.registry` | `_await_owned` | `backend/crew.py:27` `spine/crew_runner.py:18` | `_await_owned`, the gateway's owned-task wait | no member run; startup refuses | none needed: a small asyncio helper |
 
 The redaction and audit rows deserve a note. `ctx.scrub` and `ctx.audit` are App Kit
-level-0 seams, and the hooks could use them. They are not used, deliberately: the same
-redaction runs in the run supervisor's worker thread, the PR watchers' threads and the
-stdio MCP server's own process, none of which has a context, and the audit rows keep the
-built-in's caller and operation names, which an operator's existing SEL queries read.
-One redactor and one audit sink for every path is what the built-in had; splitting them
-between a seam and the host's internals would be two policies.
+level-0 seams. The row a route writes when the owner gate allows an action, and the row
+for an allowed dependency install, go through `ctx.audit` (`_host.audit`): the gateway
+attributes them to the app itself (caller `app:auto-improvement`, source `app`), names
+the operation `auto-improvement.<verb>` with the verb the owner gate was asked about, so
+an allowed row and the gate's own denial row share one name, and the requesting
+principal travels in `resources` (`owner_route principal=<caller>`, `install_deps
+principal=<caller>`). The built-in wrote those rows as the dashboard caller with source
+`dashboard` and operation `auto_improvement.<verb>`, so an operator's SEL query on the
+old names misses the new rows; the app can no longer write a row that reads as the
+dashboard's. A context without `ctx.audit` writes no row, the action still runs, and
+`ctx.health` names the gap. Redaction is not moved: it runs in the run supervisor's
+worker thread, the PR watchers' threads and the stdio MCP server's own process, none of
+which has a context, and one redactor for every path is what the built-in had. The
+agent approval rows and the MCP server's rows stay on `sel()` until those paths get the
+same sink.
 
 ## Remaining gaps
 

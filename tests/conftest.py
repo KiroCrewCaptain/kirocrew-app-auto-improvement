@@ -309,14 +309,20 @@ def bound_ctx(
     """The context the gateway hands the hooks, bound for every test.
 
     The host's own ``AppContext`` (so ``ctx.require_owner`` is the gateway's owner
-    gate and ``ctx.sdk_level`` its level), naming the test's app data directory. A
-    test that models a gateway without a seam replaces it.
+    gate and ``ctx.sdk_level`` its level), naming the test's app data directory, with
+    the audit writer the gateway's context factory gives every app. A test that models
+    a gateway without a seam replaces it.
     """
+    from kiro_crew.apps.audit_sdk import AuditSDK
     from kiro_crew.apps.context import AppContext
 
     data = tmp_path / "app-data-home"
     data.mkdir(parents=True, exist_ok=True)
-    ctx = AppContext(name=store.APP_NAME, data_dir=data)
+    ctx = AppContext(
+        name=store.APP_NAME,
+        data_dir=data,
+        audit=AuditSDK(store.APP_NAME, named_by_gateway=True),
+    )
     # What one test found missing from the host (a test models a stripped gateway) is
     # that test's own record, not the next one's capability report.
     _floor_monkeypatch.setattr(_host, "_missing", set())

@@ -112,13 +112,14 @@ def _record_offloads(monkeypatch: pytest.MonkeyPatch, module: Any) -> list[str]:
 
 
 async def test_deps_install_audits_the_allowed_install(monkeypatch) -> None:
-    import kiro_crew.sel as sel_mod
+    """The row goes through ``ctx.audit``: attributed to the app, the owner in resources."""
+    import kiro_crew.apps.audit_sdk as audit_sdk
 
     from auto_improvement.backend import routes
 
     app, calls = _deps_app(monkeypatch)
     audit = MagicMock()
-    monkeypatch.setattr(sel_mod, "sel", lambda: audit)
+    monkeypatch.setattr(audit_sdk, "sel", lambda: audit)
     offloaded = _record_offloads(monkeypatch, routes)
     async with _client(app, OWNER) as client:
         resp = await client.post("/api/apps/auto-improvement/deps/install")
@@ -128,7 +129,28 @@ async def test_deps_install_audits_the_allowed_install(monkeypatch) -> None:
     allowed = [
         c.kwargs
         for c in audit.log_api_access.call_args_list
-        if c.kwargs.get("operation") == "auto_improvement.deps_install"
+        if c.kwargs.get("operation") == "auto-improvement.deps_install"
     ]
-    assert [(a["outcome"], a["caller"]) for a in allowed] == [("allowed", OWNER)]
+    assert [(a["outcome"], a["caller"], a["source"]) for a in allowed] == [
+        ("allowed", "app:auto-improvement", "app")
+    ]
+    assert allowed[0]["resources"] == f"install_deps principal={OWNER}"
     assert "_audit_deps_install_allowed_sync" in offloaded, "the audit must run off the event loop"
+
+
+async def test_deps_install_still_runs_without_the_audit_seam(monkeypatch) -> None:
+    """Auditing is best-effort: a context with no ``ctx.audit`` writes no row and runs."""
+    import kiro_crew.apps.audit_sdk as audit_sdk
+
+    from auto_improvement.backend import _host
+
+    app, calls = _deps_app(monkeypatch)
+    audit = MagicMock()
+    monkeypatch.setattr(audit_sdk, "sel", lambda: audit)
+    monkeypatch.setattr(_host.bound(), "audit", None)
+    async with _client(app, OWNER) as client:
+        resp = await client.post("/api/apps/auto-improvement/deps/install")
+        status = resp.status
+    assert status == 200
+    assert calls == [True]
+    assert audit.log_api_access.call_args_list == []
