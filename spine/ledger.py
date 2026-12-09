@@ -31,10 +31,8 @@ from pathlib import Path
 
 from .ledger_lock import LEDGER_WRITE_LOCK
 
-ensure_directory = _host.need_sdk(
-    "owner_only_files", "ensure_directory", sdk="ensure_owner_only_dir"
-)
-owner_only_opener_for = _host.need_sdk("owner_only_files", "owner_only_opener_for")
+ensure_directory = _host.need_sdk("ensure_owner_only_dir")
+owner_only_opener_for = _host.need_sdk("owner_only_opener_for")
 
 # The outcome statuses a finding can land on. Mirrors the source ledger so the
 # morning-collection step (``grep '"status": "filed"'``) is unchanged (M5).

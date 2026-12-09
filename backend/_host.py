@@ -33,20 +33,20 @@ needs two kinds of host surface:
    entering it raises :class:`HostCapabilityMissing`, so the operation that
    needed it stops instead of running some other way (a missing sandbox never
    becomes an unsandboxed spawn, a missing redactor never becomes unredacted
-   text). An exception class falls back to a fresh subclass of
-   :class:`HostCapabilityMissing`, so an ``except`` clause naming it still
-   works; a pure literal constant (an event name, a decision code, the UTF-8
+   text). A pure literal constant (an event name, a decision code, the UTF-8
    subprocess keywords) falls back to the host's current literal, which carries
    no policy. :func:`capability_issues` names every missing one, and
    ``register_routes`` reports them through ``ctx.health``.
 
-   A helper the gateway's public backend SDK (:data:`SDK`) has since published
-   is bound with :func:`need_sdk` (or :func:`require_sdk` with its module, at
-   call time): the SDK's name where the gateway has it, the private name it
-   wraps on an older one. :func:`sdk`, and :func:`require_sdk` given a name
-   alone, read the SDK and nothing else, at :data:`REQUIRED_SDK_LEVEL` or
-   later: the shape a private name moves to once every supported gateway
-   publishes it. :data:`SDK_NAMES` lists the SDK names the app takes.
+   A helper the gateway's public backend SDK (:data:`SDK`) publishes is taken
+   from that SDK alone, under its SDK name, from an SDK at
+   :data:`REQUIRED_SDK_LEVEL` or later, and never as a private name in its
+   place: :func:`need_sdk` binds it at import (with :func:`need`'s refusing
+   stand-in when the gateway lacks it, this interpreter's own value for a
+   platform constant, and a fresh :class:`HostCapabilityMissing` subclass for an
+   exception class, so an ``except`` clause naming it still works),
+   :func:`require_sdk` resolves it at call time and raises, and :func:`sdk`
+   answers ``None``. :data:`SDK_NAMES` lists the SDK names the app takes.
 
 Nothing else in this app names ``kiro_crew``, and this module has no ``import
 kiro_crew`` statement and spells out one host name, :data:`SDK`: every other one
@@ -71,9 +71,16 @@ logger = logging.getLogger("kirocrew.app.auto-improvement")
 
 APP_NAME = "auto-improvement"
 
-#: The App Kit seam level this app is written against: structural route records
-#: and ``ctx.require_owner``.
-REQUIRED_SDK_LEVEL = 1
+#: The App Kit level that publishes every backend SDK name this app takes. Level 27
+#: added ``current_process_identity`` and ``pid_identity_alive``; every other name used
+#: here is older (``ctx.data_home`` 26; the owner-only file, git-pack, GitLab-host,
+#: sandbox-tier and ``isolated_python_argv`` names 21 and 22; ``GitHookScanError`` 17;
+#: the rest of the SDK 7; ``ctx.lifecycle`` 2; structural route records and
+#: ``ctx.require_owner`` 1).
+REQUIRED_SDK_LEVEL = 27
+
+#: The App Kit level of structural route records and ``ctx.require_owner``.
+OWNER_GATE_LEVEL = 1
 
 #: The gateway's public backend SDK package: the one host name this app spells out.
 SDK = "kiro_crew.apps.backend_sdk"
@@ -193,7 +200,6 @@ _LITERALS: dict[str, Any] = {
     "member_workspace.AUTO_WORKSPACE": "",
     "permission_floor.OUTCOME_PENDING_APPROVAL": "approval_pending",
     "permission_floor.OUTCOME_REJECTED_TRANSPORT_FLOOR": "rejected_transport_floor",
-    "platform_compat.IS_WINDOWS": sys.platform == "win32",
     "platform_compat.SIGKILL": getattr(signal, "SIGKILL", 9),
     "sandbox.LAUNCHER_EXIT_PREFIXES": (
         "sandbox: BLOCKED",
@@ -208,19 +214,12 @@ _LITERALS: dict[str, Any] = {
     ),
 }
 
-#: Exception classes the app names in an ``except`` clause. Without the gateway's
-#: own class the stand-in is a fresh :class:`HostCapabilityMissing` subclass, which
-#: the code that would have raised it (also the gateway's) never raises.
-_EXCEPTIONS = frozenset({"git_config_hooks.ConfigHookScanError"})
-
 
 def need(module: str, name: str) -> Any:
     """The gateway's ``kiro_crew.<module>.<name>``, or a stand-in.
 
     The stand-in refuses every use (:class:`Unavailable`), except for the pure
-    constants in :data:`_LITERALS` (the host's current literal) and the
-    exception classes in :data:`_EXCEPTIONS` (a :class:`HostCapabilityMissing`
-    subclass, so an ``except`` clause naming it still works).
+    constants in :data:`_LITERALS` (the host's current literal).
     """
     key = f"{module}.{name}"
     qualified = f"{_qualify(module)}.{name}"
@@ -230,8 +229,6 @@ def need(module: str, name: str) -> Any:
     _note_missing(qualified)
     if key in _LITERALS:
         return _LITERALS[key]
-    if key in _EXCEPTIONS:
-        return type(name, (HostCapabilityMissing,), {"__module__": __name__})
     return Unavailable(qualified)
 
 
@@ -300,22 +297,14 @@ def _int_level(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-def _sdk_attr(sdk_name: str) -> Any | None:
-    """The backend SDK's ``sdk_name`` at any SDK level, or ``None`` when it lacks it.
+def sdk(name: str) -> Any | None:
+    """The backend SDK's *name*, or ``None`` when the gateway does not provide it.
 
-    What :func:`need_sdk` reads before it falls back to the private name.
+    ``None`` also for an SDK below :data:`REQUIRED_SDK_LEVEL`, so a name is never taken
+    from a build whose other seams this app cannot use, and never a private name in its
+    place. A name whose binding fails is not provided. Nothing is recorded as missing:
+    a caller that needs the name uses :func:`need_sdk` or :func:`require_sdk`.
     """
-    module = _host_module(SDK)
-    if module is None:
-        return None
-    try:
-        return getattr(module, sdk_name, None)
-    except Exception:  # noqa: BLE001 - a name the SDK cannot load is a name it lacks
-        return None
-
-
-def _sdk_published(name: str) -> Any | None:
-    """:func:`sdk`'s lookup, under a name :func:`require_sdk`'s ``sdk=`` cannot shadow."""
     module = _host_module(SDK)
     if module is None:
         return None
@@ -327,52 +316,47 @@ def _sdk_published(name: str) -> Any | None:
         return None
 
 
-def sdk(name: str) -> Any | None:
-    """The backend SDK's *name*, or ``None`` when the gateway does not provide it.
+#: SDK names that are pure constants, with this interpreter's own value as the stand-in
+#: when the gateway's SDK does not provide them: a platform fact, never a policy.
+_SDK_LITERALS: dict[str, Any] = {"IS_WINDOWS": sys.platform == "win32"}
 
-    ``None`` also for an SDK below :data:`REQUIRED_SDK_LEVEL`, so a name is never taken
-    from a build whose other seams this app cannot use, and never a private name in its
-    place. A name whose binding fails is not provided. Nothing is recorded as missing:
-    a caller that needs the name uses :func:`require_sdk`.
+#: SDK exception classes the app names in an ``except`` clause. Without the SDK the
+#: stand-in is a fresh :class:`HostCapabilityMissing` subclass, which nothing raises.
+_SDK_EXCEPTIONS = frozenset({"GitHookScanError"})
+
+
+def need_sdk(name: str) -> Any:
+    """The backend SDK's *name*, bound at import, or :func:`need`'s refusing stand-in.
+
+    What :func:`sdk` answers. When that is ``None`` the name is recorded as missing and
+    the stand-in refuses every use (:class:`Unavailable`), except for the pure constants
+    in :data:`_SDK_LITERALS` (this interpreter's own value) and the exception classes in
+    :data:`_SDK_EXCEPTIONS` (a :class:`HostCapabilityMissing` subclass, so an ``except``
+    clause naming it still works). Never a private name in its place.
     """
-    return _sdk_published(name)
-
-
-def need_sdk(module: str, name: str, *, sdk: str = "") -> Any:
-    """:func:`need`'s ``module.name``, taken from the public backend SDK when it has it.
-
-    For a host helper the backend SDK (``kiro_crew.apps.backend_sdk``) publishes under
-    *sdk* (by default the same name): that SDK name is the private
-    ``kiro_crew.<module>.<name>``, or a wrapper that calls it, so a gateway whose SDK
-    has it hands back the public one, and an older gateway (whose SDK predates the
-    name, or that has no SDK) the private one, and the app runs the same on both. A
-    gateway with neither gets :func:`need`'s stand-in, with the private name recorded
-    as missing.
-    """
-    value = _sdk_attr(sdk or name)
-    return value if value is not None else need(module, name)
-
-
-def require_sdk(module_or_name: str, name: str = "", *, sdk: str = "") -> Any:
-    """A backend SDK name resolved at call time; raise when the gateway has none.
-
-    ``require_sdk(name)`` is :func:`sdk`'s *name*, with no private fallback: below
-    :data:`REQUIRED_SDK_LEVEL`, or without the name, it raises
-    :class:`HostCapabilityMissing` and records the name as missing.
-
-    ``require_sdk(module, name, sdk=...)`` is :func:`need_sdk` resolved at call time:
-    the SDK's *sdk* (by default *name*) at any SDK level, else the private
-    ``module.name``; it raises like :func:`require`.
-    """
-    if name:
-        value = _sdk_attr(sdk or name)
-        return value if value is not None else require(module_or_name, name)
-    if sdk:
-        raise TypeError("require_sdk(name) takes the SDK's own name, not sdk=")
-    value = _sdk_published(module_or_name)
+    value = sdk(name)
     if value is not None:
         return value
-    qualified = f"{SDK}.{module_or_name}"
+    qualified = f"{SDK}.{name}"
+    _note_missing(qualified)
+    if name in _SDK_LITERALS:
+        return _SDK_LITERALS[name]
+    if name in _SDK_EXCEPTIONS:
+        return type(name, (HostCapabilityMissing,), {"__module__": __name__})
+    return Unavailable(qualified)
+
+
+def require_sdk(name: str) -> Any:
+    """The backend SDK's *name*, resolved at call time; raise when the gateway has none.
+
+    What :func:`sdk` answers, with no private fallback: below
+    :data:`REQUIRED_SDK_LEVEL`, or without the name, it raises
+    :class:`HostCapabilityMissing` and records the name as missing.
+    """
+    value = sdk(name)
+    if value is not None:
+        return value
+    qualified = f"{SDK}.{name}"
     _note_missing(qualified)
     raise HostCapabilityMissing(
         f"the Kiro Crew gateway does not provide {qualified} (App Kit level "
@@ -380,12 +364,14 @@ def require_sdk(module_or_name: str, name: str = "", *, sdk: str = "") -> Any:
     )
 
 
-#: The backend SDK names this app takes, through :func:`sdk`, :func:`require_sdk` or a
-#: :func:`need_sdk` binding. ``tests/test_no_host_imports.py`` holds it equal to the
+#: The backend SDK names this app takes, through :func:`sdk`, :func:`need_sdk` or
+#: :func:`require_sdk`. ``tests/test_no_host_imports.py`` holds it equal to the
 #: names the code hands this module.
 SDK_NAMES: tuple[str, ...] = (
     "GitHookScanError",
+    "IS_WINDOWS",
     "atomic_write",
+    "configured_sandbox_mode",
     "current_process_identity",
     "effective_sandbox_mode",
     "ensure_owner_only_dir",
@@ -393,6 +379,7 @@ SDK_NAMES: tuple[str, ...] = (
     "gitlab_ambient_token_allowed",
     "gitlab_hosts",
     "is_link_or_junction",
+    "isolated_python_argv",
     "mkdirs_owner_only",
     "owner_only_opener_for",
     "pid_identity_alive",
@@ -550,13 +537,19 @@ def report_health(ctx: Any, issues: list[str]) -> None:
 def capability_issues(ctx: Any) -> list[str]:
     """Why this gateway cannot run every part of the app, one sentence each."""
     issues: list[str] = []
-    if sdk_level(ctx) < REQUIRED_SDK_LEVEL:
+    level = sdk_level(ctx)
+    if level < OWNER_GATE_LEVEL:
         issues.append(
-            f"App Kit level {sdk_level(ctx)} is below {REQUIRED_SDK_LEVEL}: routes may not "
-            "register and every owner-only action is refused"
+            f"App Kit level {level} is below {OWNER_GATE_LEVEL}: routes may not register "
+            "and every owner-only action is refused"
         )
     elif not callable(getattr(ctx, "require_owner", None)):
         issues.append("no ctx.require_owner: every owner-only action is refused")
+    if level < REQUIRED_SDK_LEVEL:
+        issues.append(
+            f"App Kit level {level} is below {REQUIRED_SDK_LEVEL}: the backend SDK names "
+            "this app takes are not provided, and the operations that need them refuse"
+        )
     if lifecycle(ctx) is None and not (
         fallback("apps.manager", "app_lifecycle_lock")
         and fallback("apps.manager", "is_app_enabled")

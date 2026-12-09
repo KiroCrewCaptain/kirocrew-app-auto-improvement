@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from auto_improvement.backend import deps
+from kiro_crew import platform_compat
 
 
 def _stub_bin(name: str) -> str:
@@ -86,7 +87,7 @@ class TestWhich:
         monkeypatch.setenv("PATH", "relative")
         assert deps._which("ruff") == ""
         # Stub the pip launch: nothing installs, and no WindowsPath is built on POSIX.
-        monkeypatch.setattr(deps.platform_compat, "isolated_python_argv", lambda *a: ["py", *a])
+        monkeypatch.setattr(deps, "isolated_python_argv", lambda *a: ["py", *a])
         monkeypatch.setattr(deps.subprocess, "run", lambda *_a, **_k: _proc(0))
         assert deps.install_deps()["installed"] == ["ruff"]
 
@@ -310,7 +311,7 @@ class TestInstallDeps:
         import site
 
         monkeypatch.setattr(site, "ENABLE_USER_SITE", False)
-        monkeypatch.setattr(deps.platform_compat, "is_bundled_interpreter", lambda: False)
+        monkeypatch.setattr(platform_compat, "is_bundled_interpreter", lambda: False)
         seen: dict[str, Any] = {}
 
         def _run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:

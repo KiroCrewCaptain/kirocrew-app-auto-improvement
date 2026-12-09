@@ -75,7 +75,7 @@ from ..spine.git_safety import (
 from . import pr_checks, store
 
 redact_via_context = _host.need("platform.context", "redact_via_context")
-rmtree_force = _host.need_sdk("platform_compat", "rmtree_force")
+rmtree_force = _host.need_sdk("rmtree_force")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 logger = logging.getLogger(__name__)

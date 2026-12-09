@@ -32,14 +32,24 @@ import time
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 
-read_json_or = _host.need_sdk("atomic_write", "read_json_or")
-ensure_directory = _host.need_sdk(
-    "owner_only_files", "ensure_directory", sdk="ensure_owner_only_dir"
-)
-owner_only_opener_for = _host.need_sdk("owner_only_files", "owner_only_opener_for")
-write_text_owner_only_in_home = _host.need("owner_only_files", "write_text_owner_only_in_home")
+read_json_or = _host.need_sdk("read_json_or")
+ensure_directory = _host.need_sdk("ensure_owner_only_dir")
+owner_only_opener_for = _host.need_sdk("owner_only_opener_for")
 
 logger = logging.getLogger(__name__)
+
+
+def write_text_owner_only_in_home(path: Path, text: str) -> None:
+    """``Path.write_text`` of *text* (UTF-8), created ``0600`` inside the data home.
+
+    The backend SDK's ``owner_only_opener_for`` decides: inside the data home a new file
+    is born owner-only and a link at the final name raises ``OSError``; anywhere else it
+    answers ``None``, ``open``'s own default, so the file is created as a plain
+    ``Path.write_text`` creates it.
+    """
+    with open(path, "w", encoding="utf-8", opener=owner_only_opener_for(path)) as handle:
+        handle.write(text)
+
 
 # The spine fixes these control columns; the ruler contributes the primary-metric,
 # per-stage and guardrail columns (02_arch §3.3). For M0 we write the control set

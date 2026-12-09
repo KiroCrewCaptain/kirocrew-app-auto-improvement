@@ -53,7 +53,7 @@ from .git_safety import (
 )
 
 redact_via_context = _host.need("platform.context", "redact_via_context")
-rmtree_force = _host.need_sdk("platform_compat", "rmtree_force")
+rmtree_force = _host.need_sdk("rmtree_force")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 # Module logger — the gate is Phase C, where candidates are mechanically rejected before

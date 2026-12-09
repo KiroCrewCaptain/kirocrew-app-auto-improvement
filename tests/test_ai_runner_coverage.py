@@ -427,7 +427,8 @@ class TestCredentialConfinement:
             ("standard", None, "standard"),
             ("off", None, "off"),
             ("", None, "unset"),
-            (None, None, "unset"),
+            # The backend SDK reads the configured tier as text.
+            (None, None, "None"),
             ("  STRICT  ", None, "  STRICT  "),
         ],
     )
@@ -441,14 +442,27 @@ class TestCredentialConfinement:
         assert "acceptUnsandboxedAgentRisk" in reason
 
     def test_unreadable_config_fails_closed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An unreadable config reads as the gateway's own fallback tier, never ``strict``."""
+        from kiro_crew import sandbox
         from kiro_crew.config import KiroCrewConfig
 
         def _boom() -> Any:
             raise OSError("config unreadable")
 
         monkeypatch.setattr(KiroCrewConfig, "load", staticmethod(_boom))
+        monkeypatch.setattr(sandbox, "_governance_sandbox_floor", lambda: None)
+        reason = R._credentials_are_unconfined()
+        assert "the gateway sandbox is 'auto'" in reason
+        assert "requires a sandbox.min_level governance floor of 'strict'" in reason
+
+    def test_a_gateway_without_the_sandbox_names_fails_closed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from auto_improvement.backend import _host
+
+        monkeypatch.setattr(_host, "_host_module", lambda module: None)
         assert R._credentials_are_unconfined() == (
-            "the gateway sandbox setting could not be read (OSError)"
+            "the gateway sandbox setting could not be read (HostCapabilityMissing)"
         )
 
     def test_explicit_acknowledgement_short_circuits(self, monkeypatch: pytest.MonkeyPatch) -> None:

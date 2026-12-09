@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-is_link_or_junction = _host.need_sdk("platform_compat", "is_link_or_junction")
+is_link_or_junction = _host.need_sdk("is_link_or_junction")
 
 # A boot callable: boots the measurement runtime once and tears it down. It returns
 # nothing the spine inspects — the WHOLE point is that the spine measures the host-state

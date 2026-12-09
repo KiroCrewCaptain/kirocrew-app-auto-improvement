@@ -99,6 +99,7 @@ from ...spine.contracts import (
 from ...spine.profile import CalibrationParams, ProfileFieldAliases
 
 platform_compat = _host.need_module("platform_compat")
+IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
 redact_via_context = _host.need("platform.context", "redact_via_context")
 run_limited = _host.need("sandbox", "run_limited")
 sandboxed_spawn_argv = _host.need("sandbox", "sandboxed_spawn_argv")
@@ -273,7 +274,7 @@ def _shell_quoted(path: str | os.PathLike[str]) -> str:
     PowerShell also ends a bare word at a non-ASCII space.
     """
     text = os.fspath(path)
-    if not platform_compat.IS_WINDOWS:
+    if not IS_WINDOWS:
         return shlex.quote(text)
     quoted = subprocess.list2cmdline([text])
     if quoted.startswith('"') or not any(ch.isspace() for ch in text):
@@ -1405,12 +1406,11 @@ class RepoIsolation:
             paths.append(store.data_dir())
         except Exception:  # noqa: BLE001 — a missing data dir is not a leak
             pass
-        try:
-            config_dir = _host.require("config.loader", "config_dir")
-
-            paths.append(Path(config_dir()))
-        except Exception:  # noqa: BLE001 — config home is best-effort
-            pass
+        # ``ctx.data_home`` (App Kit level 26) reads the home at each access; with no
+        # bound context, or when the read raises, the home is left out.
+        data_home = _host.seam("data_home", level=26)
+        if data_home is not None:
+            paths.append(Path(data_home))
         return paths
 
     def do_not_pollute_excludes(self) -> list[Path]:

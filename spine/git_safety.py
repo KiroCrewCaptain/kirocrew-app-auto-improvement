@@ -81,15 +81,13 @@ import stat
 from collections.abc import Mapping
 from pathlib import Path
 
-atomic_write = _host.need_sdk("atomic_write", "atomic_write")
-ConfigHookScanError = _host.need_sdk(
-    "git_config_hooks", "ConfigHookScanError", sdk="GitHookScanError"
-)
+atomic_write = _host.need_sdk("atomic_write")
+ConfigHookScanError = _host.need_sdk("GitHookScanError")
 config_hook_disable_args = _host.need("git_config_hooks", "config_hook_disable_args")
 nested_repo_exec_driver_reason = _host.need(
     "platform.update_governance", "nested_repo_exec_driver_reason"
 )
-is_link_or_junction = _host.need_sdk("platform_compat", "is_link_or_junction")
+is_link_or_junction = _host.need_sdk("is_link_or_junction")
 
 #: Config-named host execution/read vectors, disabled on OUR argv (``-c`` beats any repo
 #: config). Hooks and fsmonitor are disabled; external attributes/excludes files are pinned

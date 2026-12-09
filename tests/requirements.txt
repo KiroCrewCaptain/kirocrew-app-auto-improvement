@@ -9,11 +9,13 @@
 # floor, its crew members and their sessions, its redactor and its owner-only file
 # helpers, and the suite exercises those real collaborators the way the built-in's
 # suite did. The app imports none of it at module level (tests/test_no_host_imports.py);
-# it reaches the host only through backend/_host.py, by name.
+# it reaches the host only through backend/_host.py, by name. The pinned commit's App
+# Kit level (66) is at or above backend/_host.REQUIRED_SDK_LEVEL, so its backend SDK
+# publishes every SDK name the app takes (tests/test_host_seams.py checks each one).
 aiohttp==3.14.3
 pytest==9.0.3
 pytest-asyncio==0.21.2
 pytest-timeout==2.2.0
 pytest-xdist==3.5.0
 flake8==7.5.0
-kirocrew @ https://github.com/kirodotdev/KiroCrew/archive/9b32941be66db450131e6874e46e648d75fda695.tar.gz
+kirocrew @ https://github.com/kirodotdev/KiroCrew/archive/09aa8dfc1befeb1fe6f68eb64fe4cc5f45ff49b1.tar.gz

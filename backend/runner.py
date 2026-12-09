@@ -51,8 +51,8 @@ from typing import Any
 from ..spine.candidate_admission import parse_command
 from . import clone_setup, deps, store
 
-current_process_identity = _host.need_sdk("dashboard.crash_dump_store", "current_process_identity")
-pid_identity_alive = _host.need_sdk("dashboard.crash_dump_store", "pid_identity_alive")
+current_process_identity = _host.need_sdk("current_process_identity")
+pid_identity_alive = _host.need_sdk("pid_identity_alive")
 
 logger = logging.getLogger(__name__)
 
@@ -217,17 +217,21 @@ def _credentials_are_unconfined() -> str:
     credentials visible, while ``auto`` and ``standard`` also expose AWS credentials.
     Repository-controlled instructions must not reach those credentials unattended.
 
-    An unreadable config fails closed. The operator can acknowledge the residual risk
+    The tier is the backend SDK's ``configured_sandbox_mode`` clamped by its
+    ``effective_sandbox_mode``: an unreadable config reads as the gateway's own fallback
+    tier (``auto``, never ``strict``), so it is refused unless a governed ``strict`` floor
+    is what actually runs, and a gateway without the names, or a governance policy that
+    cannot be composed, fails closed. The operator can acknowledge the residual risk
     with ``acceptUnsandboxedAgentRisk`` (default OFF, only the explicit boolean ``True``
     opts in). An empty result therefore means either strict isolation or explicit consent.
     """
     if _unsandboxed_agent_accepted():
         return ""
     try:
-        KiroCrewConfig = _host.require("config", "KiroCrewConfig")
-        effective_sandbox_mode = _host.require_sdk("sandbox", "effective_sandbox_mode")
+        configured_sandbox_mode = _host.require_sdk("configured_sandbox_mode")
+        effective_sandbox_mode = _host.require_sdk("effective_sandbox_mode")
 
-        mode = effective_sandbox_mode(KiroCrewConfig.load().agent.sandbox)
+        mode = effective_sandbox_mode(configured_sandbox_mode())
     except Exception as exc:  # noqa: BLE001 — an unverifiable sandbox is an unconfined one
         return f"the gateway sandbox setting could not be read ({type(exc).__name__})"
     if mode != "strict":

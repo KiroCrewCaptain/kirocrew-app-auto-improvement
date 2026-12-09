@@ -15,10 +15,11 @@ may be:
 * every module reaches the resolver by one spelling, ``from <package> import _host`` and
   then ``_host.<public name>``, so the host-call scan below sees every host call;
 * every private host name handed to the resolver (``_host.need``, ``require``,
-  ``fallback``, ``need_module``, ``require_module``, and the private half of
-  ``need_sdk`` / ``require_sdk``) is on :data:`HOST_NAME_ALLOWLIST`, and every name on it
-  is still used: the list only shrinks, and a change that stops using a name removes it;
-* ``_host.SDK_NAMES`` lists exactly the backend SDK names the code hands the resolver;
+  ``fallback``, ``need_module`` and ``require_module``) is on :data:`HOST_NAME_ALLOWLIST`,
+  and every name on it is still used: the list only shrinks, and a change that stops
+  using a name removes it;
+* ``_host.sdk``, ``need_sdk`` and ``require_sdk`` take the backend SDK's own name alone,
+  and ``_host.SDK_NAMES`` lists exactly the SDK names the code hands the resolver;
 * nothing reads the gateway's dashboard state or its aiohttp Application beyond the
   reads :data:`PINNED_STATE_READS` records, and that record only shrinks too;
 * no file names the built-in package.
@@ -52,18 +53,18 @@ _COMPUTED_IMPORTS = frozenset(
 )
 
 #: Resolver calls handed ``(module, name)``: a private ``kiro_crew.<module>.<name>``.
-_NAME_BINDERS = frozenset({"need", "require", "fallback", "need_sdk", "require_sdk"})
+_NAME_BINDERS = frozenset({"need", "require", "fallback"})
 #: Resolver calls handed ``(module,)``: a whole private ``kiro_crew.<module>``.
 _MODULE_BINDERS = frozenset({"need_module", "require_module"})
 #: Resolver calls handed ``(name,)``: the backend SDK's own name, and nothing private.
-_SDK_BINDERS = frozenset({"sdk", "require_sdk"})
+_SDK_BINDERS = frozenset({"sdk", "need_sdk", "require_sdk"})
 _BINDERS = _NAME_BINDERS | _MODULE_BINDERS | _SDK_BINDERS
 
 #: Every private host name the code hands the resolver, as ``module.name`` (``module.``
 #: for a whole module), relative to ``kiro_crew``. Frozen at the 107 names the app used
 #: when this guard landed. It ONLY SHRINKS: a name moves to a public seam, to the
-#: backend SDK (``_host.sdk``), or into the app, and leaves this list in the same
-#: change; a name is never added here.
+#: backend SDK (``_host.sdk``, ``need_sdk``, ``require_sdk``), or into the app, and
+#: leaves this list in the same change; a name is never added here.
 HOST_NAME_ALLOWLIST = frozenset(
     {
         "_facade_mirror.",
@@ -87,13 +88,9 @@ HOST_NAME_ALLOWLIST = frozenset(
         "apps.manager.app_data_dir",
         "apps.manager.app_lifecycle_lock",
         "apps.manager.is_app_enabled",
-        "atomic_write.atomic_write",
-        "atomic_write.read_json_or",
-        "atomic_write.replace_with_retry",
         "config.KiroCrewConfig",
         "config.loader._session_work_dir",
         "config.loader.build_provider_factory",
-        "config.loader.config_dir",
         "config.paths.data_home",
         "config.paths.kiro_agents_dir",
         "config.paths.project_agents_dir",
@@ -104,17 +101,11 @@ HOST_NAME_ALLOWLIST = frozenset(
         "constants.DENY_CAUSE_POLICY",
         "constants.DENY_CAUSE_SURFACE_POLICY",
         "crew_avatar_seed.default_icon_avatar",
-        "dashboard.crash_dump_store.current_process_identity",
-        "dashboard.crash_dump_store.pid_identity_alive",
         "dashboard.handlers.source_providers",
-        "dashboard.source_providers.hosts.gitlab_hosts_blocking",
         "execution_context.bind_session_execution",
         "execution_context.member_config_for_id",
         "execution_context.resolve_member_execution",
-        "git_config_hooks.ConfigHookScanError",
         "git_config_hooks.config_hook_disable_args",
-        "git_tmp_packs.reap_stale_tmp_packs",
-        "github_runner.gitlab_ambient_token_allowed",
         "history.ConversationLog",
         "hooks.HOOK_REPLY",
         "hooks.HookManager",
@@ -133,29 +124,20 @@ HOST_NAME_ALLOWLIST = frozenset(
         "memory_stores.provision_member_memory",
         "memory_stores.require_member_memory_store",
         "memory_stores.retire_unpublished_allocation",
-        "owner_only_files.ensure_directory",
-        "owner_only_files.mkdirs_owner_only",
-        "owner_only_files.owner_only_opener_for",
-        "owner_only_files.write_text_owner_only_in_home",
         "permission_floor.OUTCOME_PENDING_APPROVAL",
         "permission_floor.OUTCOME_REJECTED_TRANSPORT_FLOOR",
         "platform.context.redact_log_via_context",
         "platform.context.redact_via_context",
         "platform.update_governance.nested_repo_exec_driver_reason",
         "platform_compat.",
-        "platform_compat.IS_WINDOWS",
         "platform_compat.SIGKILL",
-        "platform_compat.first_linked_ancestor",
-        "platform_compat.is_link_or_junction",
         "platform_compat.kill_popen_tree",
         "platform_compat.kill_process_group",
         "platform_compat.kill_process_tree",
         "platform_compat.pgroup_exists",
-        "platform_compat.rmtree_force",
         "sandbox.LAUNCHER_EXIT_PREFIXES",
         "sandbox._LAUNCHER_SCRIPT_SUFFIX",
         "sandbox._SANDBOX_ARTIFACT_PREFIX",
-        "sandbox.effective_sandbox_mode",
         "sandbox.popen_limited",
         "sandbox.run_limited",
         "sandbox.sandboxed_spawn_argv",
@@ -176,8 +158,9 @@ HOST_NAME_ALLOWLIST = frozenset(
     }
 )
 
-#: The size :data:`HOST_NAME_ALLOWLIST` was frozen at. It never goes up.
-_ALLOWLIST_CEILING = 107
+#: The size :data:`HOST_NAME_ALLOWLIST` has shrunk to (107 when it was frozen). It never
+#: goes up: a change that takes names off the list lowers it to the new size.
+_ALLOWLIST_CEILING = 88
 
 #: A read of the gateway's dashboard state or its aiohttp Application, in code.
 _STATE_READS = re.compile(
@@ -353,20 +336,12 @@ def _host_calls(tree: ast.Module, *, resolver: bool = False) -> tuple[list[str],
             if not (resolver and isinstance(func, ast.Name)):
                 private.append(f"<computed _host.{fn} at line {node.lineno}>")
             continue
-        sdk_kw = next((k.value for k in node.keywords if k.arg == "sdk"), None)
-        if fn in _SDK_BINDERS and len(values) == 1:
+        if fn in _SDK_BINDERS and len(values) == 1 and not node.keywords:
             sdk_names.append(values[0])
         elif fn in _MODULE_BINDERS and len(values) == 1:
             private.append(f"{values[0]}.")
         elif fn in _NAME_BINDERS and len(values) == 2:
             private.append(f"{values[0]}.{values[1]}")
-            if fn in {"need_sdk", "require_sdk"}:
-                if sdk_kw is None:
-                    sdk_names.append(values[1])
-                elif isinstance(sdk_kw, ast.Constant) and isinstance(sdk_kw.value, str):
-                    sdk_names.append(sdk_kw.value or values[1])
-                else:
-                    private.append(f"<computed sdk= at line {node.lineno}>")
         else:
             private.append(f"<_host.{fn} with {len(values)} names at line {node.lineno}>")
     for node in ast.walk(tree):
@@ -540,23 +515,27 @@ class TestNoHostImports(unittest.TestCase):
         sample = ast.parse(
             "a = _host.need('sandbox', 'run_limited')\n"
             "b = _host.require_module('acp')\n"
-            "c = _host.need_sdk('files', 'ensure_directory', sdk='ensure_owner_only_dir')\n"
-            "d = _host.require_sdk('platform_compat', 'rmtree_force')\n"
+            "c = _host.need_sdk('ensure_owner_only_dir')\n"
+            "d = _host.require_sdk('rmtree_force')\n"
             "e = _host.sdk('atomic_write')\n"
             "f = _host.require_sdk('run_sandboxed')\n"
             "g = _host.need('sandbox', name)\n"
             "h = _host.fallback\n"
             "i = other.need('not', 'host')\n"
+            "j = _host.need_sdk('files', 'ensure_directory', sdk='ensure_owner_only_dir')\n"
+            "k = _host.require_sdk('platform_compat', 'rmtree_force')\n"
+            "m = _host.need_sdk('rmtree_force', sdk='rmtree_force')\n"
         )
         private, sdk_names = _host_calls(sample)
         self.assertEqual(
             sorted(private),
             [
                 "<_host.fallback taken uncalled at line 8>",
+                "<_host.need_sdk with 1 names at line 12>",
+                "<_host.need_sdk with 2 names at line 10>",
+                "<_host.require_sdk with 2 names at line 11>",
                 "<computed _host.need at line 7>",
                 "acp.",
-                "files.ensure_directory",
-                "platform_compat.rmtree_force",
                 "sandbox.run_limited",
             ],
         )
