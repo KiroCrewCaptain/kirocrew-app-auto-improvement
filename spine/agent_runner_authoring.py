@@ -9,9 +9,8 @@ the directory the repository keeps its tests in. The host-side ``git status`` pr
 check runs under ``_GIT_SAFE_CONFIG``; a run the backend cut off begins its error with
 ``_UNFINISHED_TURN_ERROR`` and is harvested like a timeout.
 
-``kiro_crew.apps.builtins.auto_improvement.spine.agent_runner`` serves every name here and
-is the import path callers use; a patch through it reaches this module
-(``kiro_crew._facade_mirror``).
+The facade ``spine.agent_runner`` serves every name here and is the import path callers
+use; a patch through it reaches this module (``kiro_crew._facade_mirror``).
 """
 
 from __future__ import annotations

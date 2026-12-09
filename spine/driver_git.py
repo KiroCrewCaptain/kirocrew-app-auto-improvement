@@ -8,8 +8,8 @@ immutable object id -- the tip a fetch reported, the tree a replay must produce,
 attribution, committer and tree, and the full id at ``HEAD`` -- so the publish path never
 resolves a name something else could repoint.
 
-``kiro_crew.apps.builtins.auto_improvement.spine.driver`` serves every name here and is the
-import path callers use; a patch through it reaches this module (``kiro_crew._facade_mirror``).
+The facade ``spine.driver`` serves every name here and is the import path callers use; a
+patch through it reaches this module (``kiro_crew._facade_mirror``).
 """
 
 from __future__ import annotations

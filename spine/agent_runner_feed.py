@@ -6,9 +6,8 @@ command a tool call targets, and ``_detail_is_richer`` decides when a refinement
 the line the feed already shows; ``_summarize_stream_event`` turns one ``stream-json``
 line of the subprocess runner into a feed event.
 
-``kiro_crew.apps.builtins.auto_improvement.spine.agent_runner`` serves every name here and
-is the import path callers use; a patch through it reaches this module
-(``kiro_crew._facade_mirror``).
+The facade ``spine.agent_runner`` serves every name here and is the import path callers
+use; a patch through it reaches this module (``kiro_crew._facade_mirror``).
 """
 
 from __future__ import annotations

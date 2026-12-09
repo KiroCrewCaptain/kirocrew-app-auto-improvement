@@ -12,6 +12,8 @@ needs two kinds of host surface:
    routes). These are public seams. Each is read off the
    context with ``getattr`` and has a fallback that is never MORE permissive
    than the host: no owner gate refuses every caller, the owner included.
+   :func:`seam` is that read for a seam held to the App Kit level that
+   published it.
 
 2. **Gateway services with no App Kit seam yet.** The run creates persistent
    crew members and drives their sessions, spawns every agent and every
@@ -38,14 +40,19 @@ needs two kinds of host surface:
    no policy. :func:`capability_issues` names every missing one, and
    ``register_routes`` reports them through ``ctx.health``.
 
-   A helper the gateway's public backend SDK (``kiro_crew.apps.backend_sdk``) has
-   since published is bound with :func:`need_sdk` (or :func:`require_sdk` at call
-   time): the SDK's name where the gateway has it, the private name it wraps on an
-   older one.
+   A helper the gateway's public backend SDK (:data:`SDK`) has since published
+   is bound with :func:`need_sdk` (or :func:`require_sdk` with its module, at
+   call time): the SDK's name where the gateway has it, the private name it
+   wraps on an older one. :func:`sdk`, and :func:`require_sdk` given a name
+   alone, read the SDK and nothing else, at :data:`REQUIRED_SDK_LEVEL` or
+   later: the shape a private name moves to once every supported gateway
+   publishes it. :data:`SDK_NAMES` lists the SDK names the app takes.
 
-Nothing else in this app names ``kiro_crew`` (``tests/test_no_host_imports.py``
-pins that), and this module has no ``import kiro_crew`` statement: every host
-name goes through :func:`_host_attr`, so a missing one never breaks the load.
+Nothing else in this app names ``kiro_crew``, and this module has no ``import
+kiro_crew`` statement and spells out one host name, :data:`SDK`: every other one
+is built from it and goes through :func:`_host_attr`, so a missing one never
+breaks the load. ``tests/test_no_host_imports.py`` pins that, and holds every
+private name handed to this module to a list that only shrinks.
 """
 
 from __future__ import annotations
@@ -68,8 +75,11 @@ APP_NAME = "auto-improvement"
 #: and ``ctx.require_owner``.
 REQUIRED_SDK_LEVEL = 1
 
-#: The gateway's top-level package. Held here, the one module allowed to name it.
-_HOST_PACKAGE = "kiro_crew"
+#: The gateway's public backend SDK package: the one host name this app spells out.
+SDK = "kiro_crew.apps.backend_sdk"
+
+#: The gateway's top-level package, the prefix of every private host name below.
+_HOST_PACKAGE = SDK.partition(".")[0]
 
 
 # ── host resolution ─────────────────────────────────────────────────────────
@@ -283,19 +293,49 @@ def fallback(module: str, name: str) -> Any:
     return value if value is not None else Unavailable(f"{_qualify(module)}.{name}")
 
 
-#: The gateway's public backend SDK, where a host helper an app may name lives.
-_SDK_MODULE = "apps.backend_sdk"
+# ── the public backend SDK ──────────────────────────────────────────────────
+
+
+def _int_level(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _sdk_attr(sdk_name: str) -> Any | None:
-    """The backend SDK's ``sdk_name``, or ``None`` when the gateway's SDK lacks it."""
-    sdk = _host_module(_qualify(_SDK_MODULE))
-    if sdk is None:
+    """The backend SDK's ``sdk_name`` at any SDK level, or ``None`` when it lacks it.
+
+    What :func:`need_sdk` reads before it falls back to the private name.
+    """
+    module = _host_module(SDK)
+    if module is None:
         return None
     try:
-        return getattr(sdk, sdk_name, None)
+        return getattr(module, sdk_name, None)
     except Exception:  # noqa: BLE001 - a name the SDK cannot load is a name it lacks
         return None
+
+
+def _sdk_published(name: str) -> Any | None:
+    """:func:`sdk`'s lookup, under a name :func:`require_sdk`'s ``sdk=`` cannot shadow."""
+    module = _host_module(SDK)
+    if module is None:
+        return None
+    try:
+        if _int_level(getattr(module, "SDK_LEVEL", 0)) < REQUIRED_SDK_LEVEL:
+            return None
+        return getattr(module, name, None)
+    except Exception:  # noqa: BLE001 - a failed lazy binding means "not provided"
+        return None
+
+
+def sdk(name: str) -> Any | None:
+    """The backend SDK's *name*, or ``None`` when the gateway does not provide it.
+
+    ``None`` also for an SDK below :data:`REQUIRED_SDK_LEVEL`, so a name is never taken
+    from a build whose other seams this app cannot use, and never a private name in its
+    place. A name whose binding fails is not provided. Nothing is recorded as missing:
+    a caller that needs the name uses :func:`require_sdk`.
+    """
+    return _sdk_published(name)
 
 
 def need_sdk(module: str, name: str, *, sdk: str = "") -> Any:
@@ -313,10 +353,54 @@ def need_sdk(module: str, name: str, *, sdk: str = "") -> Any:
     return value if value is not None else need(module, name)
 
 
-def require_sdk(module: str, name: str, *, sdk: str = "") -> Any:
-    """:func:`need_sdk` for a name resolved at call time; raises like :func:`require`."""
-    value = _sdk_attr(sdk or name)
-    return value if value is not None else require(module, name)
+def require_sdk(module_or_name: str, name: str = "", *, sdk: str = "") -> Any:
+    """A backend SDK name resolved at call time; raise when the gateway has none.
+
+    ``require_sdk(name)`` is :func:`sdk`'s *name*, with no private fallback: below
+    :data:`REQUIRED_SDK_LEVEL`, or without the name, it raises
+    :class:`HostCapabilityMissing` and records the name as missing.
+
+    ``require_sdk(module, name, sdk=...)`` is :func:`need_sdk` resolved at call time:
+    the SDK's *sdk* (by default *name*) at any SDK level, else the private
+    ``module.name``; it raises like :func:`require`.
+    """
+    if name:
+        value = _sdk_attr(sdk or name)
+        return value if value is not None else require(module_or_name, name)
+    if sdk:
+        raise TypeError("require_sdk(name) takes the SDK's own name, not sdk=")
+    value = _sdk_published(module_or_name)
+    if value is not None:
+        return value
+    qualified = f"{SDK}.{module_or_name}"
+    _note_missing(qualified)
+    raise HostCapabilityMissing(
+        f"the Kiro Crew gateway does not provide {qualified} (App Kit level "
+        f"{REQUIRED_SDK_LEVEL} or later), which {APP_NAME} needs for this operation"
+    )
+
+
+#: The backend SDK names this app takes, through :func:`sdk`, :func:`require_sdk` or a
+#: :func:`need_sdk` binding. ``tests/test_no_host_imports.py`` holds it equal to the
+#: names the code hands this module.
+SDK_NAMES: tuple[str, ...] = (
+    "GitHookScanError",
+    "atomic_write",
+    "current_process_identity",
+    "effective_sandbox_mode",
+    "ensure_owner_only_dir",
+    "first_linked_ancestor",
+    "gitlab_ambient_token_allowed",
+    "gitlab_hosts",
+    "is_link_or_junction",
+    "mkdirs_owner_only",
+    "owner_only_opener_for",
+    "pid_identity_alive",
+    "read_json_or",
+    "reap_stale_tmp_packs",
+    "replace_with_retry",
+    "rmtree_force",
+)
 
 
 def missing_names() -> list[str]:
@@ -344,8 +428,7 @@ class Route:
 
 def sdk_level(ctx: Any) -> int:
     """The seam level the gateway reports; 0 for a gateway that predates the field."""
-    level = getattr(ctx, "sdk_level", 0)
-    return level if isinstance(level, int) and not isinstance(level, bool) else 0
+    return _int_level(getattr(ctx, "sdk_level", 0))
 
 
 # ── the bound app context ───────────────────────────────────────────────────
@@ -384,6 +467,22 @@ def bound_data_dir() -> Path | None:
     ctx = bound()
     raw = getattr(ctx, "data_dir", None) if ctx is not None else None
     return Path(raw) if raw else None
+
+
+def seam(name: str, *, level: int = REQUIRED_SDK_LEVEL, ctx: Any | None = None) -> Any | None:
+    """``ctx.<name>``, read with ``getattr``, or ``None`` below App Kit *level*.
+
+    *ctx* is the bound context unless one is passed. ``None`` too with no context,
+    when the context lacks the attribute, or when reading it raises: a seam that
+    cannot be read is a seam not provided, and the caller refuses.
+    """
+    target = ctx if ctx is not None else bound()
+    if target is None or sdk_level(target) < level:
+        return None
+    try:
+        return getattr(target, name, None)
+    except Exception:  # noqa: BLE001 - a property that raises is a seam not provided
+        return None
 
 
 # ── public seams ────────────────────────────────────────────────────────────

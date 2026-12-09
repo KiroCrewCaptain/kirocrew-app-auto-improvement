@@ -284,6 +284,9 @@ _NOT_SOURCE_DIRS = frozenset({"tests", "test", "docs", "examples", "scripts", "b
 #: The prompt's words for a repo whose source folder could not be narrowed.
 REPO_ROOT_LABEL = "the repository root"
 
+#: Kiro Crew's own source folder: a target layout this app can improve, not a host name.
+_KIRO_CREW_SOURCE_ROOT = "src/kiro_crew"
+
 
 def _packages_in(parent: Path) -> list[str]:
     """Names of the importable packages directly under *parent*, sorted."""
@@ -308,8 +311,8 @@ def source_root(clone: Path) -> str:
     recognise still gets read rather than pointed at a folder that does not exist.
     """
     root = Path(clone)
-    if (root / "src" / "kiro_crew").is_dir():
-        return "src/kiro_crew"
+    if (root / _KIRO_CREW_SOURCE_ROOT).is_dir():
+        return _KIRO_CREW_SOURCE_ROOT
     if (root / "src").is_dir():
         packages = _packages_in(root / "src")
         return f"src/{packages[0]}" if len(packages) == 1 else "src"
