@@ -444,6 +444,7 @@ class TestCredentialConfinement:
     def test_unreadable_config_fails_closed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """An unreadable config reads as the gateway's own fallback tier, never ``strict``."""
         from kiro_crew import sandbox
+        from kiro_crew.apps.backend_sdk import _platform
         from kiro_crew.config import KiroCrewConfig
 
         def _boom() -> Any:
@@ -451,6 +452,10 @@ class TestCredentialConfinement:
 
         monkeypatch.setattr(KiroCrewConfig, "load", staticmethod(_boom))
         monkeypatch.setattr(sandbox, "_governance_sandbox_floor", lambda: None)
+        # The hooks run in the gateway, whose platform context was composed at boot. In
+        # a test process the SDK would compose one on first use, from the same config,
+        # so whether that already happened would decide the answer.
+        monkeypatch.setattr(_platform, "ensure_context", lambda: None)
         reason = R._credentials_are_unconfined()
         assert "the gateway sandbox is 'auto'" in reason
         assert "requires a sandbox.min_level governance floor of 'strict'" in reason
