@@ -104,7 +104,7 @@ class _Provider:
         for ev in events:
             yield ev
 
-    async def steer(self, message: str) -> bool:
+    async def steer(self, message: str, *, origin: str = "user") -> bool:
         self.calls.append("steer")
         self.steered.append(message)
         return True
