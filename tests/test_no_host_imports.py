@@ -12,6 +12,8 @@ may be:
   is allowed only where it names this app's own code or the resolver's own lookup;
 * the only ``kiro_crew`` string in code (docstrings aside) is ``_host.SDK``, the backend
   SDK package, in the resolver;
+* every module reaches the resolver by one spelling, ``from <package> import _host`` and
+  then ``_host.<public name>``, so the host-call scan below sees every host call;
 * every private host name handed to the resolver (``_host.need``, ``require``,
   ``fallback``, ``need_module``, ``require_module``, and the private half of
   ``need_sdk`` / ``require_sdk``) is on :data:`HOST_NAME_ALLOWLIST`, and every name on it
@@ -34,7 +36,11 @@ APP_ROOT = Path(__file__).resolve().parents[1]
 CODE_DIRS = ("backend", "spine", "profiles")
 _RESOLVER = APP_ROOT / "backend" / "_host.py"
 _SDK = "kiro_crew.apps.backend_sdk"
-_HOST_NAME = re.compile(r"kiro_crew(\.[A-Za-z_]+)*")
+#: A ``kiro_crew`` module name. ``*``, not ``+``, so the ``kiro_crew.`` piece of an
+#: f-string or a concatenation matches too.
+_HOST_NAME = re.compile(r"kiro_crew(\.[A-Za-z_]*)*")
+#: A string naming the resolver module itself (``._host`` or a dotted path ending in it).
+_RESOLVER_MODULE = re.compile(r"(?:.*\.)?_host")
 
 #: The modules whose ``import_module`` is handed a computed name: the resolver, whose
 #: names the allowlist below bounds; the stdio MCP launcher, which loads this app's own
@@ -254,6 +260,61 @@ def _code(tree: ast.Module) -> str:
     return ast.unparse(tree)
 
 
+def _host_strings(tree: ast.Module) -> list[str]:
+    """Every string in code naming a ``kiro_crew`` module (docstrings aside)."""
+    allowed = _docstrings(tree)
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and _HOST_NAME.fullmatch(node.value)
+        and id(node) not in allowed
+    ]
+
+
+def _resolver_reach(tree: ast.Module) -> list[str]:
+    """Every way *tree* reaches the resolver but the one spelling, as ``<...>`` labels.
+
+    The one spelling is ``from <package> import _host``, then ``_host.<public name>``.
+    The host-call scan below reads ``_host.<binder>(...)`` alone, so this is what keeps
+    it whole: nothing is imported out of the resolver module, it is bound under no other
+    name and nothing else is bound as ``_host``, every use of ``_host`` reads a public
+    attribute off it (never the resolver's own lookup internals), and no string in code
+    names the resolver module.
+    """
+    found: list[str] = []
+    parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    docstrings = _docstrings(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if (node.module or "").split(".")[-1] == "_host":
+                found.append(f"<import out of _host at line {node.lineno}>")
+            for alias in node.names:
+                if alias.name == "_host" and alias.asname is not None:
+                    found.append(f"<_host bound as {alias.asname} at line {node.lineno}>")
+                elif alias.name != "_host" and alias.asname == "_host":
+                    found.append(f"<{alias.name} bound as _host at line {node.lineno}>")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if "_host" in (alias.name.split(".")[-1], alias.asname):
+                    found.append(f"<import of _host at line {node.lineno}>")
+        elif isinstance(node, ast.Name) and node.id == "_host" and isinstance(node.ctx, ast.Load):
+            parent = parents.get(id(node))
+            if not (isinstance(parent, ast.Attribute) and parent.value is node):
+                found.append(f"<_host used as a value at line {node.lineno}>")
+            elif parent.attr.startswith("_"):
+                found.append(f"<_host.{parent.attr} at line {node.lineno}>")
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in docstrings
+            and _RESOLVER_MODULE.fullmatch(node.value)
+        ):
+            found.append(f"<a string naming _host at line {node.lineno}>")
+    return found
+
+
 def _is_host(node: ast.AST) -> bool:
     return isinstance(node, ast.Name) and node.id == "_host"
 
@@ -262,10 +323,11 @@ def _host_calls(tree: ast.Module, *, resolver: bool = False) -> tuple[list[str],
     """``(private, sdk)``: the host names *tree* hands the resolver.
 
     A private name is ``module.name``, or ``module.`` for a whole module; an SDK name is
-    the backend SDK's own spelling. In the resolver its own bare calls count too, except
-    the ones that pass a caller's arguments on. A call this scan cannot read (an argument
-    that is not a literal) and a resolver function taken without being called are
-    reported under a ``<...>`` label no allowlist holds.
+    the backend SDK's own spelling. Only ``_host.<binder>(...)`` is read: every other
+    way to the resolver is refused by :func:`_resolver_reach`. In the resolver its own
+    bare calls count too, except the ones that pass a caller's arguments on. A call this
+    scan cannot read (an argument that is not a literal) and a resolver function taken
+    without being called are reported under a ``<...>`` label no allowlist holds.
     """
     private: list[str] = []
     sdk_names: list[str] = []
@@ -359,19 +421,18 @@ class TestNoHostImports(unittest.TestCase):
 
         self.assertEqual(_host.SDK, _SDK)
         for path in _files():
-            tree = _tree(path)
-            allowed = _docstrings(tree)
-            stray = [
-                node.value
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Constant)
-                and isinstance(node.value, str)
-                and _HOST_NAME.fullmatch(node.value)
-                and id(node) not in allowed
-            ]
             expected = [_SDK] if path == _RESOLVER else []
             with self.subTest(module=_rel(path)):
-                self.assertEqual(stray, expected)
+                self.assertEqual(_host_strings(_tree(path)), expected)
+
+    def test_the_resolver_is_reached_only_through_its_own_name(self) -> None:
+        """``from <package> import _host``, then ``_host.<public name>``: the one spelling
+        the host-call scan reads, so no host call can hide from the allowlist."""
+        for path in _files():
+            if path == _RESOLVER:
+                continue
+            with self.subTest(module=_rel(path)):
+                self.assertEqual(_resolver_reach(_tree(path)), [])
 
     def test_every_private_host_name_is_on_the_allowlist(self) -> None:
         for path in _files():
@@ -499,6 +560,63 @@ class TestNoHostImports(unittest.TestCase):
         self.assertEqual(
             sorted(sdk_names),
             ["atomic_write", "ensure_owner_only_dir", "rmtree_force", "run_sandboxed"],
+        )
+
+    def test_the_scan_sees_each_way_around_the_resolver_name(self) -> None:
+        """Each spelling that would hand the resolver a name the host-call scan never
+        reads is refused, and the one spelling it reads is not."""
+        refused = {
+            "from ._host import need\nneed('sandbox', 'run_limited')\n": [
+                "<import out of _host at line 1>"
+            ],
+            "from . import _host as h\nh.require('sandbox', 'run_limited')\n": [
+                "<_host bound as h at line 1>"
+            ],
+            "from . import _host\nhost = _host\nhost.fallback('sandbox', 'run_limited')\n": [
+                "<_host used as a value at line 2>"
+            ],
+            "from . import _host\ngetattr(_host, 'need')('sandbox', 'run_limited')\n": [
+                "<_host used as a value at line 2>"
+            ],
+            "import auto_improvement.backend._host as h\n": ["<import of _host at line 1>"],
+            "from . import store as _host\n": ["<store bound as _host at line 1>"],
+            "from . import _host\n_host._host_attr('sandbox', 'run_limited')\n": [
+                "<_host._host_attr at line 2>"
+            ],
+            "import importlib\nimportlib.import_module('auto_improvement.backend._host')\n": [
+                "<a string naming _host at line 2>"
+            ],
+            "import sys\nh = sys.modules[f'{__package__}._host']\n": [
+                "<a string naming _host at line 2>"
+            ],
+        }
+        for source, expected in refused.items():
+            with self.subTest(source=source):
+                self.assertEqual(_resolver_reach(ast.parse(source)), expected)
+        allowed = (
+            '"""A docstring may name backend._host."""\n'
+            "from . import _host\n"
+            "from ..backend import _host\n"
+            "a = _host.need('sandbox', 'run_limited')\n"
+            "b = _host.SDK\n"
+            "_host, sep, path = 'git@host:o/r.git'.partition(':')\n"
+        )
+        self.assertEqual(_resolver_reach(ast.parse(allowed)), [])
+
+    def test_the_scan_sees_each_host_string_form(self) -> None:
+        sample = ast.parse(
+            '"""A docstring may name kiro_crew.sandbox."""\n'
+            "import sys\n"
+            "a = 'kiro_crew'\n"
+            "b = 'kiro_crew.sandbox'\n"
+            "c = sys.modules[f'kiro_crew.{name}']\n"
+            "d = 'kiro_crew.' + name\n"
+            "e = 'src/kiro_crew'\n"
+            "f = 'kiro_crewish'\n"
+        )
+        self.assertEqual(
+            sorted(_host_strings(sample)),
+            ["kiro_crew", "kiro_crew.", "kiro_crew.", "kiro_crew.sandbox"],
         )
 
     def test_the_scan_sees_each_state_read_form(self) -> None:
