@@ -5,6 +5,9 @@
   exception class an ``except`` clause can still name. ``_host.require`` (a call-time
   lookup) raises ``HostCapabilityMissing``, an ``ImportError``, as the built-in's
   failed import did. Every missing name is reported through ``ctx.health``.
+* ``_host.sdk`` and ``_host.require_sdk(name)`` read the public backend SDK alone, from
+  an SDK at the app's required level; ``_host.seam`` reads a ``ctx`` attribute at the
+  level that published it.
 * ``ctx.require_owner`` is the owner gate; without it every caller is refused.
 * ``ctx.data_dir`` is where the app's data lives, created owner-only.
 * The hooks the manifest names bind the context, attach the gateway's session
@@ -106,25 +109,26 @@ class TestResolution:
             pass
 
 
+@pytest.fixture
+def hosts(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """A gateway whose SDK and private modules hold exactly what each test puts here."""
+    found: dict[str, Any] = {}
+
+    def _module(module: str) -> Any:
+        return found.get(module)
+
+    def _attr(module: str, name: str) -> Any:
+        return getattr(found.get(module), name, None)
+
+    monkeypatch.setattr(_host, "_host_module", _module)
+    monkeypatch.setattr(_host, "_host_attr", _attr)
+    monkeypatch.setattr(_host, "_missing", set())
+    return found
+
+
 class TestBackendSdkNames:
     """``_host.need_sdk``: the public backend SDK's name first, the private one it wraps
     on an older gateway, and :func:`_host.need`'s refusing stand-in when neither is there."""
-
-    @pytest.fixture
-    def hosts(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-        """A gateway whose SDK and private modules hold exactly what each test puts here."""
-        found: dict[str, Any] = {}
-
-        def _module(module: str) -> Any:
-            return found.get(module)
-
-        def _attr(module: str, name: str) -> Any:
-            return getattr(found.get(module), name, None)
-
-        monkeypatch.setattr(_host, "_host_module", _module)
-        monkeypatch.setattr(_host, "_host_attr", _attr)
-        monkeypatch.setattr(_host, "_missing", set())
-        return found
 
     def test_the_sdk_name_is_taken_when_the_gateway_has_it(self, hosts: dict[str, Any]) -> None:
         public, private = object(), object()
@@ -169,6 +173,90 @@ class TestBackendSdkNames:
         assert "kiro_crew.platform_compat.rmtree_force" in _host.missing_names()
         error = _host.need_sdk("git_config_hooks", "ConfigHookScanError", sdk="GitHookScanError")
         assert issubclass(error, _host.HostCapabilityMissing)
+
+
+class TestBackendSdkAlone:
+    """``_host.sdk`` and ``_host.require_sdk(name)``: the public backend SDK and nothing
+    else, from an SDK at ``REQUIRED_SDK_LEVEL`` or later."""
+
+    def test_the_sdk_constant_is_the_one_host_package_spelled_out(self) -> None:
+        assert _host.SDK == "kiro_crew.apps.backend_sdk"
+        assert _host._HOST_PACKAGE == "kiro_crew"
+
+    def test_the_sdk_name_is_taken_at_the_required_level(self, hosts: dict[str, Any]) -> None:
+        public = object()
+        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=_host.REQUIRED_SDK_LEVEL, rmtree_force=public)
+        hosts["kiro_crew.platform_compat"] = SimpleNamespace(kill_process_tree=object())
+        assert _host.sdk("rmtree_force") is public
+        assert _host.require_sdk("rmtree_force") is public
+        # Never a private name in the SDK's place.
+        assert _host.sdk("kill_process_tree") is None
+        assert _host.missing_names() == []
+
+    def test_an_sdk_below_the_required_level_provides_nothing(
+        self, hosts: dict[str, Any]
+    ) -> None:
+        for level in (_host.REQUIRED_SDK_LEVEL - 1, True, "99", None):
+            hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=level, rmtree_force=object())
+            assert _host.sdk("rmtree_force") is None, level
+        hosts[_host.SDK] = SimpleNamespace(rmtree_force=object())
+        assert _host.sdk("rmtree_force") is None
+        del hosts[_host.SDK]
+        assert _host.sdk("rmtree_force") is None
+
+    def test_an_sdk_that_cannot_load_provides_nothing(self, hosts: dict[str, Any]) -> None:
+        class _Sdk:
+            def __getattr__(self, name: str) -> Any:
+                raise ImportError(name)
+
+        hosts[_host.SDK] = _Sdk()
+        assert _host.sdk("rmtree_force") is None
+
+    def test_require_sdk_with_a_name_alone_refuses_and_records_it(
+        self, hosts: dict[str, Any]
+    ) -> None:
+        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=_host.REQUIRED_SDK_LEVEL - 1)
+        hosts["kiro_crew.platform_compat"] = SimpleNamespace(rmtree_force=object())
+        with pytest.raises(ImportError, match="kiro_crew.apps.backend_sdk.rmtree_force"):
+            _host.require_sdk("rmtree_force")
+        assert _host.missing_names() == ["kiro_crew.apps.backend_sdk.rmtree_force"]
+        with pytest.raises(TypeError):
+            _host.require_sdk("rmtree_force", sdk="rmtree_force")
+
+
+class TestSeam:
+    """``_host.seam``: a ``ctx`` attribute read with ``getattr``, held to its level."""
+
+    def test_the_bound_context_answers(self, bound_ctx: Any) -> None:
+        assert _host.seam("data_dir") == bound_ctx.data_dir
+
+    def test_a_seam_is_read_at_or_above_its_level(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        lifecycle = object()
+        monkeypatch.setattr(_host, "_ctx", SimpleNamespace(sdk_level=2, lifecycle=lifecycle))
+        assert _host.seam("lifecycle", level=2) is lifecycle
+        assert _host.seam("lifecycle", level=3) is None
+        assert _host.seam("absent", level=0) is None
+
+    def test_a_passed_context_is_read_instead_of_the_bound_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(_host, "_ctx", SimpleNamespace(sdk_level=5, data_dir="bound"))
+        assert _host.seam("data_dir", level=0, ctx=SimpleNamespace(data_dir="passed")) == "passed"
+
+    def test_no_context_or_an_unreadable_seam_is_no_seam(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class _Ctx:
+            sdk_level = 9
+
+            @property
+            def health(self) -> Any:
+                raise RuntimeError("unreadable")
+
+        monkeypatch.setattr(_host, "_ctx", None)
+        assert _host.seam("data_dir", level=0) is None
+        assert _host.seam("health", level=0, ctx=_Ctx()) is None
+        assert _host.seam("health", ctx=SimpleNamespace(sdk_level=True, health=object())) is None
 
 
 class TestCapabilityReport:

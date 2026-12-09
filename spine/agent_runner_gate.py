@@ -9,9 +9,8 @@ what the model is told when the allowlist refuses (``_allowlist_deny_reason``) a
 event shape a refusal notice reads when a caller has no permission event
 (``_bare_event``).
 
-``kiro_crew.apps.builtins.auto_improvement.spine.agent_runner`` serves every name here and
-is the import path callers use; a patch through it reaches this module
-(``kiro_crew._facade_mirror``).
+The facade ``spine.agent_runner`` serves every name here and is the import path callers
+use; a patch through it reaches this module (``kiro_crew._facade_mirror``).
 """
 
 from __future__ import annotations
