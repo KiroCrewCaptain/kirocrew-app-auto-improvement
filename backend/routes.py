@@ -120,14 +120,46 @@ _CONFIG_WRITABLE = frozenset(
 )
 
 
-async def _require_owner(request: web.Request, operation: str) -> web.StreamResponse | None:
+async def _require_owner(
+    request: web.Request, operation: str, *, resources: str = "owner_route"
+) -> web.StreamResponse | None:
     """``None`` when the caller is the dashboard owner, else the refusal to return.
 
     The level-1 owner gate on the bound context (``ctx.require_owner``), which
     audits a denial as ``auto-improvement.<operation>``. A gateway without it
-    refuses every caller, the owner included.
+    refuses every caller, the owner included. An allowed call is recorded, off the
+    event loop, through the audit writer of the same context the gate asked
+    (:func:`_record_allowed`), before the handler's body runs.
     """
-    return await _host.require_owner(_host.bound(), request, operation)
+    ctx = _host.bound()
+    denied = await _host.require_owner(ctx, request, operation)
+    if denied is None:
+        caller = str(request.get("app") or request.get("user") or "unknown")
+        try:
+            await asyncio.to_thread(_record_allowed, ctx, caller, operation, resources)
+        except Exception:  # pragma: no cover - audit must never change the outcome
+            logger.debug("audit dispatch for %s failed", operation, exc_info=True)
+    return denied
+
+
+def _record_allowed(ctx: Any, caller: str, operation: str, resources: str) -> None:
+    """Write the ``allowed`` row for *operation* through ``ctx.audit``; never raises.
+
+    The gateway writes the row as this app and prefixes *operation*, the bare verb
+    the owner gate was asked about, with the app's name
+    (``auto-improvement.<operation>``, the spelling of the gate's own denial rows),
+    so the requesting principal travels in *resources*. ``record`` queues the row, but
+    the first write of a process builds the log, so the gate runs this off the event
+    loop.
+    """
+    writer = _host.audit(ctx)
+    if writer is None:
+        logger.debug("no ctx.audit; the allowed %s was not recorded", operation)
+        return
+    try:
+        writer.record(operation, "allowed", resources=f"{resources} principal={caller}")
+    except Exception:  # pragma: no cover - audit must never change the outcome
+        logger.debug("audit record for %s failed", operation, exc_info=True)
 
 
 #: Supervisor states in which the loop owns the clone and the workspace key.
@@ -283,7 +315,6 @@ async def _handle_put_config(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "put_config")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.put_config")
     patch = await _json_body(request)
     rejected = sorted(set(patch) - _CONFIG_WRITABLE)
 
@@ -338,7 +369,6 @@ async def _handle_setup_clone(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "setup_clone")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.setup_clone")
     body = await _json_body(request)
     url = str(body.get("url") or "").strip()
     if not url:
@@ -473,7 +503,6 @@ async def _handle_pr_status(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "pr_status")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.pr_status")
     url = (request.query.get("url") or "").strip()
     if not url:
         return web.json_response(
@@ -522,7 +551,6 @@ async def _handle_save_session(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "session_save")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.session_save")
     key = request.match_info.get("key", "")
     patch = await _json_body(request)
     allowed = {"slot_key", "folder_id", "status", "subject", "title", "url"}
@@ -538,7 +566,6 @@ async def _handle_delete_session(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "session_delete")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.session_delete")
     key = request.match_info.get("key", "")
     try:
         removed = await asyncio.to_thread(store.delete_session, key)
@@ -793,7 +820,6 @@ async def _handle_draft_pr(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "draft_pr")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.draft_pr")
     fp, _bad = _validated_fp(request)
     if _bad is not None:
         return _bad
@@ -1045,7 +1071,6 @@ async def _handle_watchers(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "watchers_list")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.watchers_list")
 
     registry = pr_watchers.get_registry()
     sessions = await asyncio.to_thread(registry.list_sessions)
@@ -1117,7 +1142,6 @@ async def _handle_watcher_start(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "watcher_start")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.watcher_start")
     fp, _bad = _validated_fp(request)
     if _bad is not None:
         return _bad
@@ -1168,7 +1192,6 @@ async def _handle_watcher_stop(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "watcher_stop")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.watcher_stop")
     fp, _bad = _validated_fp(request)
     if _bad is not None:
         return _bad
@@ -1237,7 +1260,6 @@ async def _handle_forget(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "forget")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.forget")
     fp, _bad = _validated_fp(request)
     if _bad is not None:
         return _bad
@@ -1259,7 +1281,6 @@ async def _handle_purge(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "purge")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.purge")
     fp, _bad = _validated_fp(request)
     if _bad is not None:
         return _bad
@@ -1285,7 +1306,6 @@ async def _handle_purge_dead(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "purge_dead")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.purge_dead")
     remove = request.query.get("artifacts") in {"1", "true", "yes"}
 
     result = await asyncio.to_thread(ledger_admin.purge_dead, remove_artifacts=remove)
@@ -1304,7 +1324,6 @@ async def _handle_calibrate(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "calibrate")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.calibrate")
     config = await asyncio.to_thread(store.read_json, store.config_path(), {})
     config = config or {}
     if not str(config.get("clone") or "").strip():
@@ -1329,7 +1348,6 @@ async def _handle_commit(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "commit")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.commit")
     fp, _bad = _validated_fp(request)
     if _bad is not None:
         return _bad
@@ -1407,78 +1425,15 @@ async def _handle_deps(_request: web.Request) -> web.StreamResponse:
     return web.json_response(await asyncio.to_thread(deps.check_deps))
 
 
-def _audit_deps_install_allowed_sync(caller: str) -> None:
-    """Best-effort SEL record of an allowed install; never raises.
-
-    Blocking body of :func:`_audit_deps_install_allowed`: the first ``sel()`` of
-    a process constructs the log, so handlers reach this through the async
-    wrapper, which runs it off the event loop.
-    """
-    try:
-        # circular import: sel->config->apps cycle
-        sel = _host.require("sel", "sel")
-
-        sel().log_api_access(
-            caller=caller,
-            operation="auto_improvement.deps_install",
-            outcome="allowed",
-            source="dashboard",
-            resources="install_deps",
-        )
-    except Exception:  # pragma: no cover - audit must never change the outcome
-        logger.debug("SEL audit for deps install failed", exc_info=True)
-
-
-async def _audit_deps_install_allowed(request: web.Request) -> None:
-    """Record the allowed install in SEL; the owner gate audits only its refusals."""
-    caller = str(request.get("app") or request.get("user") or "unknown")
-    try:
-        await asyncio.to_thread(_audit_deps_install_allowed_sync, caller)
-    except Exception:  # pragma: no cover - audit must never change the outcome
-        logger.debug("SEL audit dispatch for deps install failed", exc_info=True)
-
-
-def _audit_owner_route_allowed_sync(caller: str, operation: str) -> None:
-    """Best-effort SEL record of an allowed owner-gated action; never raises.
-
-    Blocking body of :func:`_audit_owner_route_allowed`: the first ``sel()`` of a
-    process constructs the log, so handlers reach this through the async
-    wrapper, which runs it off the event loop.
-    """
-    try:
-        # circular import: sel->config->apps cycle
-        sel = _host.require("sel", "sel")
-
-        sel().log_api_access(
-            caller=caller,
-            operation=operation,
-            outcome="allowed",
-            source="dashboard",
-            resources="owner_route",
-        )
-    except Exception:  # pragma: no cover - audit must never change the outcome
-        logger.debug("SEL audit for %s failed", operation, exc_info=True)
-
-
-async def _audit_owner_route_allowed(request: web.Request, operation: str) -> None:
-    """Record an allowed owner-gated action in SEL; the owner gate audits only its refusals."""
-    caller = str(request.get("app") or request.get("user") or "unknown")
-    try:
-        await asyncio.to_thread(_audit_owner_route_allowed_sync, caller, operation)
-    except Exception:  # pragma: no cover - audit must never change the outcome
-        logger.debug("SEL audit dispatch for %s failed", operation, exc_info=True)
-
-
 async def _handle_deps_install(request: web.Request) -> web.StreamResponse:
     """Install the optional dependencies that can be installed safely.
 
     The install runs pip in the gateway interpreter, so only the dashboard owner
     may run it; an app token is refused like any other non-owner caller.
     """
-    owner_denied = await _require_owner(request, "deps_install")
+    owner_denied = await _require_owner(request, "deps_install", resources="install_deps")
     if owner_denied is not None:
         return owner_denied
-    await _audit_deps_install_allowed(request)
     result = await asyncio.to_thread(deps.install_deps)
     if result.get("ok"):
         return web.json_response(result, status=200)
@@ -1566,7 +1521,6 @@ async def _handle_run_start(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "run_start")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.run_start")
 
     admitted_at, refusal = await _admit_run_start()
     if refusal is not None:
@@ -1615,7 +1569,6 @@ async def _handle_run_stop(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "run_stop")
     if owner_denied is not None:
         return owner_denied
-    await _audit_owner_route_allowed(request, "auto_improvement.run_stop")
 
     def _stop() -> dict:
 

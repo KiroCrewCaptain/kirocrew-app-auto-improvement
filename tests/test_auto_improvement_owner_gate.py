@@ -27,35 +27,35 @@ OWNER = "owner-subject"
 
 #: Routes that let the caller steer the owner's agents.
 _AGENT_ROUTES = [
-    ("PUT", "_handle_put_config", "auto_improvement.put_config"),
-    ("POST", "_handle_setup_clone", "auto_improvement.setup_clone"),
-    ("POST", "_handle_run_start", "auto_improvement.run_start"),
-    ("POST", "_handle_calibrate", "auto_improvement.calibrate"),
-    ("POST", "_handle_watcher_start", "auto_improvement.watcher_start"),
+    ("PUT", "_handle_put_config", "put_config"),
+    ("POST", "_handle_setup_clone", "setup_clone"),
+    ("POST", "_handle_run_start", "run_start"),
+    ("POST", "_handle_calibrate", "calibrate"),
+    ("POST", "_handle_watcher_start", "watcher_start"),
     # A read, but its reconcile sweep starts watchers and can mark drafts ready.
-    ("GET", "_handle_watchers", "auto_improvement.watchers_list"),
+    ("GET", "_handle_watchers", "watchers_list"),
 ]
 
 #: Routes that publish under the owner's git or GitHub identity.
 _PUBLISH_ROUTES = [
-    ("POST", "_handle_commit", "auto_improvement.commit"),
-    ("POST", "_handle_draft_pr", "auto_improvement.draft_pr"),
+    ("POST", "_handle_commit", "commit"),
+    ("POST", "_handle_draft_pr", "draft_pr"),
 ]
 
 #: Routes that erase, stop or re-point the owner's work.
 _OWNER_WORK_ROUTES = [
-    ("POST", "_handle_forget", "auto_improvement.forget"),
-    ("POST", "_handle_purge", "auto_improvement.purge"),
-    ("POST", "_handle_purge_dead", "auto_improvement.purge_dead"),
-    ("POST", "_handle_run_stop", "auto_improvement.run_stop"),
-    ("POST", "_handle_watcher_stop", "auto_improvement.watcher_stop"),
-    ("PUT", "_handle_save_session", "auto_improvement.session_save"),
-    ("DELETE", "_handle_delete_session", "auto_improvement.session_delete"),
+    ("POST", "_handle_forget", "forget"),
+    ("POST", "_handle_purge", "purge"),
+    ("POST", "_handle_purge_dead", "purge_dead"),
+    ("POST", "_handle_run_stop", "run_stop"),
+    ("POST", "_handle_watcher_stop", "watcher_stop"),
+    ("PUT", "_handle_save_session", "session_save"),
+    ("DELETE", "_handle_delete_session", "session_delete"),
 ]
 
 #: A read that fetches a pull request with the owner's forge credential.
 _CREDENTIAL_ROUTES = [
-    ("GET", "_handle_pr_status", "auto_improvement.pr_status"),
+    ("GET", "_handle_pr_status", "pr_status"),
 ]
 
 _ALL_ROUTES = _AGENT_ROUTES + _PUBLISH_ROUTES + _OWNER_WORK_ROUTES + _CREDENTIAL_ROUTES
@@ -125,8 +125,8 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
     monkeypatch.setattr(store, "read_json", _read_json)
     monkeypatch.setattr(
         routes,
-        "_audit_owner_route_allowed_sync",
-        lambda caller, operation: seen["audit"].append((caller, operation)),
+        "_record_allowed",
+        lambda _ctx, caller, operation, _resources: seen["audit"].append((caller, operation)),
     )
     return seen
 
@@ -168,3 +168,50 @@ async def test_an_app_token_is_refused_at_the_gate(
     assert response is not None and response.status == 403
     assert recorder["body"] == [], f"{name} ran its body for an app token"
     assert recorder["audit"] == []
+
+
+@pytest.mark.parametrize("operation", sorted({r[2] for r in _ALL_ROUTES}))
+def test_the_allowed_row_is_the_apps_own_under_the_gates_verb(
+    monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """``ctx.audit`` attributes the row to the app; the owner travels in resources."""
+    import kiro_crew.apps.audit_sdk as audit_sdk
+
+    from auto_improvement.backend import _host
+
+    log = mock.MagicMock()
+    monkeypatch.setattr(audit_sdk, "sel", lambda: log)
+    routes._record_allowed(_host.bound(), OWNER, operation, "owner_route")
+    assert [c.kwargs for c in log.log_api_access.call_args_list] == [
+        {
+            "caller": "app:auto-improvement",
+            "operation": f"auto-improvement.{operation}",
+            "outcome": "allowed",
+            "source": "app",
+            "resources": f"owner_route principal={OWNER}",
+            "error": "",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_allowed_row_goes_to_the_context_the_gate_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The row is written through the gate's own context, even if the binding moves."""
+    from auto_improvement.backend import _host
+
+    ctx = _host.bound()
+    real_gate = ctx.require_owner
+
+    async def _gate_then_unbind(request: web.Request, operation: str) -> Any:
+        answer = await real_gate(request, operation)
+        _host.unbind()
+        return answer
+
+    monkeypatch.setattr(ctx, "require_owner", _gate_then_unbind)
+    seen: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(routes, "_record_allowed", lambda *args: seen.append(args))
+    request = _request("POST", user=OWNER, app_claim="")
+    assert await routes._require_owner(request, "commit") is None
+    assert seen == [(ctx, OWNER, "commit", "owner_route")]

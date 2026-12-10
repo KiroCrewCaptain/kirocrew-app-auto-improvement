@@ -7,7 +7,8 @@ needs two kinds of host surface:
 1. **The App Kit context** handed to its hooks (``ctx``): the data directory
    (``ctx.data_dir``), the owner gate (``ctx.require_owner``, App Kit level 1),
    the seam level (``ctx.sdk_level``), health reporting (``ctx.health``), the
-   app's own lifecycle (``ctx.lifecycle``, App Kit level 2) and the gateway's
+   security event log writer (``ctx.audit``), the app's own lifecycle
+   (``ctx.lifecycle``, App Kit level 2) and the gateway's
    aiohttp application (``ctx.http_app``, granted because the manifest declares
    routes). These are public seams. Each is read off the
    context with ``getattr`` and has a fallback that is never MORE permissive
@@ -505,6 +506,20 @@ def lifecycle(ctx: Any) -> Any | None:
     return seam if callable(getattr(seam, "admit", None)) else None
 
 
+def audit(ctx: Any) -> Any | None:
+    """``ctx.audit``, the security event log writer, or ``None`` when it cannot record.
+
+    The gateway attributes every row written through it to this app (caller
+    ``app:auto-improvement``, source ``app``, operation ``auto-improvement.<op>``):
+    no row written this way names another caller. That holds for this writer only;
+    the agent runner and the stdio MCP server still write through the private
+    ``sel.sel``. ``record`` never raises and queues the row rather than writing it,
+    but the first write of a process builds the log, so call it off the event loop.
+    """
+    writer = getattr(ctx, "audit", None) if ctx is not None else None
+    return writer if callable(getattr(writer, "record", None)) else None
+
+
 def http_app(ctx: Any) -> Any | None:
     """The gateway's aiohttp application, when the context carries it."""
     return getattr(ctx, "http_app", None)
@@ -545,6 +560,11 @@ def capability_issues(ctx: Any) -> list[str]:
         )
     elif not callable(getattr(ctx, "require_owner", None)):
         issues.append("no ctx.require_owner: every owner-only action is refused")
+    if audit(ctx) is None:
+        issues.append(
+            "no ctx.audit: an allowed owner-only action is not recorded in the security "
+            "event log"
+        )
     if level < REQUIRED_SDK_LEVEL:
         issues.append(
             f"App Kit level {level} is below {REQUIRED_SDK_LEVEL}: the backend SDK names "

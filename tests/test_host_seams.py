@@ -186,8 +186,20 @@ class TestBackendSdkNames:
             assert issubclass(getattr(published, name), Exception), name
 
     def test_every_name_the_app_takes_is_published_at_the_required_level(self) -> None:
+        """Each name is a public export the SDK dates at or below ``REQUIRED_SDK_LEVEL``.
+
+        The pinned SDK is newer than the level the app requires, so finding the name
+        on it is not enough: a name published later, or a submodule reached as an
+        attribute, would resolve here and refuse on a gateway between the two levels.
+        """
+        import importlib
+
+        published = importlib.import_module(_host.SDK)
         for name in _host.SDK_NAMES:
             assert _host.sdk(name) is not None, name
+            assert name in published.__all__, name
+            level = published._EXPORT_LEVELS.get(name, published.BACKEND_SDK_LEVEL)
+            assert level <= _host.REQUIRED_SDK_LEVEL, (name, level)
 
 
 class TestBackendSdkAlone:
@@ -287,6 +299,8 @@ class TestCapabilityReport:
         no_gate = SimpleNamespace(sdk_level=_host.REQUIRED_SDK_LEVEL, http_app=object())
         assert _host.capability_issues(no_gate) == [
             "no ctx.require_owner: every owner-only action is refused",
+            "no ctx.audit: an allowed owner-only action is not recorded in the security "
+            "event log",
             "no ctx.lifecycle and no app lifecycle lock: every run start is refused",
         ]
         _host.need("sandbox", "run_limited")
@@ -298,6 +312,7 @@ class TestCapabilityReport:
         old = SimpleNamespace(
             sdk_level=below,
             require_owner=bound_ctx.require_owner,
+            audit=bound_ctx.audit,
             lifecycle=bound_ctx.lifecycle,
             http_app=bound_ctx.http_app,
         )
@@ -317,6 +332,17 @@ class TestCapabilityReport:
         assert _host.sdk_level(SimpleNamespace(sdk_level=True)) == 0
         assert _host.sdk_level(SimpleNamespace()) == 0
         assert _host.sdk_level(SimpleNamespace(sdk_level=1)) == 1
+
+
+class TestAuditSeam:
+    def test_the_contexts_writer_is_taken(self, bound_ctx: Any) -> None:
+        assert _host.audit(bound_ctx) is bound_ctx.audit
+
+    def test_a_context_that_cannot_record_has_no_writer(self) -> None:
+        assert _host.audit(None) is None
+        assert _host.audit(SimpleNamespace()) is None
+        assert _host.audit(SimpleNamespace(audit=None)) is None
+        assert _host.audit(SimpleNamespace(audit=SimpleNamespace(record="no"))) is None
 
 
 class TestOwnerGate:
