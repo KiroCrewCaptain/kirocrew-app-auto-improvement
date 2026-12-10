@@ -68,7 +68,9 @@ if str(TESTS) not in sys.path:
 _SESSION_HOME = Path(tempfile.mkdtemp(prefix="kca-auto-improvement-home-"))
 os.environ["KIROCREW_HOME"] = str(_SESSION_HOME / "crew")
 os.environ["KIROCREW_WORKSPACE"] = str(_SESSION_HOME / "workspace")
-os.environ["AUTO_IMPROVEMENT_SCRATCH"] = str(_SESSION_HOME / "scratch")
+# The clones live in the app's data directory, which every test pins below; an exported
+# scratch override would name a folder outside it, which the app refuses.
+os.environ.pop("AUTO_IMPROVEMENT_SCRATCH", None)
 
 from auto_improvement.backend import _host, clone_setup, store  # noqa: E402
 
@@ -260,7 +262,7 @@ def _isolated_kirocrew_home(tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPat
     home.mkdir(parents=True, exist_ok=True)
     _floor_monkeypatch.setenv("KIROCREW_HOME", str(home))
     _floor_monkeypatch.setenv("KIROCREW_WORKSPACE", str(tmp_path / "kirocrew-workspace"))
-    _floor_monkeypatch.setenv("AUTO_IMPROVEMENT_SCRATCH", str(tmp_path / "app-scratch"))
+    _floor_monkeypatch.delenv("AUTO_IMPROVEMENT_SCRATCH", raising=False)
     return home
 
 
@@ -268,18 +270,13 @@ def _isolated_kirocrew_home(tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPat
 def _isolated_app_data_home(
     tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPatch, _isolated_kirocrew_home: Path
 ) -> Path:
-    """Point the app's data root and clone scratch at this test's temp directory.
+    """Point the app's data root, and with it the clone scratch, at this test's temp directory.
 
     Only ``data_dir`` is redirected, not ``workspace_dir``: every other path in
     :mod:`..backend.store` derives from it, so one seam covers config, the per-repo
-    subtree, sessions and logs. Files that additionally want ``workspace_dir ==
-    data_dir`` (so flat fixture paths and the per-repo layout coincide) keep pinning
-    it themselves.
-
-    ``AUTO_IMPROVEMENT_SCRATCH`` moves clones out of ``~/.autoimprove-scratch`` for the
-    same reason: a test that clones into the real scratch root leaves a tree the app
-    then refuses to reuse, because setup compares the requested URL against the
-    push-neutralized origin the app itself wrote.
+    subtree, sessions, logs and the ``scratch`` folder the clones and worktrees live in.
+    Files that additionally want ``workspace_dir == data_dir`` (so flat fixture paths and
+    the per-repo layout coincide) keep pinning it themselves.
 
     ``KIROCREW_HOME`` (pinned by :func:`_isolated_kirocrew_home`, which this asks for)
     is the outer fence, and it is the one that matters most. Patching
@@ -325,6 +322,34 @@ def _earlier_clones_already_retired(_isolated_kirocrew_home: Path) -> Path:
     retired = {clone_setup._LEGACY_RETIRED_KEY: True, clone_setup._QUARANTINED_KEY: {}}
     record.write_text(json.dumps(retired), encoding="utf-8")
     return record
+
+
+@pytest.fixture(autouse=True)
+def _no_folder_made_in_the_machines_home(
+    tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate makes kiro-cli's missing write-protected folders in ``~/.kiro`` before each
+    spawn (``push_policy.make_write_protected_folders``), and refuses the spawn when one is
+    still not a folder its mask hides. A test does both only in a home directory of its own
+    under ``tmp_path``: in the home of the machine running it nothing is made, and nothing
+    there decides whether the gate runs.
+    """
+    from auto_improvement.profiles.github_repo import profile
+    from auto_improvement.spine import push_policy
+
+    make = push_policy.make_write_protected_folders
+    root = os.path.realpath(tmp_path)
+
+    def in_the_tests_home_only(data_home: object) -> push_policy.WriteProtectedFolders:
+        try:
+            own = os.path.commonpath([os.path.realpath(Path.home()), root]) == root
+        except ValueError:  # another drive
+            own = False
+        if own:
+            return make(data_home)  # type: ignore[arg-type]
+        return push_policy.WriteProtectedFolders()
+
+    _floor_monkeypatch.setattr(profile, "make_write_protected_folders", in_the_tests_home_only)
 
 
 @pytest.fixture(autouse=True)

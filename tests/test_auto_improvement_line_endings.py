@@ -478,10 +478,10 @@ def test_a_queued_patch_to_a_crlf_file_commits_through_its_queue_file(
     patch = _crlf_payload(tmp_path, up)
     bare = tmp_path / "up.git"
     _g(tmp_path, "clone", "-q", "--bare", str(up), str(bare))
-    clone = tmp_path / "clone"
-    _g(tmp_path, "clone", "-q", str(bare), str(clone))
     _operator(monkeypatch, tmp_path, {})
     monkeypatch.setattr(store, "data_dir", lambda: tmp_path / "data")
+    clone = store.scratch_dir() / "clone"
+    _g(tmp_path, "clone", "-q", str(bare), str(clone))
     store.write_json_atomic(store.config_path(), {"clone": str(clone), "branch": "work"})
     queue = store.pr_queue_dir()
     queue.mkdir(parents=True, exist_ok=True)

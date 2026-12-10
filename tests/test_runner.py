@@ -160,16 +160,19 @@ def _isolated_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Redirect every store path into ``tmp_path``.
 
     The supervisor writes a ledger, an archive and a PR queue; without this the tests
-    would write into the developer's real app data dir.
+    would write into the developer's real app data dir. The clone scratch is a folder of
+    the data dir, so it moves with it.
     """
     from auto_improvement.backend import store
 
     data = tmp_path / "data"
-    scratch = tmp_path / "scratch"
     data.mkdir(parents=True, exist_ok=True)
-    scratch.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(store, "data_dir", lambda: data)
-    monkeypatch.setattr(store, "scratch_dir", lambda: scratch)
+
+
+def _clone_dir() -> Path:
+    """Where setup makes the clone: a run starts on no other."""
+    return store.scratch_dir() / "clone"
 
 
 @pytest.fixture
@@ -193,7 +196,7 @@ class TestStartRefusals:
         self, supervisor: R.RunSupervisor, tmp_path: Path
     ) -> None:
         """The app's #1 safety control, asserted before anything is spawned."""
-        clone = _tiny_repo(tmp_path / "live", push_disabled=False)
+        clone = _tiny_repo(store.scratch_dir() / "live", push_disabled=False)
         with pytest.raises(PermissionError, match="push is not disabled"):
             supervisor.start({"clone": str(clone)})
         # A refusal must leave the supervisor exactly as it was.
@@ -203,7 +206,7 @@ class TestStartRefusals:
     def test_refuses_a_second_concurrent_run(
         self, supervisor: R.RunSupervisor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
         release = threading.Event()
 
         class _BlockingDriver:
@@ -301,7 +304,7 @@ class TestStatusShape:
         self, supervisor: R.RunSupervisor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Otherwise the UI shows a spinner forever with nothing behind it."""
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
 
         class _InstantDriver:
             def run(self, **_kw: Any) -> Any:
@@ -318,7 +321,7 @@ class TestStatusShape:
     def test_a_failing_run_reports_the_error_not_a_crash(
         self, supervisor: R.RunSupervisor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
 
         class _ExplodingDriver:
             def run(self, **_kw: Any) -> Any:
@@ -358,7 +361,7 @@ class TestOfflineRunIsNotReportedAsDone:
         *,
         reason: str = "no provider-backed agent runner is available",
     ) -> None:
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
 
         class _InstantDriver:
             def run(self, **_kw: Any) -> Any:
@@ -435,7 +438,7 @@ class TestOfflineRunIsNotReportedAsDone:
         whichever repository happened to be selected by then, and left the run's own workspace
         with no record. Raised by the GPT review of this branch.
         """
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
         release = threading.Event()
 
         class _BlockingDriver:
@@ -471,7 +474,7 @@ class TestOfflineRunIsNotReportedAsDone:
         self, supervisor: R.RunSupervisor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The durable record covers the ordinary failure path too, not only the offline one."""
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
 
         class _ExplodingDriver:
             def run(self, **_kw: Any) -> Any:
@@ -573,7 +576,7 @@ class TestRunCutOffByARestart:
         supervisor: R.RunSupervisor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> tuple[dict[str, Any], threading.Event]:
         """Start a run whose driver waits until the returned event is set."""
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
         release = threading.Event()
 
         class _ParkedDriver:
@@ -890,7 +893,7 @@ class TestRunCutOffByARestart:
     def test_a_run_that_finishes_saves_exactly_the_terminal_record(
         self, supervisor: R.RunSupervisor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
 
         class _InstantDriver:
             def run(self, **_kw: Any) -> Any:
@@ -913,7 +916,7 @@ class TestRunCutOffByARestart:
     ) -> None:
         """A run that returns after a stop request is recorded as stopped, not as a normal
         finish, and a fresh process reads the record back the same way."""
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
         release = threading.Event()
 
         class _StoppableDriver:
@@ -943,7 +946,7 @@ class TestRunCutOffByARestart:
         """A stop that lands while a finished run is still writing its record leaves the
         `done` outcome alone, in memory and on disk, sends no stop signal, and still
         waits for the record to be written."""
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
         persisting = threading.Event()
         release = threading.Event()
         stop_calls: list[int] = []
@@ -1001,7 +1004,7 @@ class TestRunCutOffByARestart:
     ) -> None:
         """A late stop whose bounded wait runs out still reports the finished run's own
         outcome, even when the supervisor's state has been replaced in the meantime."""
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
         persisting = threading.Event()
         release = threading.Event()
         real_persist = supervisor._persist_terminal_state
@@ -1059,7 +1062,7 @@ class TestRunCutOffByARestart:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
 
         class _InstantDriver:
             def run(self, **_kw: Any) -> Any:
@@ -1094,7 +1097,7 @@ class TestRunCutOffByARestart:
     ) -> None:
         """A spawn failure after the in-flight write records the failure, so the next boot
         does not report a run that never started as cut off by a restart."""
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
 
         class _InstantDriver:
             def run(self, **_kw: Any) -> Any:
@@ -1403,7 +1406,7 @@ class TestStop:
     def test_stop_signals_and_joins(
         self, supervisor: R.RunSupervisor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
         stopped = threading.Event()
 
         class _StoppableDriver:
@@ -1423,7 +1426,7 @@ class TestStop:
     def test_a_new_run_may_start_after_one_finishes(
         self, supervisor: R.RunSupervisor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
 
         class _InstantDriver:
             def run(self, **_kw: Any) -> Any:
@@ -1488,7 +1491,7 @@ class TestBoundedRunWithFakeAgent:
     def test_a_bounded_run_reaches_a_terminal_state(
         self, supervisor: R.RunSupervisor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
         fake = FakeAgentRunner()
         # Injection point: keeps the real _build_driver (profile, caps, paths, safety
         # assertions) and swaps ONLY the thing that would spawn a model.
@@ -1530,7 +1533,7 @@ class TestBoundedRunWithFakeAgent:
     ) -> None:
         """Guard the guard: assert the injection actually took, so this suite can never
         start billing a real model."""
-        clone = _tiny_repo(tmp_path / "clone")
+        clone = _tiny_repo(_clone_dir())
         fake = FakeAgentRunner()
         monkeypatch.setattr(supervisor, "_build_runner", lambda *, stop_check: fake)
 

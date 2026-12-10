@@ -525,7 +525,8 @@ class TestCommitButton:
         q = store.pr_queue_dir()
         (q / "ff.diff").write_text("--- a\n+++ b\n", encoding="utf-8")
         (q / "ff.pr.md").write_text("# fix: thing\n", encoding="utf-8")
-        store.write_json_atomic(store.config_path(), {"clone": "/tmp/x", "branch": "origin/main"})
+        clone = str(store.scratch_path() / "x")  # where setup makes it: none other is used
+        store.write_json_atomic(store.config_path(), {"clone": clone, "branch": "origin/main"})
         out = await asyncio.to_thread(commit_mod.commit_finding, "ff")
         assert out["ok"] is False
         err = str(out["error"]).lower()

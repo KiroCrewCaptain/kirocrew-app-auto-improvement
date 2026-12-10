@@ -317,7 +317,8 @@ class TestOneClickCommitWorksInAPushDisabledClone:
         self._git("branch", "-M", "work", cwd=seed)
         self._git("push", "-q", "origin", "work", cwd=seed)
 
-        clone = tmp_path / "clone"
+        # In the scratch folder of the data directory, the only place a recorded clone is used.
+        clone = store.scratch_dir() / "clone"
         subprocess.run(
             ["git", "clone", "-q", str(upstream), str(clone)],
             cwd=clone.parent,

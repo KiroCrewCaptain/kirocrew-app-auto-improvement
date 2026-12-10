@@ -31,7 +31,6 @@ def _isolated_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "crew-home"
     home.mkdir()
     monkeypatch.setenv("KIROCREW_HOME", str(home))
-    monkeypatch.setenv("AUTO_IMPROVEMENT_SCRATCH", str(tmp_path / "scratch"))
     monkeypatch.setattr(store, "data_dir", lambda: data)
 
 

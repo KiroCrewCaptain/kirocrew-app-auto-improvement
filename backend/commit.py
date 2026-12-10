@@ -284,9 +284,10 @@ def _commit_finding_locked(fp: str) -> dict[str, object]:
         return {"ok": False, "error": f"no queued change for fingerprint {fp}"}
 
     config = store.read_json(store.config_path(), {}) or {}
-    clone = Path(str(config.get("clone") or ""))
-    if not str(config.get("clone") or "").strip():
+    recorded = store.recorded_clone(config)
+    if not recorded:
         return {"ok": False, "error": "no repository configured"}
+    clone = Path(recorded)
 
     if not str(config.get("branch") or "").strip():
         # The repository default resolved from origin/HEAD is never a direct-push target:

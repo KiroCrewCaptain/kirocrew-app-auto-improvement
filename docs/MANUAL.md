@@ -126,9 +126,15 @@ The gate runs your suite several times per candidate (build → lint → collect
    refused even when it is listed.
 2. Pick a **base branch**.
 
-The app clones into its own scratch directory and immediately **disables push** on that
-clone (both the fetch and push URLs are neutralized). It then re-checks this before every
-run and refuses to start if the check does not hold.
+The app clones into the `scratch` folder of its own data folder
+(`~/.kiro/crew/apps/auto-improvement/data/scratch/`, or under `$KIROCREW_HOME`) and
+immediately **disables push** on that clone (both the fetch and push URLs are
+neutralized). It then re-checks this before every run and refuses to start if the check
+does not hold. `AUTO_IMPROVEMENT_SCRATCH` may name another folder, but only one inside
+the data folder; any other folder is refused, with no fallback. A clone recorded
+anywhere else, such as the `~/.autoimprove-scratch/` folder earlier versions used, is
+treated as no clone and the next connect makes a fresh one. The old folder is never
+read, moved or deleted.
 
 When `gh` or `glab` is set to use SSH (its `git_protocol` is `ssh`), the clone goes over
 SSH. If SSH refuses every key or cannot verify the host key, the app tries the HTTPS
@@ -310,9 +316,24 @@ is set, both tracks ask the checker before a candidate is committed:
   it, refuses every later keep, in this run and the next, until you remove it; `git status`
   in the clone shows it.
 
-The checker runs in the same `strict` sandbox as the target repository's tests, from its
+The target repository's tests run in a `strict` sandbox with credential directories and
+credential environment variables hidden, and the whole Kiro Crew data home hidden except
+two things: the clone or worktree they run in, and the four governance files
+(`security_policy.json`, `profiles/`, `admission_policy.json`, `computer_use.json`), which
+they can read but never write. The folders kiro-cli keeps beside the data home in
+`~/.kiro` stay hidden too. Before the tests start, the app creates each write-protected
+folder there that is missing (`agents`, `hooks`, `mates`, `settings`, and `crew` when your
+data home is elsewhere), empty and owner-only, so the tests cannot create one with a hook
+or an agent definition inside. When `~/.kiro` itself is a link, the app follows that one
+link and creates the folders where it points; it never follows a link below it and never
+writes over a file. If a file or a broken link sits where one of those folders belongs, or
+a folder cannot be created, the tests do not run and the error names that path: replace it
+with a folder and run again. Where no sandbox can hide the data home the tests do not run,
+except on Windows, where they run unmasked as before.
+
+The checker runs in a `strict` sandbox from its
 own directory, with credential directories, credential environment variables and
-`~/.kiro/crew` hidden. It runs in its own process group, and when the check ends, by an
+`~/.kiro` hidden. It runs in its own process group, and when the check ends, by an
 answer or at the 60-second limit, that whole group is stopped before the clone is
 checked: a process the checker left running is stopped with it unless it left the
 group. Install it outside `~/.kiro/crew`, and give it evidence it can read without

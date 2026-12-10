@@ -11,8 +11,8 @@ These tests drive the supervisor with INJECTED fakes at every blocking boundary:
 driver instead of the spine, a fake profile/ruler instead of a repository, and
 ``clone_setup.checkout_branch`` stubbed out. No agent binary, no provider, no network, no
 real ``git``, and an autouse guard that fails the test if anything reaches
-``subprocess``. Writes are confined to ``tmp_path`` (``KIROCREW_HOME``,
-``AUTO_IMPROVEMENT_SCRATCH`` and ``store.data_dir`` are all redirected there), and the
+``subprocess``. Writes are confined to ``tmp_path`` (``KIROCREW_HOME`` and
+``store.data_dir``, the clone scratch's parent, are both redirected there), and the
 worker threads the supervisor really does spawn are always joined before a test returns.
 
 Runs everywhere the backend runs — Linux, macOS, Windows, 3.10 through 3.13: nothing here
@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -169,7 +170,6 @@ def _isolated_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "crew-home"
     home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("KIROCREW_HOME", str(home))
-    monkeypatch.setenv("AUTO_IMPROVEMENT_SCRATCH", str(tmp_path / "scratch"))
     monkeypatch.setattr(store, "data_dir", lambda: data)
     return data
 
@@ -730,7 +730,8 @@ class TestScoutShellCapability:
 
 class TestBuildDriver:
     def _config(self, tmp_path: Path, **over: Any) -> dict[str, Any]:
-        clone = tmp_path / "clone"
+        # Where setup makes a clone: a run uses no other.
+        clone = store.scratch_dir() / "clone"
         clone.mkdir(parents=True, exist_ok=True)
         payload: dict[str, Any] = {"clone": str(clone), "branch": "feat/x"}
         payload.update(over)
@@ -868,14 +869,16 @@ class TestBuildDriver:
         driver = self._locked(sup, self._config(tmp_path), _profile(tmp_path / "clone"))
         assert driver.kwargs["caps"].quiesce_after == driver_mod.BudgetCaps.quiesce_after
 
-    def test_worktrees_live_in_scratch_never_the_data_dir(
+    def test_worktrees_live_in_the_scratch_folder_of_the_data_dir(
         self, sup: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """Strictly inside the data dir, never the dir itself: an agent turn's work dir
+        must be, and a sandboxed child started there sees only that folder."""
         monkeypatch.setattr(R, "_credentials_are_unconfined", lambda: "unset")
         driver = self._locked(sup, self._config(tmp_path), _profile(tmp_path / "clone"))
         worktrees = Path(driver.kwargs["worktree_root"])
         assert worktrees == store.scratch_dir() / "worktrees"
-        assert store.data_dir() not in worktrees.parents
+        assert worktrees.parent == Path(os.path.realpath(store.data_dir())) / "scratch"
         assert driver.kwargs["on_progress"] == sup._on_progress
         assert driver.kwargs["agent_runner"] is None  # offline: unconfined credentials
 
@@ -1123,7 +1126,8 @@ class TestStatusAndStop:
 
 class TestCalibrate:
     def _config(self, tmp_path: Path, **over: Any) -> dict[str, Any]:
-        clone = tmp_path / "clone"
+        # Where setup makes a clone: calibration uses no other.
+        clone = store.scratch_dir() / "clone"
         clone.mkdir(parents=True, exist_ok=True)
         payload: dict[str, Any] = {
             "clone": str(clone),

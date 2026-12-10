@@ -306,9 +306,20 @@ async def _json_body(request: web.Request) -> dict[str, Any]:
 # ── config ───────────────────────────────────────────────────────────────────
 
 
+def _config_as_used() -> dict[str, Any]:
+    """The stored config, with a clone outside the scratch root reported as none.
+
+    The page shows a repository as connected while ``clone`` is set, so a clone an earlier
+    version kept elsewhere, which no run uses, would read as connected and push-disabled.
+    """
+    config = store.read_json(store.config_path(), {}) or {}
+    if config.get("clone"):
+        config["clone"] = store.recorded_clone(config)
+    return config
+
+
 async def _handle_get_config(_request: web.Request) -> web.StreamResponse:
-    config = await asyncio.to_thread(store.read_json, store.config_path(), {})
-    return web.json_response(config or {})
+    return web.json_response(await asyncio.to_thread(_config_as_used))
 
 
 async def _handle_put_config(request: web.Request) -> web.StreamResponse:
@@ -380,13 +391,21 @@ async def _handle_setup_clone(request: web.Request) -> web.StreamResponse:
     if busy := await _refuse_while_running("retargeting the repository now would strand it."):
         return busy
 
+    try:
+        scratch_root = await asyncio.to_thread(store.scratch_path)
+    except store.ScratchRootRefused as exc:
+        return web.json_response(
+            {"code": "scratch_refused", "ok": False, "error": str(exc)}, status=400
+        )
+
     def _clone() -> tuple[dict, str]:
         # The one-time retirement of an earlier version's clones covers the clone the stored
-        # configuration names too, which an earlier scratch root may have put elsewhere.
+        # configuration names too, and only when it lies inside the scratch root: one an
+        # earlier version kept elsewhere is never retired, read or removed.
         current = store.read_json(store.config_path(), {}) or {}
-        configured = str(current.get("clone") or "").strip()
+        configured = store.recorded_clone(current, scratch_root)
         return clone_setup.setup_safe_clone(
-            url, store.scratch_path(), configured=Path(configured) if configured else None
+            url, scratch_root, configured=Path(configured) if configured else None
         )
 
     # `result` is a PARAMETER, not a closure read. clone+persist live inside
@@ -479,7 +498,7 @@ async def _handle_setup_clone(request: web.Request) -> web.StreamResponse:
 async def _handle_branches(request: web.Request) -> web.StreamResponse:
     """List the configured clone's branches for the base-branch picker."""
     config = await asyncio.to_thread(store.read_json, store.config_path(), {})
-    clone = str((config or {}).get("clone") or "").strip()
+    clone = await asyncio.to_thread(store.recorded_clone, config)
     if not clone:
         return web.json_response(
             {"code": "no_repo_configured", "error": "no repository configured yet"}, status=409
@@ -853,7 +872,7 @@ async def _handle_draft_pr(request: web.Request) -> web.StreamResponse:
             return {"ok": False, "error": f"no queued change for fingerprint {fp}"}
 
         config = store.read_json(store.config_path(), {}) or {}
-        clone = str(config.get("clone") or "").strip()
+        clone = store.recorded_clone(config)
         if not clone:
             return {"ok": False, "error": "no repository configured"}
         try:
@@ -1185,7 +1204,7 @@ async def _handle_watcher_start(request: web.Request) -> web.StreamResponse:
             kind=str(finding.get("kind") or ""),
             target=str(finding.get("target") or ""),
             base_ref=clone_setup.configured_base(config),
-            clone=str(config.get("clone") or ""),
+            clone=store.recorded_clone(config),
         )
         return registry.status(fp) or {"fp": fp, "status": getattr(state, "status", "")}
 

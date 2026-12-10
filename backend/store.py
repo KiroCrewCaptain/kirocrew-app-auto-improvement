@@ -12,9 +12,17 @@ CR→PR vocabulary change:
     pr_queue/<fp>.diff, <fp>.pr.md     was cr_queue/<fp>.cr.md
     sessions/<key>.json                NEW — chat-session records (requirement 3)
 
-``scratch`` deliberately lives OUTSIDE ``data/``: it holds the push-disabled
-target clone and per-candidate worktrees, which are large, disposable, and must
-never be confused with the durable record.
+and one folder that is not part of the durable record:
+
+    scratch/                           the push-disabled target clone, the per-candidate
+                                       worktrees and the PR watchers' clones
+
+``scratch`` is large and disposable. It is a folder of the data directory, never the
+directory itself, because an agent turn's working directory must lie strictly inside
+``ctx.data_dir``, and a sandboxed child started in a clone or worktree there sees that one
+folder and nothing else of the data home. Earlier versions kept it in
+``~/.autoimprove-scratch``; that folder is left as it is, and a clone recorded there reads
+as gone (:func:`recorded_clone`).
 """
 
 from __future__ import annotations
@@ -27,6 +35,7 @@ import logging
 import os
 import re
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -69,17 +78,136 @@ def data_dir() -> Path:
     return bound
 
 
+#: The scratch root's folder in the data directory, and the variable that may name another
+#: folder inside it.
+SCRATCH_NAME = "scratch"
+SCRATCH_ENV = "AUTO_IMPROVEMENT_SCRATCH"
+
+#: Where earlier versions kept their clones, under the home directory. Never read, moved or
+#: deleted: it can hold candidate branches nobody pushed.
+LEGACY_SCRATCH_NAME = ".autoimprove-scratch"
+
+#: Why a recorded clone outside the scratch root is not used.
+CLONE_OUTSIDE_SCRATCH = (
+    "the repository copy is outside this app's data folder, where an earlier version kept "
+    "it; connect the repository again"
+)
+
+
+class ScratchRootRefused(ValueError):
+    """The scratch root would not lie strictly inside the app's data directory."""
+
+
+_noted_lock = threading.Lock()
+_noted: set[str] = set()
+
+
+def _note_once(key: str, message: str, *args: object) -> None:
+    """Log *message* at info level the first time *key* is seen in this process."""
+    with _noted_lock:
+        if key in _noted:
+            return
+        _noted.add(key)
+    logger.info(message, *args)
+
+
+def _strictly_inside(child: str, parent: str) -> bool:
+    """Whether the absolute path *child* lies strictly inside *parent*, never equal to it."""
+    child, parent = os.path.normcase(child), os.path.normcase(parent)
+    if child == parent:
+        return False
+    try:
+        return os.path.commonpath([child, parent]) == parent
+    except ValueError:  # another drive, or a relative and an absolute path
+        return False
+
+
 def scratch_path() -> Path:
-    """Configured disposable root without touching the filesystem."""
-    override = os.environ.get("AUTO_IMPROVEMENT_SCRATCH")
-    return Path(override).expanduser() if override else Path.home() / ".autoimprove-scratch"
+    """The root of the clones and worktrees, without creating it.
+
+    ``<data_dir>/scratch``, spelled on the resolved data directory. ``AUTO_IMPROVEMENT_SCRATCH``
+    may name another folder: only an absolute path, with no ``..``, that still lies strictly
+    inside the data directory once every link in it is resolved. Anything else, and a
+    ``scratch`` that is a link out of the data directory, raises :class:`ScratchRootRefused`;
+    nothing falls back to the default or to the old home-directory folder. The path is
+    returned as spelled, so clone setup's own link checks still see a link planted at it.
+    """
+    data = os.path.realpath(data_dir())
+    override = os.environ.get(SCRATCH_ENV, "").strip()
+    if override:
+        spelled = os.path.expanduser(override)
+        if not os.path.isabs(spelled) or ".." in Path(spelled).parts:
+            raise ScratchRootRefused(
+                f"{SCRATCH_ENV} must be an absolute path with no '..' inside this app's data "
+                f"folder ({data}), not {override!r}; set it to a folder there, or unset it"
+            )
+        root = os.path.abspath(spelled)
+    else:
+        root = os.path.join(data, SCRATCH_NAME)
+    if not _strictly_inside(os.path.realpath(root), data):
+        named = f"{SCRATCH_ENV} ({root})" if override else f"the scratch folder {root}"
+        raise ScratchRootRefused(
+            f"{named} does not lie inside this app's data folder ({data}), so no clone is "
+            "made or used there"
+        )
+    legacy = Path.home() / LEGACY_SCRATCH_NAME
+    if os.path.lexists(legacy):
+        _note_once(
+            "legacy-scratch",
+            "%s: %s is no longer used; clones now live in %s. Nothing in it was moved or "
+            "deleted: remove it by hand once no branch in it is needed",
+            APP_NAME,
+            legacy,
+            root,
+        )
+    return Path(root)
 
 
 def scratch_dir() -> Path:
-    """Disposable clone/worktree root — outside ``data/`` on purpose."""
+    """:func:`scratch_path`, created owner-only on first use."""
     root = scratch_path()
-    root.mkdir(parents=True, exist_ok=True)
+    ensure_directory = _host.require_sdk("ensure_owner_only_dir")
+    ensure_directory(root)
     return root
+
+
+def lies_in_scratch(path: str | os.PathLike[str], root: Path | None = None) -> bool:
+    """Whether *path* lies strictly inside the scratch root, by name and once resolved.
+
+    *root* is :func:`scratch_path` unless given. ``False`` for a refused root, so a caller
+    about to remove or reuse *path* leaves it alone.
+    """
+    try:
+        base = root if root is not None else scratch_path()
+    except ScratchRootRefused:
+        return False
+    named = os.path.abspath(os.fspath(path))
+    return _strictly_inside(named, os.path.abspath(base)) and _strictly_inside(
+        os.path.realpath(named), os.path.realpath(base)
+    )
+
+
+def recorded_clone(config: dict | None, root: Path | None = None) -> str:
+    """The clone ``config["clone"]`` names, or ``""`` when none is usable here.
+
+    Setup records the clone it made under the scratch root. A recorded path anywhere else
+    (an earlier version's ``~/.autoimprove-scratch``, a hand-edited config, a link out of the
+    scratch root, or any path under a refused root) reads as no clone at all: nothing is
+    read, retired or removed there, and the next setup clones afresh.
+    """
+    recorded = str((config or {}).get("clone") or "").strip()
+    if not recorded:
+        return ""
+    if lies_in_scratch(recorded, root):
+        return recorded
+    _note_once(
+        f"outside:{recorded}",
+        "%s: the recorded clone %s is outside the scratch root and is not used; "
+        "connect the repository again",
+        APP_NAME,
+        recorded,
+    )
+    return ""
 
 
 def _slugify(text: str) -> str:

@@ -20,6 +20,13 @@ from auto_improvement.tests.dogfood_learnings_helpers import (  # noqa: F401
 )
 
 
+def _scratch_clone() -> str:
+    """A clone where setup makes one: a run or a calibration starts on no other."""
+    from auto_improvement.backend import store
+
+    return str(store.scratch_path() / "x")
+
+
 @pytest.mark.usefixtures("synthetic_clone_is_safe")
 class TestRunStartupSharesTheCloneLock:
     """`POST /run` mutated the shared clone without holding the clone lock.
@@ -66,9 +73,11 @@ class TestRunStartupSharesTheCloneLock:
         # uncaught it would only surface as an unhandled-thread warning that never fails.
         outcome: list[BaseException] = []
 
+        clone = _scratch_clone()
+
         def _startup() -> None:
             try:
-                sup._build_driver({"clone": "/tmp/x", "branch": "main"})
+                sup._build_driver({"clone": clone, "branch": "main"})
             except BaseException as exc:  # asserted on below
                 outcome.append(exc)
 
@@ -248,9 +257,10 @@ class TestRetargetIsAtomicWithRunStartup:
         )
 
         sup = runner_mod.RunSupervisor()
+        clone = _scratch_clone()
         with commit_mod.clone_lock():  # stands in for setup-clone's section
             t = threading.Thread(
-                target=lambda: sup._build_driver({"clone": "/tmp/x", "branch": "main"}),
+                target=lambda: sup._build_driver({"clone": clone, "branch": "main"}),
                 daemon=True,
             )
             t.start()
@@ -327,7 +337,7 @@ class TestCalibrationHoldsTheCloneLock:
         with commit_mod.clone_lock():
             t = threading.Thread(
                 target=sup._calibrate_loop,
-                args=({"clone": "/tmp/x", "branch": "main"},),
+                args=({"clone": _scratch_clone(), "branch": "main"},),
                 daemon=True,
             )
             t.start()

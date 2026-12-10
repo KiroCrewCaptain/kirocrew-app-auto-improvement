@@ -1514,7 +1514,8 @@ class PRWatcherRegistry:
         a surprising ``clone`` value can never point the removal at another tree."""
         try:
             expected = os.path.realpath(self._clone_dir(st.fp))
-            if os.path.realpath(clone) == expected and os.path.isdir(clone):
+            inside = bool(self._clones_root) or store.lies_in_scratch(clone)
+            if inside and os.path.realpath(clone) == expected and os.path.isdir(clone):
                 rmtree_force(clone)
         except (OSError, ValueError):
             logger.debug("watcher %s: clone cleanup failed", st.fp, exc_info=True)
@@ -1706,7 +1707,12 @@ def sweep_orphan_clones(*, clones_root: str | None = None) -> int:
     symlinks. Never raises — reclaiming disk must not fail a caller.
     """
     reg = get_registry()
-    root_str = clones_root or reg._clones_root or str(store.scratch_dir() / "pr_clones")
+    explicit = clones_root or reg._clones_root
+    try:
+        root_str = explicit or str(store.scratch_dir() / "pr_clones")
+    except (OSError, ValueError):  # a refused or unmakeable scratch root holds no clone of ours
+        logger.debug("watchers: no scratch root to sweep", exc_info=True)
+        return 0
     # Directories currently owned by a LIVE watcher, by exact path — safer than
     # re-deriving names, which must stay in step with _clone_dir.
     keep: set[str] = set()
@@ -1734,6 +1740,11 @@ def sweep_orphan_clones(*, clones_root: str | None = None) -> int:
             if not _CLONE_DIR_RE.fullmatch(child.name):
                 continue
             if os.path.realpath(child) in keep:
+                continue
+            # The default root is a folder of the data directory an agent may write, so a
+            # link planted at `pr_clones` (or at `scratch`) must not carry the removal out of
+            # the scratch root: each folder is checked, resolved, just before it goes.
+            if not explicit and not store.lies_in_scratch(child):
                 continue
             # DELETE under the lock, re-checking ownership in the SAME held lock. The `keep` set
             # was snapshotted once, above, and released the lock — but a watcher can REGISTER and
@@ -1816,6 +1827,7 @@ def attach_loop(loop: asyncio.AbstractEventLoop) -> None:
 
 
 def configured_clone() -> str:
-    """The run's shared clone path from config. Reads a file — call it off the loop."""
+    """The run's shared clone path from config, ``""`` outside the scratch root
+    (:func:`store.recorded_clone`). Reads a file — call it off the loop."""
     config = store.read_json(store.config_path(), {}) or {}
-    return str(config.get("clone") or "")
+    return store.recorded_clone(config)

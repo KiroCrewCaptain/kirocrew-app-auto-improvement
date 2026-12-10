@@ -81,7 +81,7 @@ import sys
 import time
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 
 from ...spine import agent_discovery
@@ -101,8 +101,8 @@ from ...spine.profile import CalibrationParams, ProfileFieldAliases
 platform_compat = _host.need_module("platform_compat")
 IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
 redact_via_context = _host.need("platform.context", "redact_via_context")
-run_limited = _host.need("sandbox", "run_limited")
-sandboxed_spawn_argv = _host.need("sandbox", "sandboxed_spawn_argv")
+run_sandboxed = _host.need_sdk("run_sandboxed")
+SandboxUnavailableError = _host.need_sdk("SandboxUnavailableError")
 
 logger = logging.getLogger(__name__)
 
@@ -296,14 +296,17 @@ def _run(
     conftest, and the reproducing test) inside the candidate worktree. Both the command
     and the working directory are therefore agent-influenced in exactly the sense
     ``test/test_spawn_audit.py`` cares about — the same reasoning that keeps
-    ``task_executor.run_tests`` routed. ``sandboxed_spawn_argv`` adds OS-level
-    filesystem isolation plus a credential-scrubbed environment, so a malicious or
-    simply careless conftest cannot read the operator's credentials.
+    ``task_executor.run_tests`` routed. The backend SDK's ``run_sandboxed`` adds OS-level
+    filesystem isolation, a credential-scrubbed environment and the gateway's resource
+    limits, so a malicious or simply careless conftest cannot read the operator's
+    credentials or exhaust the host.
 
-    The worktree must stay VISIBLE to the sandbox or there would be nothing to test,
-    and any env this module composed (``_measure_env``: PYTHONPATH, PYTHONHASHSEED,
-    the addopts override) is layered ON TOP of the scrubbed base so measurement
-    determinism survives the scrub.
+    Any env this module composed (``_measure_env``: PYTHONPATH, PYTHONHASHSEED, the
+    addopts override) is layered over this process's environment before the sandbox
+    scrubs it, so measurement determinism survives the scrub.
+
+    It runs in the gateway's own process (the run's worker thread, or a route's), so the
+    app is named by its context: ``hide_data_home=ctx``.
     """
     root = str(Path(cwd).resolve())
     # STRICT, not the default "standard": "standard" deliberately leaves ~/.aws visible so
@@ -312,51 +315,58 @@ def _run(
     # operator's credentials. Measured on the author's host: under "standard" the child saw
     # all 7 ~/.aws entries; under "strict", 0. The agent SPAWN was already switched to
     # strict; this is the gate, the other place untrusted code executes.
-    # Also MASK Kiro Crew's own write-protected files. `mode="strict"` hides 52 credential
-    # paths so agent-authored code cannot READ secrets, but it does not make the rest of the
-    # filesystem read-only — measured on this host: a strict-mode child appended to
-    # `~/.kiro/crew/config.json` and exited 0. Those paths are `security.
-    # write_protected_home_paths()`, enforced by the platform HOOK layer, which a sandboxed
-    # subprocess never passes through — so the protection was inert for exactly the code that
-    # most needs it. Bind-mounting an empty dir over each makes the write fail at the kernel
-    # instead. Scoped to Kiro Crew's OWN control files (config.json, config.local.json
-    # under both `.kiro/crew` and `.kirocrew`), i.e. the one-way doors that
-    # would corrupt the installation; broader hiding is not possible here because the
-    # interpreter's own stdlib can live under `$HOME` (measured: hiding `~/.local/share`
-    # broke `import platform` outright).
-    sandboxed, scrubbed_env, cleanup = sandboxed_spawn_argv(
-        list(argv),
-        mode="strict",
-        extra_visible_dirs=(root,),
-        extra_hidden_dirs=write_protected_targets(),
-    )
-    if env:
-        scrubbed_env.update(env)
-    # Belt and braces: strip credential-shaped names AFTER layering, so neither the
+    #
+    # And the whole data home is hidden (`hide_data_home`, App Kit level 71). `mode="strict"`
+    # hides credential paths so agent-authored code cannot READ secrets, but it does not make
+    # the rest of the filesystem read-only — measured on this host: a strict-mode child
+    # appended to `~/.kiro/crew/config.json` and exited 0. The clones and worktrees live in
+    # this app's data directory, so the mask keeps exactly one folder open, read and write:
+    # the working directory, which the SDK resolves once and pins. Its ancestors and siblings
+    # stay hidden (the rest of the data directory, and for a worktree the clone's `.git` it
+    # points at), and the four governance ceilings stay readable, never writable.
+    # The write-protected folders outside the data home stay masked too (`~/.kiro/agents`,
+    # `~/.kiro/mates` and the rest of `~/.kiro`): `write_protected_targets_beside` names
+    # them without a folder that holds a ceiling, which the SDK refuses to hide.
+    # Belt and braces: strip credential-shaped names after layering, so neither the
     # caller's dict nor a gap in the shared scrub list can hand a token to agent-authored
-    # test code. See `_CREDENTIAL_ENV_MARKERS`.
-    scrubbed_env = strip_credential_env(scrubbed_env)
-    try:
-        # Kernel RLIMIT ceiling (NPROC/NOFILE/CPU/AS) on top of the sandbox: a
-        # runaway conftest or a fork bomb in the agent's own test cannot exhaust
-        # the host running the gateway. run_limited delivers the limits after
-        # exec via the spawn shim instead of in a fork child of this threaded
-        # process.
-        return run_limited(
-            sandboxed,
+    # test code. See `push_policy.CREDENTIAL_ENV_MARKERS`.
+    base_env = strip_credential_env({**os.environ, **(env or {})})
+
+    def _spawn(**mask: Any) -> subprocess.CompletedProcess[str]:
+        # Kernel RLIMIT ceiling (NPROC/NOFILE/CPU/AS) on top of the sandbox: a runaway
+        # conftest or a fork bomb in the agent's own test cannot exhaust the host running
+        # the gateway.
+        return run_sandboxed(
+            list(argv),
+            mode="strict",
+            env=base_env,
             cwd=root,
             capture_output=True,
             text=True,
             encoding="utf-8",
             timeout=timeout,
-            shell=False,
-            env=scrubbed_env,
+            **mask,
         )
-    finally:
-        # A temp launcher/profile FILE, per sandboxed_spawn_argv's contract — unlink it,
-        # matching task_executor.run_tests and source_providers._run_json.
-        if cleanup:
-            Path(cleanup).unlink(missing_ok=True)
+
+    data_home = _host.seam("data_home", level=26)
+    # A write-protected folder missing beside the data home is made first, empty and
+    # owner-only, so the mask hides it and the child cannot make it with a hook inside.
+    # One that is still not a folder the mask hides (it could not be made, or a file or a
+    # broken link sits at its name) refuses the step, with no unmasked fallback.
+    folders = make_write_protected_folders(data_home)
+    hidden = write_protected_targets_beside(data_home)
+    unmet = folders.unmet(hidden)
+    if unmet:
+        raise WriteProtectedFolderRefused(unmet)
+    try:
+        return _spawn(extra_hidden_dirs=hidden, hide_data_home=_host.bound() or True)
+    except SandboxUnavailableError:
+        # Windows has no sandbox backend, so no mask reaches a child there, and every child
+        # ran unmasked before this mask existed; it still does there, and only there. On
+        # every other host a mask that cannot apply refuses the step.
+        if not IS_WINDOWS:
+            raise
+        return _spawn()
 
 
 #: Host variables the measurement subprocess genuinely needs. An ALLOWLIST, so adding a
@@ -438,7 +448,12 @@ def _measure_env(tree: Path) -> dict[str, str]:
 # The credential-env strip lives in ``spine/push_policy`` — ONE definition shared with the
 # agent spawn. It was duplicated here and there, and a duplicated security decision is how
 # the empty-allowlist inversion survived in one copy after being fixed in the other.
-from ...spine.push_policy import strip_credential_env, write_protected_targets  # noqa: E402
+from ...spine.push_policy import (  # noqa: E402
+    WriteProtectedFolderRefused,
+    make_write_protected_folders,
+    strip_credential_env,
+    write_protected_targets_beside,
+)
 
 
 def _xdist_argv() -> tuple[str, ...]:
