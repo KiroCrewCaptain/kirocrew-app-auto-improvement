@@ -18,7 +18,8 @@ from auto_improvement import profiles
 
 class TestProfileIds:
     def test_the_reference_profile_is_selectable(self) -> None:
-        assert profiles.PROFILE_IDS == ("github-repo",)
+        assert profiles.PROFILE_IDS[0] == "github-repo"
+        assert profiles.PROFILE_IDS == ("github-repo", "go-repo")
 
     def test_the_registry_exports_only_the_ids_and_the_builder(self) -> None:
         assert profiles.__all__ == ["PROFILE_IDS", "build_profile"]

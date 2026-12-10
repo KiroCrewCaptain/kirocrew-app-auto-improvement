@@ -300,11 +300,19 @@ class Proposer:
                 # candidate produces no diff and is recorded no_defect, and the loop can
                 # never keep or file a win on that track.
                 author = author_bug_fix if candidate.kind == TRACK_BUG else author_perf_fix
+                # A profile for a non-Python target names its language so the authoring
+                # prompt tells the agent where its tests go and how to lint. Passed only
+                # when declared, so a profile without one calls the author exactly as before.
+                extra: dict = {}
+                language = getattr(profile, "language", None)
+                if language is not None:
+                    extra["language"] = language
                 produced = author(
                     self.agent_runner,
                     candidate=candidate,
                     worktree=wt,
                     test_cmd_hint=test_cmd_hint,
+                    **extra,
                 )
         except Exception as e:  # noqa: BLE001
             _log.info(

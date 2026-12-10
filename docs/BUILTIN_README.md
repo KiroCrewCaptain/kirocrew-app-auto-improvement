@@ -97,6 +97,7 @@ backend/            notable modules (the directory holds more, e.g. runner,
 spine/              the target-agnostic engine (driver, gate, measurer, keeper…)
 profiles/
   github_repo/      the GitHub/GitLab target profile (PR/MR recipe lives here)
+  go_repo/          the Go profile: go test gate, bug_*_test.go repros, benchmark ruler
 skills/             ai-discover, metric-design
 agents/             discovery, pr-author, scout, engineer
 docs/MANUAL.md      user manual — how to run it, read findings, and configure it

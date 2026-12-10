@@ -64,6 +64,7 @@ from .git_safety import (
     payload_env,
     require_pinned,
 )
+from .language import PYTHON, SourceLanguage
 
 _extract_json_of_type = _host.need("llm_helpers", "_extract_json_of_type")
 ensure_directory = _host.need_sdk("ensure_owner_only_dir")
@@ -170,7 +171,7 @@ def _names(out: str) -> list[str]:
     return [name for name in out.split("\0") if name]
 
 
-def changed_py_files(clone: Path, base_ref: str) -> list[str]:
+def changed_py_files(clone: Path, base_ref: str, *, language: SourceLanguage = PYTHON) -> list[str]:
     """The repo-relative ``.py`` files this branch changed vs ``base_ref`` (added or
     modified), via ``git diff --name-only base...HEAD``. Empty if base is blank / git
     fails / no change. This is the FOCUS LIST handed to the agent — NOT a diff body.
@@ -185,13 +186,15 @@ def changed_py_files(clone: Path, base_ref: str) -> list[str]:
     if not base_ref:
         return []
     out = _git(["diff", "--name-only", "-z", f"{base_ref}...HEAD"], clone, timeout=120.0)
-    files = [name for name in _names(out) if name.endswith(".py")]
+    files = [name for name in _names(out) if language.is_source(name)]
     # Drop test files from the FOCUS list — discovery targets product code (a bug in a test
     # is not a shippable defect; the agent writes its OWN reproducing test later).
-    return [f for f in files if not _is_test_path(f)]
+    return [f for f in files if not language.is_test_path(f)]
 
 
-def allowlisted_py_files(clone: Path, globs: list[str]) -> list[str]:
+def allowlisted_py_files(
+    clone: Path, globs: list[str], *, language: SourceLanguage = PYTHON
+) -> list[str]:
     """Repo-relative product ``.py`` files that match the profile's EDIT-ALLOWLIST globs.
 
     The reading FOCUS for an UNSCOPED run (no ``scopeDiffBase``). Without it, discovery
@@ -205,10 +208,10 @@ def allowlisted_py_files(clone: Path, globs: list[str]) -> list[str]:
     walked (``git ls-files`` is the source of truth for what is IN the repo)."""
     if not globs:
         return []
-    tracked = _git(["ls-files", "-z", "*.py"], clone, timeout=120.0)
+    tracked = _git(["ls-files", "-z", *language.ls_files_pathspecs], clone, timeout=120.0)
     out: list[str] = []
     for rel in _names(tracked):
-        if not rel.endswith(".py") or _is_test_path(rel):
+        if not language.is_source(rel) or language.is_test_path(rel):
             continue
         name = Path(rel).name
         if any(fnmatch(rel, g) or fnmatch(name, g) for g in globs):
@@ -531,6 +534,7 @@ def _build_prompt(
     limit: int,
     skip_targets: list[str] | None = None,
     allowlist_focus: bool = False,
+    language: SourceLanguage = PYTHON,
 ) -> str:
     """The discovery prompt. Read-only investigation; STRICT JSON-array output.
 
@@ -585,7 +589,7 @@ def _build_prompt(
         )
     else:
         focus = (
-            "You are reviewing a Python codebase. READ the code under "
+            f"You are reviewing a {language.name} codebase. READ the code under "
             f"{src_label} and find concrete, TESTABLE logic defects a careful reviewer would "
             "catch: off-by-one, mishandled None/empty input, swallowed exceptions, wrong "
             "boundary conditions, incorrect error handling, races, contract violations.\n"
@@ -606,17 +610,22 @@ def _build_prompt(
             + (f"\n  …and {more} more already-handled loci.\n" if more > 0 else "\n")
             + "Spend your read budget on surfaces NOT in this list.\n\n"
         )
+    # The defect examples are idiom-specific; a profile for another language supplies its
+    # own. The Python wording is kept verbatim so that prompt does not change.
+    what_counts = language.defect_examples or (
+        "  • wrong comparison/boundary/off-by-one; mishandled None/empty (max() on empty, [0] on "
+        "maybe-empty, KeyError); swallowed exception hiding a failure; wrong value on an error "
+        "path; a CONTRACT VIOLATION (function returns a shape/status its callers don't expect — "
+        "e.g. a hard-coded status where the caller's value should flow through); a falsy-zero bug "
+        '(`x or default` treating a valid 0/""/[] as missing); mutable default arg; format/encoding bug.\n\n'
+    )
     return (
         "You are the DISCOVERY step of an autonomous bug-finding loop. Your job is to "
         "find REAL, REPRODUCIBLE defects — NOT style, NOT linter nits, NOT speculation.\n\n"
         f"{focus}\n"
         f"{skip_block}"
         "WHAT COUNTS (must be TESTABLE — you can write a unit test that FAILS on current code):\n"
-        "  • wrong comparison/boundary/off-by-one; mishandled None/empty (max() on empty, [0] on "
-        "maybe-empty, KeyError); swallowed exception hiding a failure; wrong value on an error "
-        "path; a CONTRACT VIOLATION (function returns a shape/status its callers don't expect — "
-        "e.g. a hard-coded status where the caller's value should flow through); a falsy-zero bug "
-        '(`x or default` treating a valid 0/""/[] as missing); mutable default arg; format/encoding bug.\n\n'
+        f"{what_counts}"
         "Also flag up to a couple of COVERAGE GAPS: a self-contained function with non-trivial "
         "logic and little/no test coverage where a focused test would likely surface a latent "
         'bug. Mark these "rule": "COVERAGE".\n\n'
@@ -634,7 +643,7 @@ def _build_prompt(
         "read-only by CAPABILITY, not by instruction, and the fix is authored later.\n\n"
         "OUTPUT: reply with ONLY a JSON array (no prose, no markdown fence), each element:\n"
         "  {\n"
-        '    "file":       "<repo-relative path, e.g. src/kiro_crew/foo/bar.py>",\n'
+        f'    "file":       "<repo-relative path, e.g. {language.example_path}>",\n'
         '    "line":       <int line number of the defect>,\n'
         '    "symbol":     "<function or class name>",\n'
         '    "rule":       "AGENT"  (or "COVERAGE" for a coverage-gap item),\n'
@@ -678,6 +687,7 @@ def discover_surfaces_via_agent(
     skip_targets: list[str] | None = None,
     rotate: int = 0,
     edit_globs: list[str] | None = None,
+    language: SourceLanguage = PYTHON,
 ) -> list[dict]:
     """Run the agent as a discovery source and return defect/coverage surface dicts.
 
@@ -725,7 +735,10 @@ def discover_surfaces_via_agent(
     # produced no changed files (blank base / git failure / empty change set), fall back to a
     # whole-tree read so the agent still has something to do — mirrors how _diff_scope degrades
     # to unscoped rather than narrowing to zero.
-    all_changed = changed_py_files(Path(clone), scope_base) if scoped else []
+    # The language is passed only when it is not Python, so a Python run calls these
+    # helpers exactly as it always has.
+    lang_kw: dict[str, Any] = {} if language is PYTHON else {"language": language}
+    all_changed = changed_py_files(Path(clone), scope_base, **lang_kw) if scoped else []
     # UNSCOPED + an edit allowlist: read ONLY the fixable region. The edit fence confines a
     # FIX to ``edit_globs`` (e.g. one subdir), so reading the whole tree makes the agent spend
     # its budget on files it is mechanically forbidden to touch — it finds nothing fixable and
@@ -734,7 +747,7 @@ def discover_surfaces_via_agent(
     # A diff scope is more specific, so it still wins; this only fills the unscoped case.
     allowlist_focus = False
     if not scoped and edit_globs:
-        allowlisted = allowlisted_py_files(Path(clone), edit_globs)
+        allowlisted = allowlisted_py_files(Path(clone), edit_globs, **lang_kw)
         if allowlisted:
             all_changed = allowlisted
             allowlist_focus = True
@@ -744,8 +757,11 @@ def discover_surfaces_via_agent(
     # alphabetically-earlier profiles/ files). NO truncation: the agent sees
     # every focus file (rendered compactly as a priority slice + the rest).
     changed = prioritize_focus(all_changed, rotate=rotate)
-    dependents = dependents_of(Path(clone), changed) if changed else {}
-    root = source_root(Path(clone))
+    # The dependents probe greps Python import lines; for another language it would match
+    # nothing useful, so it is skipped and the agent finds callers itself with Grep.
+    dependents = dependents_of(Path(clone), changed) if changed and language.python_imports else {}
+    # ``source_root`` looks for Python packages; another language reads from the root.
+    root = source_root(Path(clone)) if language.python_imports else "."
     src_label = REPO_ROOT_LABEL if root == "." else root
     prompt = _build_prompt(
         src_label=src_label,
@@ -755,6 +771,7 @@ def discover_surfaces_via_agent(
         limit=limit,
         skip_targets=skip_targets,
         allowlist_focus=allowlist_focus,
+        **lang_kw,
     )
     _log(
         f"start: scoped={scoped} allowlist_focus={allowlist_focus} "
