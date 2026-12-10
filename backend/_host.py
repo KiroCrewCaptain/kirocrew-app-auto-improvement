@@ -8,7 +8,8 @@ needs two kinds of host surface:
    (``ctx.data_dir``), the owner gate (``ctx.require_owner``, App Kit level 1),
    the seam level (``ctx.sdk_level``), health reporting (``ctx.health``), the
    security event log writer (``ctx.audit``), the app's own lifecycle
-   (``ctx.lifecycle``, App Kit level 2) and the gateway's
+   (``ctx.lifecycle``, App Kit level 2), the app's sealed record, which holds the
+   clone quarantine markers (``ctx.sealed_record``, level 54), and the gateway's
    aiohttp application (``ctx.http_app``, granted because the manifest declares
    routes). These are public seams. Each is read off the
    context with ``getattr`` and has a fallback that is never MORE permissive
@@ -72,13 +73,14 @@ logger = logging.getLogger("kirocrew.app.auto-improvement")
 
 APP_NAME = "auto-improvement"
 
-#: The App Kit level that publishes every backend SDK name this app takes. Level 27
-#: added ``current_process_identity`` and ``pid_identity_alive``; every other name used
-#: here is older (``ctx.data_home`` 26; the owner-only file, git-pack, GitLab-host,
-#: sandbox-tier and ``isolated_python_argv`` names 21 and 22; ``GitHookScanError`` 17;
-#: the rest of the SDK 7; ``ctx.lifecycle`` 2; structural route records and
-#: ``ctx.require_owner`` 1).
-REQUIRED_SDK_LEVEL = 27
+#: The App Kit level that publishes every backend SDK name and context seam this app
+#: takes. Level 54 added ``ctx.sealed_record`` and ``SealedRecordUnreadable``; every
+#: other name used here is older (``current_process_identity`` and
+#: ``pid_identity_alive`` 27; ``ctx.data_home`` 26; the owner-only file, git-pack,
+#: GitLab-host, sandbox-tier and ``isolated_python_argv`` names 21 and 22;
+#: ``GitHookScanError`` 17; the rest of the SDK 7; ``ctx.lifecycle`` 2; structural route
+#: records and ``ctx.require_owner`` 1).
+REQUIRED_SDK_LEVEL = 54
 
 #: The App Kit level of structural route records and ``ctx.require_owner``.
 OWNER_GATE_LEVEL = 1
@@ -323,7 +325,7 @@ _SDK_LITERALS: dict[str, Any] = {"IS_WINDOWS": sys.platform == "win32"}
 
 #: SDK exception classes the app names in an ``except`` clause. Without the SDK the
 #: stand-in is a fresh :class:`HostCapabilityMissing` subclass, which nothing raises.
-_SDK_EXCEPTIONS = frozenset({"GitHookScanError"})
+_SDK_EXCEPTIONS = frozenset({"GitHookScanError", "SealedRecordUnreadable"})
 
 
 def need_sdk(name: str) -> Any:
@@ -371,6 +373,7 @@ def require_sdk(name: str) -> Any:
 SDK_NAMES: tuple[str, ...] = (
     "GitHookScanError",
     "IS_WINDOWS",
+    "SealedRecordUnreadable",
     "atomic_write",
     "configured_sandbox_mode",
     "current_process_identity",
@@ -381,7 +384,6 @@ SDK_NAMES: tuple[str, ...] = (
     "gitlab_hosts",
     "is_link_or_junction",
     "isolated_python_argv",
-    "mkdirs_owner_only",
     "owner_only_opener_for",
     "pid_identity_alive",
     "read_json_or",

@@ -45,6 +45,7 @@ one.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -300,6 +301,30 @@ def _isolated_app_data_home(
     data.mkdir(parents=True, exist_ok=True)
     _floor_monkeypatch.setattr(store, "data_dir", lambda: data)
     return data
+
+
+@pytest.fixture(autouse=True)
+def _earlier_clones_already_retired(_isolated_kirocrew_home: Path) -> Path:
+    """Start every test after the one-time retirement of an earlier version's clones.
+
+    ``clone_setup.retire_legacy_clones`` sets aside, once, every clone an earlier version
+    made, and records that it ran in the app's sealed record. A fresh data home has no
+    record, so without this a test that makes a clone by hand and then reuses it would
+    find that clone set aside first. The record written here is the one the gateway
+    leaves once the retirement ran; a test of the retirement removes it. Written straight
+    to the file, as no gateway write is the subject here.
+    """
+    from kiro_crew.apps.host_exec_grants import GRANTS_LEAF
+    from kiro_crew.apps.sealed_record_sdk import record_name
+    from kiro_crew.config.paths import config_dir
+    from kiro_crew.owner_only_files import mkdirs_owner_only
+
+    folder = Path(config_dir()) / GRANTS_LEAF
+    mkdirs_owner_only(folder)
+    record = folder / record_name(store.APP_NAME)
+    retired = {clone_setup._LEGACY_RETIRED_KEY: True, clone_setup._QUARANTINED_KEY: {}}
+    record.write_text(json.dumps(retired), encoding="utf-8")
+    return record
 
 
 @pytest.fixture(autouse=True)

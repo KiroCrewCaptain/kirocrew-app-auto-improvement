@@ -325,6 +325,12 @@ credentials. It can only add a refusal: every built-in gate still runs.
 **"the clone's push is not disabled — re-run repository setup."** The safety invariant
 failed. Reconnect the repository.
 
+**After an update, the first run or calibration refuses: "repository metadata failed
+safety verification".** The app now keeps its record of clones that must not be reused
+in a new place, so the first time it decides whether to reuse a clone it sets aside every
+clone an earlier version made, renamed beside it as `.<name>.unsafe-<random>` with nothing
+deleted. Connect the repository again; it clones fresh. This happens once.
+
 **The run refuses to start with an authentication error.** The up-front CLI check failed
 for the host your repository lives on. GitHub repositories need an authenticated `gh`
 (`gh auth login`); GitLab repositories need an authenticated `glab` (`glab auth login`,

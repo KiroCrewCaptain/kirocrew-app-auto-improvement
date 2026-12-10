@@ -18,7 +18,6 @@ from . import _host
 
 import hashlib
 import ipaddress
-import json
 import logging
 import os
 import re
@@ -27,8 +26,10 @@ import shutil
 import socket
 import stat
 import subprocess
+import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlparse
 
 
@@ -38,14 +39,13 @@ from ..profiles.gitlab_repo.glab_cli import glab_prefers_ssh as _glab_prefers_ss
 from ..profiles.gitlab_repo.glab_cli import host_pinned_env as _glab_host_pinned_env
 from ..spine.git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
 
-data_home = _host.need("config.paths", "data_home")
 reap_stale_tmp_packs = _host.need_sdk("reap_stale_tmp_packs")
-mkdirs_owner_only = _host.need_sdk("mkdirs_owner_only")
 redact_via_context = _host.need("platform.context", "redact_via_context")
 IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
 first_linked_ancestor = _host.need_sdk("first_linked_ancestor")
 is_link_or_junction = _host.need_sdk("is_link_or_junction")
 rmtree_force = _host.need_sdk("rmtree_force")
+SealedRecordUnreadable = _host.need_sdk("SealedRecordUnreadable")
 _LAUNCHER_SCRIPT_SUFFIX = _host.need("sandbox", "_LAUNCHER_SCRIPT_SUFFIX")
 _SANDBOX_ARTIFACT_PREFIX = _host.need("sandbox", "_SANDBOX_ARTIFACT_PREFIX")
 LAUNCHER_EXIT_PREFIXES = _host.need("sandbox", "LAUNCHER_EXIT_PREFIXES")
@@ -538,162 +538,236 @@ def _retire_unsafe_clone(repo: Path) -> Path | None:
     return retired
 
 
-#: The quarantine markers' root: a TOP-LEVEL crew-home leaf, not a path under
-#: ``apps/auto-improvement/data/``. Two structural reasons.
-#:
-#: The leaf is bind-masked from every agent sandbox (``sandbox._CREW_HIDDEN_LEAVES``) and
-#: fenced from agent file tools (``security.sensitive_home_dirs``), which is what makes the
-#: marker something an agent cannot plant, rewrite or delete. Nothing inside a sandbox reads
-#: it -- the marker is written and read host-side by this module -- so HIDDEN is the right
-#: disposition of the three that list offers.
-#:
-#: A mask covers the name it is bound over, not that name's ancestors, so a leaf under
-#: ``apps/auto-improvement/data/`` would sit beneath a directory an agent CAN rename, taking
-#: the mount with it. At the top level the only ancestors are the data home and ``$HOME``,
-#: the residual every other fenced leaf already stands on. This mirrors
-#: ``aws_control.storage.STAGING_DIR_LEAF``, top-level for exactly this reason.
-_QUARANTINE_DIR_LEAF = "quarantined-clones"
+#: The App Kit level of ``ctx.sealed_record``, which holds the quarantine markers.
+_SEALED_RECORD_LEVEL = 54
+#: The record's map of refused clones: the SHA-256 of a clone's absolute path, to why.
+_QUARANTINED_KEY = "quarantined"
+#: ``True`` once every clone an earlier version made has been retired
+#: (:func:`retire_legacy_clones`).
+_LEGACY_RETIRED_KEY = "legacy_clones_retired"
+#: The longest reason a marker keeps. The record is capped at 64 KiB in all.
+_REASON_CHARS = 200
+#: Serializes this process's read, change and write of the record. Only the gateway
+#: writes it, and this app's in-process hooks run in the gateway, so one lock covers
+#: every writer there is.
+_record_lock = threading.Lock()
 
 
-def _quarantine_root() -> Path | None:
-    """The masked directory quarantine markers live in, or ``None`` if it is unusable.
+def _record_seam() -> Any | None:
+    """``ctx.sealed_record`` of the context the gateway handed the hooks, or ``None``.
 
-    On a sandboxed host this exists before any agent runs: the sandbox materialises it ahead
-    of every namespace spawn (``sandbox._CREW_PRECREATE_HIDDEN_DIR_LEAVES``), because a mask
-    can only bind over a name that exists. The ``mkdir`` here therefore matters only where
-    nothing is masking anything -- sandbox off, or Windows.
-
-    The root itself must be a REAL directory: a link planted at the root would put every
-    marker outside the fence, and no per-marker check can see that. Same guard
-    ``aws_control.storage._preview_staging_parent`` stands on.
-
-    IT MUST ALSO PROVE IT IS WRITABLE, by creating and removing a probe entry. A root that
-    exists and can be READ but not written is the one state where this guard fails OPEN: the
-    marking open fails, so nothing is recorded, while the reuse check finds no marker and
-    certifies the clone -- the poisoned tree is then reused with both halves of the mechanism
-    reporting nothing wrong. Proving writability at every call collapses that case into a
-    refusal, because the same root that could not take the write cannot pass the probe either.
-    ``os.access`` is not enough: it answers from the permission bits and is wrong under an ACL
-    or a read-only mount. Raised by the GPT review of this branch.
+    The quarantine markers live in this app's one sealed record: a JSON object in the
+    data home's ``host-exec-grants/`` folder, which every sandbox mounts read-only and
+    only the gateway writes, with a Security Event Log row on every write. That is what
+    makes a marker something an agent cannot plant, rewrite or delete: no agent's
+    process can write the folder, and the folder is not under a directory an agent can
+    rename. The writer is held only by the in-process context, so a process with no
+    bound context (the stdio MCP server) can neither read nor write a marker, and
+    every clone is refused there.
     """
-    root = data_home() / _QUARANTINE_DIR_LEAF
+    record = _host.seam("sealed_record", level=_SEALED_RECORD_LEVEL)
+    if callable(getattr(record, "read", None)) and callable(getattr(record, "write", None)):
+        return record
+    return None
+
+
+def _read_record() -> dict[str, Any] | None:
+    """The quarantine record, its markers always a dict (empty before the first write),
+    or ``None`` when it cannot be trusted.
+
+    ``None`` for every state that is not a readable record of the expected shape: no
+    seam, :class:`SealedRecordUnreadable` (a link, a hardlinked or non-regular file,
+    over 64 KiB, not a JSON object), any other read error, and markers that are not a
+    map of strings. Every caller reads ``None`` as every clone quarantined, never as
+    "no markers": "I could not look" is not "I looked and it was clean".
+    """
+    seam = _record_seam()
+    if seam is None:
+        logger.error("no sealed record on this gateway; every clone is treated as quarantined")
+        return None
     try:
-        if is_link_or_junction(root) or first_linked_ancestor(root):
-            logger.error("quarantine marker root %s is under a link; refusing to use it", root)
-            return None
-        mkdirs_owner_only(root)
-        if is_link_or_junction(root):
-            return None
-        probe = root / f".probe-{secrets.token_hex(8)}"
-        fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        os.close(fd)
-        probe.unlink()
-    except OSError:
-        logger.exception("quarantine marker root %s is not usable for recording", root)
+        record = seam.read()
+    except SealedRecordUnreadable:
+        logger.exception(
+            "the quarantine record is unreadable; every clone is treated as quarantined"
+        )
         return None
-    return root
+    except Exception:  # noqa: BLE001 - an unknown read failure is still a failed read
+        logger.exception(
+            "could not read the quarantine record; every clone is treated as quarantined"
+        )
+        return None
+    if record is None:
+        record = {}
+    markers = record.get(_QUARANTINED_KEY, {}) if isinstance(record, dict) else None
+    if not isinstance(markers, dict) or not all(
+        isinstance(key, str) and isinstance(reason, str) for key, reason in markers.items()
+    ):
+        logger.error("the quarantine record has no readable markers; every clone is refused")
+        return None
+    return {**record, _QUARANTINED_KEY: dict(markers)}
 
 
-def _quarantine_marker(repo: Path) -> Path | None:
-    """Where the refusal-to-reuse marker for *repo* lives, or ``None`` if unusable.
+def _write_record(record: dict[str, Any]) -> bool:
+    """Replace the record with *record*. ``False`` when it did not land.
 
-    Keyed by the HASH of the clone's absolute path, so the name cannot be steered by a
-    repository name: it is fixed-length, has no separators to traverse with, and cannot
-    collide with another clone's marker.
+    It does not land with no seam, over 64 KiB, or when the write or its Security Event
+    Log row failed: the gateway publishes the record only after that row is written.
     """
-    root = _quarantine_root()
-    if root is None:
-        return None
-    digest = hashlib.sha256(str(repo.absolute()).encode("utf-8", "surrogateescape")).hexdigest()
-    return root / f"{digest}.json"
+    seam = _record_seam()
+    if seam is None:
+        return False
+    try:
+        seam.write(record)
+    except Exception:  # noqa: BLE001 - every failed write is the same refusal
+        logger.exception("could not write the quarantine record")
+        return False
+    return True
 
 
-def _mark_clone_quarantined(repo: Path, reason: str) -> Path | None:
-    """Persist "this clone must never be reused". The marker path, or ``None``.
+def _marker_key(repo: Path) -> str:
+    """The marker's key: the SHA-256 of the clone's absolute path.
+
+    Fixed length and steered by no repository name, and the record holds this hash and
+    a reason, never the path itself.
+    """
+    return hashlib.sha256(str(repo.absolute()).encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def _mark_clone_quarantined(repo: Path, reason: str) -> bool:
+    """Persist "this clone must never be reused". ``False`` when it was not recorded.
 
     WRITTEN BEFORE RETIREMENT IS ATTEMPTED, not after it fails. :func:`_retire_unsafe_clone`
     renaming the tree aside is the primary guard and needs no marker, because a clone renamed
     away from its canonical name is not found and not reused. The marker covers the window
     that guard cannot: the caller persists it first, so a process that dies between the two
     steps, or a rename that fails outright, still leaves a durable refusal behind rather than a
-    poisoned tree sitting at the name the next run looks up. A marker whose clone is retired or
-    removed clears itself, which is what the next paragraph is about.
+    poisoned tree sitting at the name the next run looks up.
 
     WHEN IT CLEARS is the question a persisted latch has to answer, and this one answers it
     structurally rather than on a timer or an event: the marker names a specific DIRECTORY, so
     :func:`_clone_is_quarantined` reports it only while that directory still exists. A later
     successful retirement, or an operator removing the tree, therefore clears the guard as a
-    side effect of removing the thing it guards -- there is no state where the bytes are gone
-    and the refusal outlives them, and none where the bytes are present and the refusal has
-    expired.
+    side effect of removing the thing it guards.
 
-    ``O_EXCL``, NEVER ``O_TRUNC``: this open must not be able to shorten an existing file, so
-    the truncating flag is simply not in the set. An existing ENTRY at the marker name is then
-    not a failure but the guard already standing, and it is reported as such.
-
-    THE TWO SIDES MUST AGREE ON WHAT "PRESENT" MEANS, which is why the reader below uses
-    ``lstat`` and not ``exists``. A DANGLING SYMLINK is an existing entry to this open --
-    ``O_CREAT|O_EXCL`` refuses it -- and an absent file to ``exists``. Split that way, a
-    planted dangling link would make marking report success while the guard read no marker at
-    all. Raised by the GPT review of this branch.
-
-    Best-effort by construction: if even this write fails there is nothing further to try, and
-    the caller logs that the clone is unsafe in place.
+    A marker that already stands keeps its first reason: a second failure never rewrites
+    the record of the first. A failed write (no seam, an unreadable record, one that would
+    pass 64 KiB, a write or audit failure) returns ``False``, and the caller fails closed:
+    it retires the clone, and removes it when even that fails.
     """
-    marker = _quarantine_marker(repo)
-    if marker is None:
-        return None
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    body = json.dumps({"clone": str(repo.absolute()), "reason": reason}, ensure_ascii=True)
-    try:
-        fd = os.open(marker, flags, 0o600)
-        try:
-            os.write(fd, body.encode("ascii", "replace")[:4096])
-        finally:
-            os.close(fd)
-    except FileExistsError:
-        return marker  # an entry already stands here; presence is the signal, not contents
-    except OSError:
-        logger.exception("could not mark clone %s as quarantined", repo)
-        return None
-    return marker
+    key = _marker_key(repo)
+    with _record_lock:
+        record = _read_record()
+        if record is None:
+            return False
+        markers = record[_QUARANTINED_KEY]
+        if key in markers:
+            return True
+        markers[key] = str(reason)[:_REASON_CHARS]
+        return _write_record(record)
 
 
 def _clone_is_quarantined(repo: Path) -> bool:
     """Is *repo* marked unreusable AND still the tree that was marked?
 
-    ``lstat`` rather than ``exists``: the question is whether an ENTRY stands at the marker
-    name, not whether it resolves to a readable file -- see
-    :func:`_mark_clone_quarantined` for why the two sides have to agree. Anything at that
-    name counts, so a planted entry can only make this MORE conservative: it reports the
-    clone quarantined, which refuses it.
+    Fails CLOSED on a record that cannot be read (:func:`_read_record`), and on an
+    ``lstat`` that raises for any reason other than absence. Anything at the clone's name
+    keeps a marker standing. A marker whose clone is gone is stale, which is how the guard
+    clears, and it is dropped from the record on the way past.
 
-    Fails CLOSED on an unusable root, and on an ``lstat`` that raises for any reason other
-    than absence: "I could not look" is not "I looked and it was clean". A marker whose clone
-    is gone is stale -- that is how the guard clears -- and it is removed on the way past so
-    the directory does not accumulate one file per clone the app has ever retired.
+    IT MUST ALSO PROVE THE RECORD CAN BE WRITTEN before it certifies a clone for reuse, by
+    writing it back. A record that can be read but not written is the one state where this
+    guard fails OPEN otherwise: marking fails, so nothing is recorded, while this check
+    finds no marker and certifies the clone. Proving the write here turns that into a
+    refusal, because the write that could not take the marker fails here too.
     """
-    marker = _quarantine_marker(repo)
-    if marker is None:
-        return True  # the guard cannot be consulted, so do not certify the clone
-    try:
-        os.lstat(marker)
-    except FileNotFoundError:
-        return False
-    except OSError:
-        logger.exception("could not read the quarantine marker for %s", repo)
-        return True
-    try:
-        if repo.exists():
+    key = _marker_key(repo)
+    with _record_lock:
+        record = _read_record()
+        if record is None:
             return True
-    except OSError:
-        logger.exception("could not stat the quarantined clone %s", repo)
-        return True
+        try:
+            os.lstat(repo)
+        except FileNotFoundError:
+            present = False
+        except OSError:
+            logger.exception("could not stat the clone %s", repo)
+            return True
+        else:
+            present = True
+        markers = record[_QUARANTINED_KEY]
+        if key in markers:
+            if present:
+                return True
+            del markers[key]
+            if not _write_record(record):
+                logger.warning("could not drop the stale quarantine marker for %s", repo)
+            return False
+        if not present:
+            return False
+        return not _write_record(record)
+
+
+def _legacy_clones(scratch_root: Path, configured: Path | None) -> list[Path]:
+    """Every clone directly under *scratch_root*, then *configured*: each a real directory
+    holding a ``.git`` entry."""
     try:
-        marker.unlink()
-    except OSError:
-        logger.warning("could not prune the stale quarantine marker %s", marker)
-    return False
+        entries = list(scratch_root.iterdir())
+    except FileNotFoundError:
+        entries = []
+    if configured is not None:
+        entries.append(configured)
+    return [
+        entry
+        for entry in entries
+        if not is_link_or_junction(entry) and entry.is_dir() and os.path.lexists(entry / ".git")
+    ]
+
+
+def retire_legacy_clones(scratch_root: Path, configured: Path | None = None) -> str:
+    """Retire, once, every clone made before the markers lived in the sealed record.
+
+    ``""`` once that is done, now or on an earlier call; otherwise why no clone may be
+    reused yet. Every reuse decision calls this first: clone setup, run start and
+    calibration, the last two with the clone they are about to reuse as *configured*,
+    which an earlier scratch root may have put outside this one.
+
+    An earlier version kept its markers in a data-home folder of Kiro Crew's own, which
+    an app outside Kiro Crew does not read. A clone that folder refused could otherwise
+    be reused unread, so the first time this version decides on reuse, every clone under
+    *scratch_root* and the configured one are set aside (:func:`_retire_unsafe_clone`,
+    bytes preserved) and the next setup clones fresh. The sealed record says it ran, so it
+    runs once. It fails closed: an unreadable record, a scratch root that cannot be
+    listed, a clone that cannot be set aside or a record that cannot be written refuses
+    reuse, and the next call tries again.
+    """
+    with _record_lock:
+        record = _read_record()
+        if record is None:
+            return "the quarantine record cannot be read, so no existing clone may be reused"
+        if record.get(_LEGACY_RETIRED_KEY) is True:
+            return ""
+        try:
+            clones = _legacy_clones(scratch_root, configured)
+        except OSError:
+            logger.exception("could not list the clones under %s", scratch_root)
+            return f"could not list the clones under {scratch_root} to set them aside once"
+        # The configured clone is usually one already listed, and set aside by then.
+        kept = [
+            clone
+            for clone in clones
+            if os.path.lexists(clone) and _retire_unsafe_clone(clone) is None
+        ]
+        if kept:
+            return (
+                f"could not set aside {len(kept)} clone(s) an earlier version made: "
+                f"{', '.join(str(clone) for clone in kept)}; remove them, then connect the "
+                "repository again"
+            )
+        record[_LEGACY_RETIRED_KEY] = True
+        if not _write_record(record):
+            return "could not record that the earlier clones were set aside; try again"
+        return ""
 
 
 def _push_disabled(repo: Path) -> bool:
@@ -1070,6 +1144,13 @@ def _setup_safe_clone(url: str, scratch_root: Path, *, timeout_s: int = 300) -> 
     if is_link_or_junction(scratch_root) or first_linked_ancestor(scratch_root):
         return {}, "Clone scratch directory failed safety verification."
     dest = scratch_root / spec.dir_name
+
+    # The clones an earlier version made are set aside once before ANY reuse judgement:
+    # its markers are not read here, so a clone it refused would otherwise pass every
+    # check below.
+    refusal = retire_legacy_clones(scratch_root)
+    if refusal:
+        return {}, refusal
 
     if is_link_or_junction(dest):
         return {}, f"Destination is a link or junction (refused for safety): {dest}"

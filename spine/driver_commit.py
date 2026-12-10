@@ -372,7 +372,8 @@ def _quarantine_unrolled_clone(self: Driver, pre_sha: str) -> None:
     rollback failed rather than independent of it: a Windows process still holding handles
     inside the tree makes both the force-checkout and the rename fail from that one cause.
     Logging "MUST NOT be reused" is not a guard -- the next run does not read this log --
-    so a marker is persisted at a masked crew-home leaf (``_mark_clone_quarantined``) and
+    so a marker is persisted in the app's sealed record, which only the gateway writes and
+    every sandbox mounts read-only (``_mark_clone_quarantined``), and
     ``_setup_safe_clone`` refuses a marked clone. Reuse there attests git metadata and
     remotes and never inspects the branch tip, so without the marker the poisoned tree
     passes every existing check. The marker deliberately does NOT live beside the clone:
@@ -388,24 +389,26 @@ def _quarantine_unrolled_clone(self: Driver, pre_sha: str) -> None:
     it stops reporting once that directory is gone and is pruned on the way past.
 
     THREE LEVERS, AND THE CANONICAL NAME MUST NOT SURVIVE ALL THREE. Recording a marker
-    and renaming the tree aside fail from independent causes -- an unwritable marker root
-    against a held file handle -- so either alone can be the one that works. When BOTH
+    and renaming the tree aside fail from independent causes -- a record that cannot be
+    written, or would pass its 64 KiB cap, against a held file handle -- so either alone
+    can be the one that works. When BOTH
     fail the clone is still sitting at the name the next run looks up with nothing saying
     it must not be, so the last lever is to remove the tree outright: a partially removed
     clone presents no ``.git`` directory, and ``_setup_safe_clone`` refuses a destination
     that exists and is not a git repository. It can fail too, from the same
     held handle that defeated the rename, and then the log is all that is left -- but the
-    reuse check has one more independent reason to refuse by then, because a marker root
-    that could not take the write cannot pass ``_quarantine_root``'s writability probe
-    either, and that makes the guard fail closed for every clone. All three halves raised
-    by the GPT review of this branch.
+    reuse check has one more independent reason to refuse by then: a record that could not
+    take the marker for any reason but its size cannot take the write
+    ``_clone_is_quarantined`` proves before it certifies a clone either, and that makes the
+    guard fail closed for every clone. All three halves raised by the GPT review of this
+    branch.
     """
     rmtree_force = _host.require_sdk("rmtree_force")
 
     from ..backend.clone_setup import _mark_clone_quarantined, _retire_unsafe_clone
 
     marked = _mark_clone_quarantined(self.clone, f"provisional rollback to {pre_sha[:10]} failed")
-    if marked is None:
+    if not marked:
         self.log.error(
             "could not record a quarantine marker for %s before retiring it; a later run"
             " has nothing to read, so retirement is now the only durable guard",
@@ -418,9 +421,9 @@ def _quarantine_unrolled_clone(self: Driver, pre_sha: str) -> None:
             "could not retire the clone after the failed rollback to %s; it is left unsafe"
             " in place and MUST NOT be reused (quarantine marker: %s)",
             pre_sha[:10],
-            marked or "could not be written either",
+            "recorded" if marked else "could not be written either",
         )
-        if marked is None and not rmtree_force(self.clone):
+        if not marked and not rmtree_force(self.clone):
             self.log.error(
                 "could not remove %s either; every guard against reusing it has failed and"
                 " it must be deleted by hand before another run starts",
