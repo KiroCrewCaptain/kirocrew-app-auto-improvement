@@ -75,7 +75,6 @@ HOST_NAME_ALLOWLIST = frozenset(
         "acp.types.EVENT_TOOL_CALL",
         "acp.types.EVENT_TOOL_CALL_UPDATE",
         "acp.types.STOP_REASON_STALE_RECOVER",
-        "agent.",
         "agent_discovery._read_agent_spec",
         "agent_discovery.list_agents",
         "agent_discovery.served_provider_label",
@@ -91,7 +90,6 @@ HOST_NAME_ALLOWLIST = frozenset(
         "config.KiroCrewConfig",
         "config.loader._session_work_dir",
         "config.loader.build_provider_factory",
-        "config.paths.kiro_agents_dir",
         "config.paths.project_agents_dir",
         "config.resolution.DEGRADED_WHOLE_CONFIG",
         "config.sections.KiroCrewAgentConfig",
@@ -157,7 +155,7 @@ HOST_NAME_ALLOWLIST = frozenset(
 
 #: The size :data:`HOST_NAME_ALLOWLIST` has shrunk to (107 when it was frozen). It never
 #: goes up: a change that takes names off the list lowers it to the new size.
-_ALLOWLIST_CEILING = 85
+_ALLOWLIST_CEILING = 83
 
 #: A read of the gateway's dashboard state or its aiohttp Application, in code.
 _STATE_READS = re.compile(

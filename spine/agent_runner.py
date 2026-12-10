@@ -24,16 +24,13 @@ import asyncio
 import functools
 import hashlib
 import importlib as _importlib
-import json
 import logging
 import shlex  # noqa: F401
-import shutil
 import subprocess  # noqa: F401
 import sys as _sys
 import threading
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from types import SimpleNamespace  # noqa: F401
 from typing import TYPE_CHECKING, Any  # noqa: F401
 
@@ -114,39 +111,6 @@ class AgentResult:
     raw: dict = field(default_factory=dict)
 
 
-def _same_bytes(path: Path, desired: bytes) -> bool:
-    """Does *path* already hold exactly *desired*? An unreadable file does not."""
-    try:
-        return path.read_bytes() == desired
-    except OSError:
-        return False
-
-
-def _install_agent_copy(src: Path, dest: Path, desired: bytes, agent_name: str) -> bool:
-    """Copy *src* to *dest* unless *dest* is a DIFFERENT file; report success.
-
-    ``~/.kiro/agents/<name>.json`` is the user's own agent directory, and a file
-    there that merely shares this app's agent name is theirs: overwriting it
-    destroys their data. So the copy lands only when the destination is absent,
-    and an existing destination counts as registered only when it is already
-    byte-identical. On a real conflict the run proceeds with the default agent,
-    as on any other registration failure: tool scoping is best-effort, not a
-    licence to overwrite.
-    """
-    if dest.exists():
-        if _same_bytes(dest, desired):
-            return True
-        logger.warning(
-            "not self-registering agent %s: %s already exists with different "
-            "content (leaving the user's file intact; using the default agent)",
-            agent_name,
-            dest,
-        )
-        return False
-    shutil.copyfile(src, dest)
-    return True
-
-
 class SessionAgentRunner:
     """A backend-AGNOSTIC agent runner that drives a Kiro Crew **provider/session** instead
     of shelling out to ``claude -p`` directly (task #23). The provider is whatever the
@@ -178,9 +142,10 @@ class SessionAgentRunner:
         provider_factory=None,
     ) -> None:
         self.model = model
-        # The KIRO AGENT this runner drives. It MUST be an app agent whose tool set
-        # is empty (``agents/discovery.json`` ships ``"tools": []``), so the session
-        # gets only file/shell tools and NOT the gateway's kirocrew-core MCP tools.
+        # The KIRO AGENT this runner drives. It MUST be one of the app's own agents
+        # (the PR watcher's ``agents/pr-fixer.json``, or a member's template), so the
+        # session gets only the tools its spec names and NOT the gateway's
+        # kirocrew-core MCP tools.
         # Without this the session inherited the default agent's full toolset,
         # including ``spawn_sub_agents`` — and the discovery agent would spawn
         # subagents that orphan (they get an empty parent_session because this
@@ -226,49 +191,28 @@ class SessionAgentRunner:
             return False
 
     def ensure_agent_registered(self) -> bool:
-        """Make ``self.agent_name`` resolvable to kiro-cli by its bare name.
+        """Whether the gateway registered ``self.agent_name`` as this app's own agent.
 
-        kiro-cli reads agent definitions from ``~/.kiro/agents/`` and activates one
-        via ``session/set_mode`` — an unknown name silently falls back to the
+        kiro-cli does not error on an unknown agent name: it silently activates the
         DEFAULT agent, which carries the full kirocrew-core toolset (including
-        ``spawn_sub_agents``). That fallback is exactly what made the discovery
-        agent spawn subagents that orphan and hang the run.
+        ``spawn_sub_agents``), so a run must not start on a name nothing declares.
 
-        The app bridge namespaces builtin agents (``app--name``) AND does not copy
-        a builtin's ``agents/`` into its install dir at all, so neither the bare
-        name nor the namespaced one is reliably present. Rather than depend on
-        that, write the app's own agent JSON straight to ``~/.kiro/agents/<name>.json``
-        under the exact bare name this runner requests. Idempotent, best-effort:
-        on failure the run still proceeds (with the default agent), so this
-        hardens the tool scoping without becoming a hard dependency.
+        The gateway registers each agent the manifest lists as ``<app>--<name>.json``,
+        and both engines resolve the bare name to it. Nothing is written here: an earlier
+        version copied the spec into the agents folder under the bare name, and a second
+        file declaring the same name makes the gateway's own resolver refuse it as
+        ambiguous. A resolver error reads as not registered.
         """
-
         try:
-            src = Path(__file__).resolve().parent.parent / "agents" / "discovery.json"
-            if not src.is_file():
-                return False
-            data = json.loads(src.read_text(encoding="utf-8"))
-            if str(data.get("name") or "") != self.agent_name:
-                # Only self-register the agent this runner actually drives.
-                return False
-            # kiro_agents_dir() honors KIRO_HOME; hard-coding ~/.kiro would write
-            # into the real agent home during tests and break agent-home isolation.
-            agent_mod = _host.require_module("agent")
-            kiro_agents_dir = _host.require("config.paths", "kiro_agents_dir")
+            from ..backend import store
 
-            dest_dir = kiro_agents_dir()
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            dest = dest_dir / f"{self.agent_name}.json"
-            desired = src.read_bytes()
-            # The shared agents dir belongs to the instance that owns it: from a data
-            # home that does not, write nothing and run with whatever the owner left,
-            # under the same decision every other writer of that directory asks.
-            with agent_mod.agents_spec_lock(dest_dir):
-                if agent_mod._declined_foreign_spec_write(dest):
-                    return dest.is_file() and _same_bytes(dest, desired)
-                return _install_agent_copy(src, dest, desired, self.agent_name)
-        except Exception:  # noqa: BLE001 — never block a run on agent registration
-            logger.warning("could not self-register agent %s", self.agent_name, exc_info=True)
+            list_agents = _host.require("agent_discovery", "list_agents")
+            return any(
+                agent.name == self.agent_name and agent.filename.startswith(f"{store.APP_NAME}--")
+                for agent in list_agents()
+            )
+        except Exception:  # noqa: BLE001 — never block a run on the lookup; report it
+            logger.warning("could not look up agent %s", self.agent_name, exc_info=True)
             return False
 
     def _resolve_factory(self):

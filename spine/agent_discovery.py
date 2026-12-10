@@ -34,7 +34,7 @@ FOCUS BY FILE LIST, NOT A DIFF (branch→branch self-improvement)
 ---------------------------------------------------------------
 When the run is diff-scoped (``scopeDiffBase`` set — e.g. dogfooding the app on its own
 feature branch), the agent is handed the CHANGED-FILE LIST plus each file's DEPENDENTS
-(callers), NOT a unified diff, and told to READ the files itself (it has Read/Grep/Glob).
+(callers), NOT a unified diff, and told to READ the files itself (it has Read and Grep).
 
 WHY NOT A DIFF (operator directive — "agent should not receive diff … it should
 receive file list from diff and all dependencies which are using new functionality"): a
@@ -538,7 +538,7 @@ def _build_prompt(
     pollutes context (new-subsystem branches are dominated by boilerplate that truncates
     before the logic) and yields discovered=0. Instead it gets the CHANGED-FILE
     LIST plus each file's DEPENDENTS (callers), and is told to READ the files itself (it has
-    Read/Grep/Glob) — open the changed modules AND their callers, and judge whether the code
+    Read and Grep) — open the changed modules AND their callers, and judge whether the code
     is correct and whether it honors the contract its callers rely on. This is how a human
     reviewer works, and is what surfaces real cross-module defects a diff-skim misses."""
     if allowlist_focus and changed:
@@ -630,7 +630,7 @@ def _build_prompt(
         "  • Pin each to an EXACT file (repo-relative), the line number, and the function/symbol.\n"
         "  • Quality over quantity. Return AT MOST "
         f"{limit} items — the highest-signal ones. Fewer is better than padded.\n\n"
-        "You may READ and SEARCH (Read, Grep, Glob). There is NO shell: discovery is "
+        "You may READ and SEARCH (Read and Grep). There is NO shell: discovery is "
         "read-only by CAPABILITY, not by instruction, and the fix is authored later.\n\n"
         "OUTPUT: reply with ONLY a JSON array (no prose, no markdown fence), each element:\n"
         "  {\n"
@@ -690,9 +690,10 @@ def discover_surfaces_via_agent(
     discovery source emits: ``{target, rule, message, file, line, symbol, hypothesis}``.
 
     Args:
-      runner: a SessionAgentRunner (anything with ``.run(prompt, ...)``
-        returning an ``AgentResult``). If None / unavailable, returns [] (offline → no
-        agent discovery, ruff still runs).
+      runner: anything with ``.run(prompt, ...)`` returning an ``AgentResult``; its
+        ``discovery`` runner when it has one (``CrewRunner.discovery``, the unattended pooled
+        turn). If None / unavailable, returns [] (offline → no agent discovery, ruff still
+        runs).
       clone: the push-disabled working clone the agent reads (cwd for the agent).
       scope_base: the ``scopeDiffBase`` ref; when set, the agent is focused on the diff.
       scope: the resolved in-scope relpath set (defense-in-depth re-filter); None = unscoped.
@@ -715,6 +716,7 @@ def discover_surfaces_via_agent(
     if runner is None:
         _log("no agent runner wired → 0 surfaces (offline)")
         return []
+    runner = getattr(runner, "discovery", None) or runner
     run = getattr(runner, "run", None)
     if not callable(run):
         _log("runner has no .run() → 0 surfaces")
@@ -771,10 +773,10 @@ def discover_surfaces_via_agent(
             # tree the loop later stages and commits from. Discovery's whole job is to READ
             # the target repository's source, which is untrusted content, so an injection
             # there could edit that tree and a later `git add -A` would publish an edit no
-            # measurement gated. `allowed_tools` also AUTO-APPROVES, so such a call never
-            # reaches the platform governance chokepoint. Read/Grep/Glob cover everything the
-            # prompt actually asks for.
-            allowed_tools=["Read", "Grep", "Glob"],
+            # measurement gated. Read and Grep cover everything the prompt asks for, and are
+            # the two tools KAS asks about on every call, so the pooled turn approves each
+            # one only inside the clone (no Glob: KAS runs it without asking).
+            allowed_tools=["Read", "Grep"],
             # HARD turn cap — the convergence lever. A thinking/opus agent has NO terminal
             # commitment, so the cap must MATCH the reading surface: an 80+-file list under a
             # 12-turn cap is exhausted by reading before the agent emits → runner_error=
@@ -832,7 +834,9 @@ def discover_surfaces_via_agent(
             res2 = run(
                 emit_prompt,
                 cwd=str(clone),
-                allowed_tools=[],  # NO tools → must answer
+                # NO tools → must answer. The pooled turn keeps its allowlist, so there the
+                # one-step cap is what ends any further reading.
+                allowed_tools=[],
                 max_turns=1,
                 timeout_s=120.0,
             )

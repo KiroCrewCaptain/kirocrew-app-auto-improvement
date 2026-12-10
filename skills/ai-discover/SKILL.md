@@ -1,6 +1,6 @@
 ---
 name: ai-discover
-description: Read-only discovery step of the auto-improvement loop. One bounded agent turn per cycle reads the focus files (Read/Grep/Glob only, no shell, no subagents) and replies with a JSON array of testable surfaces {file, line, symbol, rule, message, hypothesis}; the spine authors fixes and verifies them. Discovery only — no code changes and no verification happen here.
+description: Read-only discovery step of the auto-improvement loop. One bounded agent turn per cycle reads the focus files (Read and Grep only, no shell, no subagents) and replies with a JSON array of testable surfaces {file, line, symbol, rule, message, hypothesis}; the spine authors fixes and verifies them. Discovery only — no code changes and no verification happen here.
 always: false
 triggers: auto-improvement discovery, find hotspots, profile discovery, discover defects, improvement candidates
 ---
@@ -17,11 +17,11 @@ can argue past. That separation is the point — the measurement is the product.
 
 The spine runs discovery as ONE bounded agent turn per cycle
 (`spine/agent_discovery.py` `discover_surfaces_via_agent`), not a fan-out. Do
-NOT spawn subagents: the turn must end with the JSON array itself, and children
-spawned from an unattended runner orphan and hang the run (see the
-`SessionAgentRunner` notes in `spine/agent_runner.py`).
+NOT spawn subagents: the turn must end with the JSON array itself. It runs as an
+unattended pooled task (`spine/turn_pool.py`), which refuses every call but a read or
+a search inside the repository copy.
 
-- Tools are Read, Grep and Glob only. There is no shell and no edit: discovery
+- Tools are Read and Grep only. There is no shell, no edit and no Glob: discovery
   is read-only by capability, so you cannot run a profiler or write a test here.
 - Read the priority slice you are given, stop after 2-3 solid findings or the
   read budget, and reply with ONLY a JSON array (at most the stated limit) of

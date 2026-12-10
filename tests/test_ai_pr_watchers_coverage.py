@@ -1703,6 +1703,8 @@ class TestMakeRunner:
         runner = reg._make_runner(st, stop_ev)
         assert isinstance(runner, Ready)
         assert built["default_timeout_s"] == W.DEFAULT_NUDGE_TIMEOUT_S
+        # Its own agent, never discovery's, which only reads and searches.
+        assert built["agent_name"] == W.WATCHER_AGENT == "auto-improvement-pr-fixer"
         # The stop flag must abort an in-flight turn; otherwise a stop waits out 30 minutes.
         assert built["stop_check"]() is False
         stop_ev.set()

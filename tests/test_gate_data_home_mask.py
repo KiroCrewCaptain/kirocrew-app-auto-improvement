@@ -484,6 +484,49 @@ def test_a_folder_name_the_mask_cannot_hide_refuses_the_gate(
     assert at.is_symlink() or at.read_text(encoding="utf-8") == "not a folder"
 
 
+@pytest.fixture
+def unlistable_kiro(home: Path):
+    """``~/.kiro`` holding the default data home, write and search only (``0300``).
+
+    Its mode is restored on teardown, so ``tmp_path`` can be removed.
+    """
+    kiro = home / ".kiro"
+    (kiro / "crew").mkdir(parents=True)
+    kiro.chmod(0o300)
+    try:
+        yield kiro
+    finally:
+        kiro.chmod(0o700)
+
+
+@_POSIX_ONLY
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root lists a folder whatever its mode"
+)
+def test_a_folder_holding_a_data_home_that_cannot_be_listed_refuses_the_gate(
+    shipped_data_home: Path,
+    unlistable_kiro: Path,
+    chokepoint: tuple[list[dict], list[dict]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The walk splits a folder that holds a data home only once it lists it. One it
+    cannot list would be masked neither whole nor folder by folder, so the step is refused,
+    naming that folder, before any child is prepared; there is no unmasked fallback."""
+    worktree = store.scratch_dir() / "worktrees" / "cand-1"
+    worktree.mkdir(parents=True)
+    monkeypatch.setattr(prof, "IS_WINDOWS", True)
+
+    with pytest.raises(push_policy.WriteProtectedFolderRefused) as refused:
+        prof._run(["pytest"], cwd=worktree, timeout=5)
+
+    assert refused.value.folders == (str(unlistable_kiro),)
+    assert f"{unlistable_kiro} (a folder that holds a data home and could not be listed)" in str(
+        refused.value
+    )
+    prepared, ran = chokepoint
+    assert prepared == [] and ran == []
+
+
 @_POSIX_ONLY
 def test_a_link_to_a_folder_at_a_folders_name_is_hidden_by_that_name(
     shipped_data_home: Path,

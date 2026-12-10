@@ -674,15 +674,17 @@ class TestAgentRegistrationFailsClosed:
         assert "ensure_agent_registered()" in src, "watcher never registers the agent"
         assert "if session_runner.ensure_agent_registered():" in src, "result not honored"
 
-    def test_registration_never_clobbers_a_users_existing_agent_file(
+    def test_registration_never_writes_into_the_users_agents_folder(
         self, tmp_path, monkeypatch
     ) -> None:
-        """`~/.kiro/agents/<name>.json` is the USER's directory. Unconditionally copying the
-        app's agent JSON there destroys a file the user wrote if it happens to share this
-        app's agent name. Registration must write only when the file is absent or already
-        byte-identical, and REFUSE (leaving the user's file intact) on a real conflict — the
-        run then proceeds with the default agent, as it does on any registration failure.
+        """`~/.kiro/agents/<name>.json` is the USER's directory. Copying the app's agent JSON
+        there could destroy a file the user wrote under the same name, and a second file
+        declaring the app's agent name makes the gateway refuse that name as ambiguous. So
+        registration writes nothing: it asks the gateway whether it registered the app's
+        own spec, and a user's file under the bare name is neither read as that nor touched.
         Raised by the GPT review of this branch."""
+        from types import SimpleNamespace
+
         from auto_improvement.spine import agent_runner as ar
 
         # Point kiro-cli's home at a tmp dir so we never touch the real ~/.kiro.
@@ -691,41 +693,20 @@ class TestAgentRegistrationFailsClosed:
 
         agents_dir = kiro_agents_dir()
         agents_dir.mkdir(parents=True, exist_ok=True)
-        dest = agents_dir / "auto-improvement-discovery.json"
+        dest = agents_dir / "auto-improvement-pr-fixer.json"
 
         # A pre-existing USER file under the same name, with THEIR content.
-        users_content = '{"name": "auto-improvement-discovery", "tools": ["everything"]}'
+        users_content = '{"name": "auto-improvement-pr-fixer", "tools": ["everything"]}'
         dest.write_text(users_content, encoding="utf-8")
+        listed = [SimpleNamespace(name="auto-improvement-pr-fixer", filename=dest.name)]
+        monkeypatch.setattr("kiro_crew.agent_discovery.list_agents", lambda: listed)
 
-        runner = ar.SessionAgentRunner(agent_name="auto-improvement-discovery")
+        runner = ar.SessionAgentRunner(agent_name="auto-improvement-pr-fixer")
         ok = runner.ensure_agent_registered()
 
-        assert ok is False, "registration reported success while clobbering the user's file"
+        assert ok is False, "the user's file was taken for the app's registered agent"
         assert dest.read_text(encoding="utf-8") == users_content, "the user's agent was overwritten"
-
-    def test_registration_is_idempotent_when_the_file_is_already_ours(
-        self, tmp_path, monkeypatch
-    ) -> None:
-        """The guard must not break re-registration: an identical existing file is a no-op
-        success, not a refusal."""
-        from auto_improvement.spine import agent_runner as ar
-
-        monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
-
-        runner = ar.SessionAgentRunner(agent_name="auto-improvement-discovery")
-        # First registration writes the app's file; the second must see it as ours.
-        assert runner.ensure_agent_registered() is True
-        assert runner.ensure_agent_registered() is True, "identical re-register was refused"
-
-    def test_registration_writes_when_no_file_exists(self, tmp_path, monkeypatch) -> None:
-        from auto_improvement.spine import agent_runner as ar
-
-        monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
-        from kiro_crew.config.paths import kiro_agents_dir
-
-        runner = ar.SessionAgentRunner(agent_name="auto-improvement-discovery")
-        assert runner.ensure_agent_registered() is True
-        assert (kiro_agents_dir() / "auto-improvement-discovery.json").is_file()
+        assert sorted(p.name for p in agents_dir.iterdir()) == [dest.name], "a file was written"
 
 
 class TestCredentialShapedNamesAreStripped:

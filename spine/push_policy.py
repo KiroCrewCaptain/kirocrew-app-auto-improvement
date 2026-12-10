@@ -461,6 +461,9 @@ def _why_unmet(folder: str) -> str:
         mode = os.lstat(folder).st_mode
     except OSError:
         return "missing, and it could not be made"
+    if stat.S_ISDIR(mode):
+        # A real folder is unmet only when it holds a data home and could not be listed.
+        return "a folder that holds a data home and could not be listed"
     if stat.S_ISLNK(mode):
         if not os.path.isdir(folder):
             return "a link that reaches no folder"
@@ -474,10 +477,13 @@ class WriteProtectedFolders:
 
     *required* holds each write-protected folder directly in a split folder, with whether it
     is in a data home (where ``hide_data_home`` hides it rather than the folder list).
+    *unlisted* holds each folder that holds a data home but could not be listed, so it was
+    never split and none of the folders in it is hidden.
     """
 
     made: tuple[str, ...] = ()
     required: tuple[tuple[str, bool], ...] = ()
+    unlisted: tuple[str, ...] = ()
 
     def unmet(self, hidden: Iterable[str]) -> tuple[str, ...]:
         """The required folders no mask covers, which the gate refuses to run beside.
@@ -488,7 +494,8 @@ class WriteProtectedFolders:
         the child could make the folder, or what the link points at, with a hook inside.
         """
         named = {os.path.normcase(path) for path in hidden}
-        unmet: list[str] = []
+        # A folder that holds a data home and could not be listed hides nothing in it.
+        unmet: list[str] = list(self.unlisted)
         for folder, in_a_data_home in self.required:
             try:
                 mode = os.lstat(folder).st_mode
@@ -530,8 +537,9 @@ def make_write_protected_folders(data_home: str | os.PathLike[str] | None) -> Wr
 
     Returns the folders made and, for :meth:`WriteProtectedFolders.unmet`, each required
     folder: the one directly in a split folder on the way to each row's folder, which must
-    end up a folder the masks hide. POSIX only: on Windows no mask reaches the child at
-    all, so nothing is made or required.
+    end up a folder the masks hide, and each folder that holds a data home but could not be
+    listed, which no mask covers. POSIX only: on Windows no mask reaches the child at all,
+    so nothing is made or required.
     """
     if not _NOFOLLOW_MKDIR:
         return WriteProtectedFolders()
@@ -542,8 +550,16 @@ def make_write_protected_folders(data_home: str | os.PathLike[str] | None) -> Wr
         return WriteProtectedFolders()
     homes = _homes(data_home)
     split: set[str] = set()
+    unlisted: list[str] = []
     for target in write_protected_targets():
         _beside_the_homes(target, homes, split)
+        # The walk splits a folder that holds a data home only once it lists it, so one it
+        # could not list is masked neither whole nor folder by folder: refuse it, by name.
+        if (
+            _relation(target, homes) == "holds"
+            and os.path.normcase(os.path.abspath(target)) not in split
+        ):
+            unlisted.append(target)
     made: list[str] = []
     required: dict[str, bool] = {}
     for row in rows:
@@ -560,7 +576,9 @@ def make_write_protected_folders(data_home: str | os.PathLike[str] | None) -> Wr
             continue
         required.setdefault(top, _relation(top, homes) == "in")
         made.extend(_make_in_a_split_folder(folder, split))
-    return WriteProtectedFolders(tuple(dict.fromkeys(made)), tuple(required.items()))
+    return WriteProtectedFolders(
+        tuple(dict.fromkeys(made)), tuple(required.items()), tuple(dict.fromkeys(unlisted))
+    )
 
 
 def _folder_for(row: str, homes: tuple[str, ...]) -> str | None:
