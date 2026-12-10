@@ -286,9 +286,10 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
         direct_files = [rel for rel in rows if len(Path(rel).parts) == 2 and Path(rel).suffix]
         assert not direct_files, f"a folder mask cannot hide these: {direct_files}"
 
-        made = P.make_write_protected_folders(config_dir())
-        assert made, "nothing was missing"
+        folders = P.make_write_protected_folders(config_dir())
+        assert folders.made, "nothing was missing"
         beside = P.write_protected_targets_beside(config_dir())
+        assert folders.unmet(beside) == (), "a folder the gate needs was not made"
         roots = [*data_home_mask.data_home_roots()[0], *beside]
         uncovered = [
             rel

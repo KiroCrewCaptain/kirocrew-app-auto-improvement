@@ -5,16 +5,19 @@ named by the app's own context because it runs in the gateway's process, and kee
 exactly one folder open, the clone or worktree it runs in. The write-protected folders
 outside the data home stay masked, and a folder that holds a data home, which the SDK
 refuses to hide even when the live data home is elsewhere, is replaced by the folders in
-it. A write-protected folder missing from it is made first, empty and owner-only and never
-through a link, so a real child cannot plant a file there. No visible-dir lift is ever
-passed.
+it. A write-protected folder missing from it is made first, empty and owner-only, and
+never through a link below that folder, so a real child cannot plant a file there; a linked
+``~/.kiro`` is followed at that one level, and a folder is named where its link resolves.
+One that is still not a folder the mask hides (a file or a broken link at its name)
+refuses the step. No visible-dir lift is ever passed.
 Only on Windows, where no mask reaches any child, does a mask that cannot apply fall back
-to an unmasked run; a refused working directory never does.
+to an unmasked run; a refused working directory or folder never does.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -323,13 +326,13 @@ def test_each_missing_folder_is_made_empty_and_owner_only(
     if with_default_home:
         (kiro / "crew").mkdir()
 
-    made = push_policy.make_write_protected_folders(_data_home())
+    folders = push_policy.make_write_protected_folders(_data_home())
 
     # Directory rows made themselves, file rows' folders made, the default data home's
     # own folder made when it is not there (hide_data_home then hides it whole).
     expected = {"agents", "hooks", "mates", "settings"} | (set() if with_default_home else {"crew"})
-    assert expected <= _made_names(kiro, made)
-    for path in map(Path, made):
+    assert expected <= _made_names(kiro, folders.made)
+    for path in map(Path, folders.made):
         assert path.is_dir() and not path.is_symlink(), path
         assert list(path.iterdir()) == [], path
         assert stat.S_IMODE(path.lstat().st_mode) & 0o077 == 0, path
@@ -337,13 +340,18 @@ def test_each_missing_folder_is_made_empty_and_owner_only(
     for name in expected - {"crew"}:
         assert str(kiro / name) in beside, name
     assert str(kiro / "crew") not in beside, "the data home is hidden by hide_data_home"
-    assert push_policy.make_write_protected_folders(_data_home()) == ()
+    assert {"agents", "hooks", "mates", "settings", "crew"} <= {
+        Path(folder).name for folder, _ in folders.required
+    }
+    assert folders.unmet(beside) == ()
+    assert push_policy.make_write_protected_folders(_data_home()).made == ()
 
 
 @_POSIX_ONLY
 def test_no_folder_is_made_where_the_mask_does_not_split(home: Path) -> None:
     """With no ``~/.kiro`` the mask never reached a folder there, before or now."""
-    assert push_policy.make_write_protected_folders(_data_home()) == ()
+    nothing = push_policy.make_write_protected_folders(_data_home())
+    assert nothing == push_policy.WriteProtectedFolders(), "nothing made, nothing required"
     assert not (home / ".kiro").exists()
 
 
@@ -357,21 +365,43 @@ def test_a_link_or_a_file_at_a_folders_name_is_left_as_it_is(home: Path, tmp_pat
     os.symlink(elsewhere, kiro / "mates", target_is_directory=True)
     (kiro / "agents").write_text("not a folder", encoding="utf-8")
 
-    made = push_policy.make_write_protected_folders(_data_home())
+    folders = push_policy.make_write_protected_folders(_data_home())
 
-    assert not {"agents", "hooks", "mates"} & _made_names(kiro, made)
+    assert not {"agents", "hooks", "mates"} & _made_names(kiro, folders.made)
     assert list(elsewhere.iterdir()) == []
     assert (kiro / "hooks").is_symlink() and (kiro / "mates").is_symlink()
     assert (kiro / "agents").read_text(encoding="utf-8") == "not a folder"
+    # The broken link and the file are what the gate then refuses; the link to a folder is
+    # hidden by its name.
+    beside = push_policy.write_protected_targets_beside(_data_home())
+    assert str(kiro / "mates") in beside
+    assert set(folders.unmet(beside)) == {str(kiro / "hooks"), str(kiro / "agents")}
 
 
 @_POSIX_ONLY
-def test_nothing_is_made_through_a_linked_kiro_folder(home: Path, tmp_path: Path) -> None:
+def test_a_linked_kiro_folder_is_followed_at_that_one_level(home: Path, tmp_path: Path) -> None:
+    """A linked ``~/.kiro`` is the split folder itself: the missing folders are made in the
+    folder it reaches, empty and owner-only, and hidden there by their resolved names."""
     real = tmp_path / "real-kiro"
     real.mkdir()
-    os.symlink(real, home / ".kiro", target_is_directory=True)
-    assert push_policy.make_write_protected_folders(_data_home()) == ()
-    assert list(real.iterdir()) == []
+    kiro = home / ".kiro"
+    os.symlink(real, kiro, target_is_directory=True)
+
+    folders = push_policy.make_write_protected_folders(_data_home())
+
+    expected = {"agents", "hooks", "mates", "settings", "crew"}
+    assert expected <= _made_names(kiro, folders.made)
+    for name in expected:
+        made = real / name
+        assert made.is_dir() and not made.is_symlink(), name
+        assert list(made.iterdir()) == [], name
+        assert stat.S_IMODE(made.lstat().st_mode) & 0o077 == 0, name
+    assert kiro.is_symlink(), "the link itself is left as it is"
+    beside = push_policy.write_protected_targets_beside(_data_home())
+    for name in expected - {"crew"}:
+        assert os.path.join(os.path.realpath(real), name) in beside, name
+    assert folders.unmet(beside) == ()
+    assert push_policy.make_write_protected_folders(_data_home()).made == ()
 
 
 @_POSIX_ONLY
@@ -389,6 +419,14 @@ def test_a_link_on_the_way_stops_the_folder(tmp_path: Path) -> None:
     assert (base / "c").read_text(encoding="utf-8") == "x"
     made = push_policy._mkdirs_nofollow(str(base), ("e", "f"))
     assert made == [str(base / "e"), str(base / "e" / "f")]
+    # The base alone is followed: it is a split folder, a linked ``~/.kiro``.
+    os.symlink(base, tmp_path / "linked-base", target_is_directory=True)
+    assert push_policy._mkdirs_nofollow(str(tmp_path / "linked-base"), ("g",)) == [
+        str(tmp_path / "linked-base" / "g")
+    ]
+    assert (base / "g").is_dir()
+    assert push_policy._mkdirs_nofollow(str(tmp_path / "linked-base"), ("a", "h")) == []
+    assert list(elsewhere.iterdir()) == []
 
 
 @_POSIX_ONLY
@@ -407,6 +445,122 @@ def test_the_gate_makes_the_missing_folders_before_it_hides_them(
         assert (kiro / name).is_dir(), name
         assert str(kiro / name) in call["extra_hidden_dirs"], name
     assert call["extra_private_dirs"] == (os.path.realpath(worktree),)
+
+
+@_POSIX_ONLY
+@pytest.mark.parametrize(
+    "shape", ["broken link", "file", "broken data home link"], ids=lambda shape: shape
+)
+def test_a_folder_name_the_mask_cannot_hide_refuses_the_gate(
+    shipped_data_home: Path,
+    home: Path,
+    tmp_path: Path,
+    chokepoint: tuple[list[dict], list[dict]],
+    monkeypatch: pytest.MonkeyPatch,
+    shape: str,
+) -> None:
+    """A broken link or a file at a write-protected folder's name leaves a folder no mask
+    hides, so the step is refused, naming it, before any child is prepared; there is no
+    unmasked fallback, even where a mask that cannot apply has one."""
+    kiro = home / ".kiro"
+    kiro.mkdir()
+    nowhere = tmp_path / "nowhere"
+    if shape == "file":
+        at = kiro / "agents"
+        at.write_text("not a folder", encoding="utf-8")
+    else:
+        at = kiro / ("hooks" if shape == "broken link" else "crew")
+        os.symlink(nowhere, at, target_is_directory=True)
+    worktree = store.scratch_dir() / "worktrees" / "cand-1"
+    worktree.mkdir(parents=True)
+    monkeypatch.setattr(prof, "IS_WINDOWS", True)
+
+    with pytest.raises(push_policy.WriteProtectedFolderRefused, match=re.escape(str(at))):
+        prof._run(["pytest"], cwd=worktree, timeout=5)
+
+    prepared, ran = chokepoint
+    assert prepared == [] and ran == []
+    assert not nowhere.exists(), "nothing is made where a broken link points"
+    assert at.is_symlink() or at.read_text(encoding="utf-8") == "not a folder"
+
+
+@_POSIX_ONLY
+def test_a_link_to_a_folder_at_a_folders_name_is_hidden_by_that_name(
+    shipped_data_home: Path,
+    home: Path,
+    tmp_path: Path,
+    chokepoint: tuple[list[dict], list[dict]],
+) -> None:
+    kiro = home / ".kiro"
+    kiro.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    os.symlink(elsewhere, kiro / "mates", target_is_directory=True)
+    worktree = store.scratch_dir() / "worktrees" / "cand-1"
+    worktree.mkdir(parents=True)
+
+    prof._run(["pytest"], cwd=worktree, timeout=5)
+
+    (call,) = chokepoint[0]
+    assert str(kiro / "mates") in call["extra_hidden_dirs"]
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_the_rows_directly_in_the_kiro_folder_are_its_two_folders(home: Path) -> None:
+    """A row directly in ``~/.kiro`` with no extension is made as a folder there, so each
+    such row the gateway lists must name one: today kiro-cli's ``agents`` and ``hooks``."""
+    kiro = home / ".kiro"
+    direct = {row.name for row in push_policy._masked_rows() if row.parent == kiro}
+    assert {name for name in direct if not Path(name).suffix} == {"agents", "hooks"}
+
+
+#: The mask keywords the SDK hands the gateway's chokepoint, which the host's planner takes.
+_PLANNED = (
+    "extra_hidden_dirs",
+    "extra_private_dirs",
+    "extra_private_dir_ids",
+    "extra_readonly_windows",
+    "extra_expose_files",
+)
+
+
+@_POSIX_ONLY
+def test_through_a_linked_kiro_folder_both_backends_mask_each_folder(
+    shipped_data_home: Path,
+    home: Path,
+    tmp_path: Path,
+    chokepoint: tuple[list[dict], list[dict]],
+) -> None:
+    """The folders under a linked ``~/.kiro`` reach the host's plan for either backend by
+    the folder's own resolved name, the one a Seatbelt rule matches and a namespace bind
+    lands on. Planned with the pinned host's planner, so it runs where no backend reaches
+    a child (the ubuntu runners); the real child below runs where one does."""
+    from kiro_crew import sandbox_argv, sandbox_plan, sandbox_seatbelt
+
+    real = tmp_path / "real-kiro"
+    real.mkdir()
+    os.symlink(real, home / ".kiro", target_is_directory=True)
+    worktree = store.scratch_dir() / "worktrees" / "cand-1"
+    worktree.mkdir(parents=True)
+
+    prof._run(["pytest"], cwd=worktree, timeout=5)
+
+    (call,) = chokepoint[0]
+    resolved = os.path.realpath(real)
+    folders = [os.path.join(resolved, name) for name in ("agents", "hooks", "mates", "settings")]
+    for folder in folders:
+        assert folder in call["extra_hidden_dirs"], folder
+        assert os.path.realpath(folder) == folder, "no link is left on the way to it"
+    masks = {key: call[key] for key in _PLANNED if key in call}
+    for backend in (sandbox_plan.BACKEND_NAMESPACE, sandbox_plan.BACKEND_SEATBELT):
+        plan = sandbox_argv._spawn_plan(backend, "strict", **masks)
+        placed = {m.path for m in plan.masks if m.origin == "caller" and not m.cancelled}
+        assert set(folders) <= placed, backend
+    profile_text = sandbox_seatbelt.render_seatbelt_profile(
+        sandbox_argv._spawn_plan(sandbox_plan.BACKEND_SEATBELT, "strict", **masks)
+    )
+    for folder in folders:
+        assert f'(deny file-write* (subpath "{folder}"))' in profile_text, folder
 
 
 def _masks_reach_a_child() -> bool:
@@ -438,12 +592,18 @@ print("ran")
 
 
 @pytest.mark.skipif(not _masks_reach_a_child(), reason="no sandbox backend reaches a child here")
-@pytest.mark.parametrize("with_default_home", [False, True], ids=["relocated", "default folder"])
+@pytest.mark.parametrize("layout", ["relocated", "default folder", "linked kiro folder"])
 def test_a_real_child_cannot_plant_a_file_in_a_folder_that_was_missing(
-    shipped_data_home: Path, home: Path, with_default_home: bool
+    shipped_data_home: Path, home: Path, tmp_path: Path, layout: str
 ) -> None:
+    """Through a linked ``~/.kiro`` too: the child names each folder through the link."""
     kiro = home / ".kiro"
-    kiro.mkdir()
+    if layout == "linked kiro folder":
+        (tmp_path / "real-kiro").mkdir()
+        os.symlink(tmp_path / "real-kiro", kiro, target_is_directory=True)
+    else:
+        kiro.mkdir()
+    with_default_home = layout == "default folder"
     if with_default_home:
         (kiro / "crew").mkdir()
     folders = [kiro / "agents", kiro / "hooks", kiro / "mates", kiro / "mates" / "agents"]
@@ -462,3 +622,6 @@ def test_a_real_child_cannot_plant_a_file_in_a_folder_that_was_missing(
     for name in ("agents", "hooks", "mates", "settings", "crew"):
         assert (kiro / name).is_dir(), name
         assert list((kiro / name).iterdir()) == [], f"the child planted something in {name}"
+    assert not list(Path(os.path.realpath(kiro)).rglob("planted.json"))
+    if layout == "linked kiro folder":
+        assert kiro.is_symlink(), "the folders were made where the link points"

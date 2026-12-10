@@ -31,6 +31,9 @@ from ..backend import _host
 
 import logging
 import os
+import stat
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -409,12 +412,26 @@ def write_protected_targets_beside(data_home: str | os.PathLike[str] | None) -> 
     a folder that is not write-protected made there after the child starts, are not. The
     write-protected folders such a folder lacks are made first
     (:func:`make_write_protected_folders`).
+
+    Each folder is named under its parent's resolved path, its own name kept
+    (:func:`_canonical_name`): a Seatbelt rule matches the resolved path, so a folder named
+    through a linked ``~/.kiro`` would otherwise be hidden from no child on macOS, and a
+    namespace bind lands on the same folder by either name.
     """
     homes = _homes(data_home)
     beside: list[str] = []
     for target in write_protected_targets():
         beside.extend(_beside_the_homes(target, homes))
-    return tuple(dict.fromkeys(beside))
+    return tuple(dict.fromkeys(_canonical_name(path) for path in beside))
+
+
+def _canonical_name(path: str) -> str:
+    """*path* with every link above it resolved and its own name kept.
+
+    The name a Seatbelt rule matches for a folder, and still the link's own name for a link,
+    which is hidden by that name and never followed here.
+    """
+    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
 
 
 #: Whether folders can be made one component at a time without following a link.
@@ -427,7 +444,67 @@ _NOFOLLOW_MKDIR = (
 )
 
 
-def make_write_protected_folders(data_home: str | os.PathLike[str] | None) -> tuple[str, ...]:
+class WriteProtectedFolderRefused(ValueError):
+    """A write-protected folder the gate's mask must hide is not one it can hide."""
+
+    def __init__(self, folders: tuple[str, ...]) -> None:
+        self.folders = folders
+        named = "; ".join(f"{folder} ({_why_unmet(folder)})" for folder in folders)
+        super().__init__(
+            f"the gate cannot hide {named} from the target repository's tests, so no test "
+            "was run; replace each with a folder and run the gate again"
+        )
+
+
+def _why_unmet(folder: str) -> str:
+    try:
+        mode = os.lstat(folder).st_mode
+    except OSError:
+        return "missing, and it could not be made"
+    if stat.S_ISLNK(mode):
+        if not os.path.isdir(folder):
+            return "a link that reaches no folder"
+        return "a link to a folder the mask cannot hide by its name"
+    return "not a folder"
+
+
+@dataclass(frozen=True)
+class WriteProtectedFolders:
+    """What :func:`make_write_protected_folders` made, and the folders the masks must cover.
+
+    *required* holds each write-protected folder directly in a split folder, with whether it
+    is in a data home (where ``hide_data_home`` hides it rather than the folder list).
+    """
+
+    made: tuple[str, ...] = ()
+    required: tuple[tuple[str, bool], ...] = ()
+
+    def unmet(self, hidden: Iterable[str]) -> tuple[str, ...]:
+        """The required folders no mask covers, which the gate refuses to run beside.
+
+        A required folder is covered when it is a real folder, or a link to a folder that
+        *hidden* names (or, in a data home, that ``hide_data_home`` hides by what it reaches).
+        Missing, a link that reaches no folder, or anything that is not a folder is not:
+        the child could make the folder, or what the link points at, with a hook inside.
+        """
+        named = {os.path.normcase(path) for path in hidden}
+        unmet: list[str] = []
+        for folder, in_a_data_home in self.required:
+            try:
+                mode = os.lstat(folder).st_mode
+            except OSError:
+                unmet.append(folder)
+                continue
+            if stat.S_ISDIR(mode):
+                continue
+            if stat.S_ISLNK(mode) and os.path.isdir(folder):
+                if in_a_data_home or os.path.normcase(_canonical_name(folder)) in named:
+                    continue
+            unmet.append(folder)
+        return tuple(unmet)
+
+
+def make_write_protected_folders(data_home: str | os.PathLike[str] | None) -> WriteProtectedFolders:
     """Make, empty and owner-only, each write-protected folder a split folder lacks.
 
     :func:`write_protected_targets_beside` hides the folders in a folder that holds a data
@@ -446,28 +523,44 @@ def make_write_protected_folders(data_home: str | os.PathLike[str] | None) -> tu
     the data home's own, which ``hide_data_home`` then hides whole. Only a folder whose
     nearest existing ancestor is a split folder is made: anywhere else the mask did not
     reach a missing folder before either. Each is made one component at a time below that
-    ancestor, mode ``0700``, through directory descriptors opened without following a
-    link, so a link or a non-directory on the way stops that row and nothing is removed or
-    replaced. POSIX only: on Windows no mask reaches the child at all. Returns the folders
-    made.
+    ancestor, mode ``0700``. The split folder itself is followed when it is a link (a linked
+    ``~/.kiro``), so the folders are made in the folder it reaches; every component below it
+    is opened without following a link, so a link or a non-directory there stops that row
+    and nothing is removed or replaced.
+
+    Returns the folders made and, for :meth:`WriteProtectedFolders.unmet`, each required
+    folder: the one directly in a split folder on the way to each row's folder, which must
+    end up a folder the masks hide. POSIX only: on Windows no mask reaches the child at
+    all, so nothing is made or required.
     """
     if not _NOFOLLOW_MKDIR:
-        return ()
+        return WriteProtectedFolders()
     try:
         rows = _masked_rows()
     except Exception:  # noqa: BLE001 (masking is defense-in-depth, as for the targets)
         logger.debug("could not resolve write-protected paths to make", exc_info=True)
-        return ()
+        return WriteProtectedFolders()
     homes = _homes(data_home)
     split: set[str] = set()
     for target in write_protected_targets():
         _beside_the_homes(target, homes, split)
     made: list[str] = []
+    required: dict[str, bool] = {}
     for row in rows:
         folder = _folder_for(str(row), homes)
-        if folder is not None:
-            made.extend(_make_in_a_split_folder(folder, homes, split))
-    return tuple(dict.fromkeys(made))
+        if folder is None:
+            continue
+        relation = _relation(folder, homes)
+        if relation == "holds":
+            continue
+        while relation == "in" and _relation(os.path.dirname(folder), homes) == "in":
+            folder = os.path.dirname(folder)
+        top = _directly_in_a_split_folder(folder, split)
+        if top is None:
+            continue
+        required.setdefault(top, _relation(top, homes) == "in")
+        made.extend(_make_in_a_split_folder(folder, split))
+    return WriteProtectedFolders(tuple(dict.fromkeys(made)), tuple(required.items()))
 
 
 def _folder_for(row: str, homes: tuple[str, ...]) -> str | None:
@@ -482,17 +575,20 @@ def _folder_for(row: str, homes: tuple[str, ...]) -> str | None:
     return None if os.path.splitext(os.path.basename(row))[1] else row
 
 
-def _make_in_a_split_folder(folder: str, homes: tuple[str, ...], split: set[str]) -> list[str]:
-    """Make *folder* below its nearest existing ancestor when that is a split folder.
+def _directly_in_a_split_folder(folder: str, split: set[str]) -> str | None:
+    """*folder*, or its ancestor, that lies directly in a split folder; ``None`` if none does."""
+    path = folder
+    while True:
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        if os.path.normcase(os.path.abspath(parent)) in split:
+            return path
+        path = parent
 
-    A folder in a data home is made only as far as that data home's own folder, which
-    ``hide_data_home`` then hides whole.
-    """
-    relation = _relation(folder, homes)
-    if relation == "holds":
-        return []
-    while relation == "in" and _relation(os.path.dirname(folder), homes) == "in":
-        folder = os.path.dirname(folder)
+
+def _make_in_a_split_folder(folder: str, split: set[str]) -> list[str]:
+    """Make *folder* below its nearest existing ancestor when that is a split folder."""
     missing: list[str] = []
     base = folder
     while not os.path.lexists(base):
@@ -507,12 +603,16 @@ def _make_in_a_split_folder(folder: str, homes: tuple[str, ...], split: set[str]
 
 
 def _mkdirs_nofollow(base: str, parts: tuple[str, ...]) -> list[str]:
-    """Make *parts* below *base*, each ``0700``, never following a link; the folders made."""
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    """Make *parts* below *base*, each ``0700``; the folders made.
+
+    *base* is a split folder, opened even when it is a link: whoever could aim that link
+    already controls the data home it holds. No component below it is followed.
+    """
+    below = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     made: list[str] = []
     path = base
     try:
-        fd = os.open(base, flags)
+        fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
         logger.warning("could not open %s to make the folders the gate's mask hides", base)
         return made
@@ -525,7 +625,7 @@ def _mkdirs_nofollow(base: str, parts: tuple[str, ...]) -> list[str]:
                 pass  # made meanwhile: opened below only if it is a folder, not a link
             else:
                 made.append(path)
-            child = os.open(part, flags, dir_fd=fd)
+            child = os.open(part, below, dir_fd=fd)
             os.close(fd)
             fd = child
     except OSError:

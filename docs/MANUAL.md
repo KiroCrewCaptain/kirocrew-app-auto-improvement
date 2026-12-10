@@ -324,7 +324,11 @@ they can read but never write. The folders kiro-cli keeps beside the data home i
 `~/.kiro` stay hidden too. Before the tests start, the app creates each write-protected
 folder there that is missing (`agents`, `hooks`, `mates`, `settings`, and `crew` when your
 data home is elsewhere), empty and owner-only, so the tests cannot create one with a hook
-or an agent definition inside. It never creates one through a link or over a file. Where no sandbox can hide the data home the tests do not run,
+or an agent definition inside. When `~/.kiro` itself is a link, the app follows that one
+link and creates the folders where it points; it never follows a link below it and never
+writes over a file. If a file or a broken link sits where one of those folders belongs, or
+a folder cannot be created, the tests do not run and the error names that path: replace it
+with a folder and run again. Where no sandbox can hide the data home the tests do not run,
 except on Windows, where they run unmasked as before.
 
 The checker runs in a `strict` sandbox from its

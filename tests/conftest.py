@@ -329,8 +329,10 @@ def _no_folder_made_in_the_machines_home(
     tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The gate makes kiro-cli's missing write-protected folders in ``~/.kiro`` before each
-    spawn (``push_policy.make_write_protected_folders``). A test does that only in a home
-    directory of its own under ``tmp_path``, never in the home of the machine running it.
+    spawn (``push_policy.make_write_protected_folders``), and refuses the spawn when one is
+    still not a folder its mask hides. A test does both only in a home directory of its own
+    under ``tmp_path``: in the home of the machine running it nothing is made, and nothing
+    there decides whether the gate runs.
     """
     from auto_improvement.profiles.github_repo import profile
     from auto_improvement.spine import push_policy
@@ -338,12 +340,14 @@ def _no_folder_made_in_the_machines_home(
     make = push_policy.make_write_protected_folders
     root = os.path.realpath(tmp_path)
 
-    def in_the_tests_home_only(data_home: object) -> tuple[str, ...]:
+    def in_the_tests_home_only(data_home: object) -> push_policy.WriteProtectedFolders:
         try:
             own = os.path.commonpath([os.path.realpath(Path.home()), root]) == root
         except ValueError:  # another drive
             own = False
-        return make(data_home) if own else ()  # type: ignore[arg-type]
+        if own:
+            return make(data_home)  # type: ignore[arg-type]
+        return push_policy.WriteProtectedFolders()
 
     _floor_monkeypatch.setattr(profile, "make_write_protected_folders", in_the_tests_home_only)
 

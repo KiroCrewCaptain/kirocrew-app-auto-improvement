@@ -351,8 +351,13 @@ def _run(
     data_home = _host.seam("data_home", level=26)
     # A write-protected folder missing beside the data home is made first, empty and
     # owner-only, so the mask hides it and the child cannot make it with a hook inside.
-    make_write_protected_folders(data_home)
+    # One that is still not a folder the mask hides (it could not be made, or a file or a
+    # broken link sits at its name) refuses the step, with no unmasked fallback.
+    folders = make_write_protected_folders(data_home)
     hidden = write_protected_targets_beside(data_home)
+    unmet = folders.unmet(hidden)
+    if unmet:
+        raise WriteProtectedFolderRefused(unmet)
     try:
         return _spawn(extra_hidden_dirs=hidden, hide_data_home=_host.bound() or True)
     except SandboxUnavailableError:
@@ -444,6 +449,7 @@ def _measure_env(tree: Path) -> dict[str, str]:
 # agent spawn. It was duplicated here and there, and a duplicated security decision is how
 # the empty-allowlist inversion survived in one copy after being fixed in the other.
 from ...spine.push_policy import (  # noqa: E402
+    WriteProtectedFolderRefused,
     make_write_protected_folders,
     strip_credential_env,
     write_protected_targets_beside,
