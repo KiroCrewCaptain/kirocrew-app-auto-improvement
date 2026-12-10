@@ -4,7 +4,7 @@ What is pinned:
 
 * only the Bots the record names are passed to ``ctx.members.retire``, never another;
 * a Bot retired or already gone leaves the record, and so does one the gateway answers
-  is not this app's to delete; every other refusal, an error and a gateway without
+  is not this app's to delete, with a warning; every other refusal, an error and a gateway without
   ``ctx.members`` keep the id for the next start;
 * the record is deleted once it is empty, and an unreadable one is left as it is;
 * a start with no record makes no task, and a second start while one runs returns it.
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -63,11 +64,18 @@ async def test_each_recorded_bot_is_retired_and_the_empty_record_deleted() -> No
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("code", sorted(legacy_bots.SETTLED_REFUSALS))
-async def test_a_bot_that_is_not_the_apps_to_delete_leaves_the_record(code: str) -> None:
+async def test_a_bot_that_is_not_the_apps_to_delete_leaves_the_record(
+    code: str, caplog: pytest.LogCaptureFixture
+) -> None:
     path = _write({"scout": SCOUT})
     members = _Members({SCOUT: AppMemberRefused(code)})
-    assert await legacy_bots.retire_recorded_bots(_ctx(members)) == {"scout": code}
+    with caplog.at_level(logging.INFO, logger=legacy_bots.__name__):
+        assert await legacy_bots.retire_recorded_bots(_ctx(members)) == {"scout": code}
     assert not path.exists()
+    # The drop leaves any Bot still carrying the id in the crew, so it is never only info.
+    (dropped,) = [r for r in caplog.records if SCOUT in r.getMessage()]
+    assert dropped.levelno == logging.WARNING
+    assert code in dropped.getMessage()
 
 
 @pytest.mark.asyncio

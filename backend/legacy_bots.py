@@ -11,7 +11,8 @@ memory store is kept, as every delete keeps one.
 Only the recorded ids are touched, never another Bot. An id leaves the record once its Bot
 is retired or already gone, and once the gateway answers that it is not this app's to
 delete (``not_owned``, ``member_changed``, ``invalid_member``), which a later start would
-answer the same way. Every other refusal (the members grant not approved yet, the Bot being
+answer the same way; that drop is logged as a warning, since a Bot still carrying the id
+stays in the crew. Every other refusal (the members grant not approved yet, the Bot being
 the default agent, a roster that cannot be read, a failed write) and a gateway without
 ``ctx.members`` keep the id for the next start. The record is deleted once it is empty;
 after that a start reads one missing file and does nothing.
@@ -105,6 +106,16 @@ async def retire_recorded_bots(ctx: Any = None) -> dict[str, str]:
             code = str(getattr(exc, "code", "") or "") or type(exc).__name__
             if code in SETTLED_REFUSALS:
                 outcomes[role] = code
+                # The id is dropped, so a Bot still carrying it stays in the crew and
+                # this is the one record of why: never quieter than a warning.
+                logger.warning(
+                    "%s: the %s Bot %s is no longer retired: the gateway answered %s, so "
+                    "a Bot still carrying that id stays in the crew",
+                    store.APP_NAME,
+                    role,
+                    member_id,
+                    code,
+                )
                 continue
             outcomes[role] = f"kept ({code})"
             left[role] = member_id
