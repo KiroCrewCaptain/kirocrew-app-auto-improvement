@@ -30,23 +30,20 @@ import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
-from unittest.mock import AsyncMock, Mock
+from typing import Any, Iterator
+from unittest.mock import Mock
 
 import pytest
-from auto_improvement_member_helpers import MEMBER_BUDGET_SECS
 
-from kiro_crew.acp.types import EVENT_COMPLETE, EVENT_PERMISSION_REQUEST, EVENT_TEXT_CHUNK
 from auto_improvement import profiles as profiles_mod
-from auto_improvement.backend import clone_setup, crew, deps
+from auto_improvement.backend import clone_setup, deps
 from auto_improvement.backend import runner as R
 from auto_improvement.backend import store
 from auto_improvement.spine import agent_discovery as discovery_mod
 from auto_improvement.spine import agent_runner as agent_runner_mod
 from auto_improvement.spine import driver as driver_mod
-from auto_improvement.spine import driver_publish as driver_publish_mod
-from auto_improvement.spine.crew_runner import CrewRunner
-from kiro_crew.testing.wait import await_until, wait_until
+from auto_improvement.spine import turn_pool
+from kiro_crew.testing.wait import wait_until
 
 WAIT_S = 10.0
 
@@ -532,53 +529,70 @@ class TestProgressSinks:
 # ── runner selection ─────────────────────────────────────────────────────────
 
 
-class _FakeCrewRunner:
-    """Stands in for the member runner returned by ``crew.build_runner``."""
+class _Turns:
+    """``ctx.turns`` whose pool answers each task with :attr:`reply`, recording the call."""
 
-    registers = True
-    made: list[_FakeCrewRunner] = []
+    def __init__(self) -> None:
+        self.reply = ""
+        self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    def __init__(self, **kwargs: Any) -> None:
-        self.kwargs = kwargs
-        _FakeCrewRunner.made.append(self)
+    def pool(self, max_concurrent: int = 0) -> Any:
+        turns = self
 
-    def ensure_agent_registered(self) -> bool:
-        return type(self).registers
+        class _Pool:
+            async def run(self, text: str, **kwargs: Any) -> Any:
+                from kiro_crew.apps.agent_turn_pool import PooledTurn
+
+                turns.calls.append((text, kwargs))
+                return PooledTurn(reply=turns.reply, turns=1)
+
+        return _Pool()
 
 
 @pytest.fixture()
-def fake_crew_runner(monkeypatch: pytest.MonkeyPatch) -> Any:
-    from auto_improvement.backend import crew
+def gateway_loop() -> Iterator[asyncio.AbstractEventLoop]:
+    """A running event loop on a thread of its own, as the gateway's is."""
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, name="gateway-loop")
+    thread.start()
+    try:
+        yield loop
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=WAIT_S)
+        loop.close()
 
-    monkeypatch.setattr(_FakeCrewRunner, "made", [])
-    monkeypatch.setattr(_FakeCrewRunner, "registers", True)
-    monkeypatch.setattr(crew, "build_runner", _FakeCrewRunner)
-    monkeypatch.setattr(
-        agent_runner_mod.SessionAgentRunner, "available", staticmethod(lambda: True)
-    )
-    return _FakeCrewRunner
+
+@pytest.fixture()
+def turns(monkeypatch: pytest.MonkeyPatch, gateway_loop: asyncio.AbstractEventLoop) -> _Turns:
+    """A gateway that gives the app turns, its loop attached as the startup hook attaches it."""
+    pool = _Turns()
+    monkeypatch.setattr(turn_pool, "_turns", lambda: pool)
+    monkeypatch.setattr(R, "_LOOP", gateway_loop)
+    return pool
 
 
 class TestBuildRunner:
-    def test_offline_when_no_provider_is_available(
+    def test_offline_when_the_gateway_gives_no_turns(
         self,
         sup: Any,
-        fake_crew_runner: Any,
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
+        gateway_loop: asyncio.AbstractEventLoop,
     ) -> None:
-        monkeypatch.setattr(
-            agent_runner_mod.SessionAgentRunner, "available", staticmethod(lambda: False)
-        )
+        """Below the app's App Kit level, or without ``permissions.agentTurns``."""
+        monkeypatch.setattr(R, "_credentials_are_unconfined", lambda: "")
+        monkeypatch.setattr(R, "_LOOP", gateway_loop)
+        assert turn_pool._turns() is None, "the test's bound context offers no turns"
         with caplog.at_level("WARNING"):
             assert sup._build_runner(stop_check=lambda: False) is None
-        assert "no provider-backed agent runner available" in caplog.text
-        assert fake_crew_runner.made == []
+        assert sup._offline_reason == turn_pool.NO_TURNS_MESSAGE
+        assert "running OFFLINE" in caplog.text
 
     def test_offline_when_credentials_are_unconfined(
         self,
         sup: Any,
-        fake_crew_runner: Any,
+        turns: _Turns,
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
@@ -586,154 +600,109 @@ class TestBuildRunner:
         with caplog.at_level("WARNING"):
             assert sup._build_runner(stop_check=lambda: False) is None
         assert "refusing the provider-backed agent runner" in caplog.text
-        assert fake_crew_runner.made == []
+        assert sup._offline_reason == (
+            "the provider-backed agent runner was refused because sandbox is 'off'"
+        )
+        assert turns.calls == []
 
-    def test_offline_when_the_restricted_agent_cannot_be_registered(
+    @pytest.mark.parametrize("attached", ["none", "not running"])
+    def test_offline_when_no_running_gateway_loop_is_attached(
         self,
         sup: Any,
-        fake_crew_runner: Any,
+        turns: _Turns,
         monkeypatch: pytest.MonkeyPatch,
-        caplog: pytest.LogCaptureFixture,
+        attached: str,
     ) -> None:
         monkeypatch.setattr(R, "_credentials_are_unconfined", lambda: "")
-        fake_crew_runner.registers = False
-        with caplog.at_level("WARNING"):
+        idle = asyncio.new_event_loop()
+        try:
+            monkeypatch.setattr(R, "_LOOP", None if attached == "none" else idle)
             assert sup._build_runner(stop_check=lambda: False) is None
-        assert "running OFFLINE" in caplog.text
-        # NOT the subprocess fallback: the provider's permission gate must not be bypassed.
-        assert len(fake_crew_runner.made) == 1
+        finally:
+            idle.close()
+        assert "no gateway event loop is attached" in sup._offline_reason
 
-    def test_returns_the_provider_runner_when_confined(
-        self, sup: Any, fake_crew_runner: Any, monkeypatch: pytest.MonkeyPatch
+    def test_returns_the_pooled_team_when_confined(
+        self,
+        sup: Any,
+        turns: _Turns,
+        monkeypatch: pytest.MonkeyPatch,
+        gateway_loop: asyncio.AbstractEventLoop,
     ) -> None:
         monkeypatch.setattr(R, "_credentials_are_unconfined", lambda: "")
         stop_check = sup._stop_check
         made = sup._build_runner(stop_check=stop_check)
-        assert isinstance(made, _FakeCrewRunner)
-        assert made.kwargs["stop_check"] is stop_check
-        assert made.kwargs["on_activity"] == sup._on_agent_activity
+        assert isinstance(made, turn_pool.PoolTeam)
+        assert sup._offline_reason == ""
+        for turn in (made.discovery, made.scout, made.engineer):
+            assert turn._loop is gateway_loop
+            assert turn._stop_check is stop_check
+            assert turn._on_activity == sup._on_agent_activity
+
+    def test_attach_loop_is_what_the_runner_reads(
+        self, monkeypatch: pytest.MonkeyPatch, gateway_loop: asyncio.AbstractEventLoop
+    ) -> None:
+        R.attach_loop(gateway_loop)
+        assert R._gateway_loop() is gateway_loop
 
 
-_DIFF = "diff --git a/m.py b/m.py\n+    return 2\n"
+class TestEachStageRunsOnItsOwnPooledTurn:
+    def test_the_scout_has_no_shell(self) -> None:
+        """The pre-push review reads the diff the driver hands it; it runs no command."""
+        template_path = Path(agent_runner_mod.__file__).parents[1] / "agents" / "scout.json"
+        template = json.loads(template_path.read_text(encoding="utf-8"))
+        assert template["tools"] == ["fs_read", "grep"]
+        assert "execute_bash" not in template["tools"]
+        assert template["allowedTools"] == []
 
-
-class TestScoutShellCapability:
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("stage", ["prepush", "discovery"])
-    async def test_neither_the_review_nor_discovery_approves_the_scouts_git_request(
+    def test_the_stage_runs_unattended_on_its_agent_in_the_clone(
         self,
+        sup: Any,
+        turns: _Turns,
         tmp_path: Path,
-        caplog: pytest.LogCaptureFixture,
         monkeypatch: pytest.MonkeyPatch,
         stage: str,
     ) -> None:
-        template_path = Path(agent_runner_mod.__file__).parents[1] / "agents" / "scout.json"
-        template = json.loads(template_path.read_text(encoding="utf-8"))
-        assert "execute_bash" in template["tools"]
-        assert template["allowedTools"] == []
+        from auto_improvement.spine import driver_publish
 
-        # Pin the PLATFORM governance gate open so this test exercises ONLY the
-        # app-local allowlist/approval path it asserts. ``_governance_denial`` runs
-        # before both decisions and resolves sensitive paths through the subprocess
-        # pool; in a test host that cannot spawn that worker (and whose ``_refuse``
-        # guard forbids it), the resolver cannot finish within its wall-clock budget
-        # and the gate fails closed non-deterministically — refusing ``git diff`` as
-        # a governance deny on a slow or loaded shard before the allowlist branch
-        # runs, so ``approve_tool`` / ``reject_tool`` is never awaited and the
-        # allowlist-deny log line is absent. Allowing the gate here keeps the test
-        # free of that timing and subprocess dependency; the gate is covered by its
-        # own tests.
-        monkeypatch.setattr(agent_runner_mod, "_governance_denial", lambda *a, **k: "")
-
-        provider = SimpleNamespace(
-            approve_tool=AsyncMock(return_value=None),
-            reject_tool=AsyncMock(return_value=None),
-        )
-
-        async def stream(prompt):
-            yield SimpleNamespace(
-                kind=EVENT_PERMISSION_REQUEST,
-                tool_kind="execute_bash",
-                is_shell=True,
-                title="git diff",
-                request_id="git-diff",
-                raw_tool_params={"command": "git diff main...HEAD"},
-            )
-            text = "[]"
-            if stage == "prepush":
-                # The driver hands the review the diff, so it needs no shell to answer.
-                text = "REVIEW: clean" if _DIFF in prompt else "REVIEW: unavailable"
-            yield SimpleNamespace(kind=EVENT_TEXT_CHUNK, text=text)
-            yield SimpleNamespace(kind=EVENT_COMPLETE)
-
-        provider.stream = stream
-        sessions = SimpleNamespace(
-            get_or_create=AsyncMock(return_value=(provider, True, False)),
-            release=Mock(),
-            remove=AsyncMock(return_value=None),
-        )
-        context = SimpleNamespace(
-            ensure_store=AsyncMock(return_value=None),
-            build_message=lambda prompt, *args, **kwargs: (prompt, None),
-        )
-        identities = await asyncio.to_thread(crew.ensure_team)
-        runtime = crew.GatewayRuntime(sessions, context, asyncio.get_running_loop())
-        runner = CrewRunner(runtime, identities)
-
+        monkeypatch.setattr(R, "_credentials_are_unconfined", lambda: "")
+        team = sup._build_runner(stop_check=lambda: False)
         if stage == "prepush":
-            # The driver reads the fix commit's diff with its own pinned git, not the Scout.
-            monkeypatch.setattr(
-                driver_publish_mod,
-                "_git",
-                lambda args, cwd, **kw: subprocess.CompletedProcess(args, 0, _DIFF, ""),
-            )
+            turns.reply = "REVIEW: clean"
+            diff = "--- a/m.py\n+++ b/m.py\n@@ -1 +1 @@\n-old\n+new\n"
+            read: list[list[str]] = []
+
+            def _git(args: list[str], cwd: Path, **_kw: Any) -> Any:
+                read.append(list(args))
+                return subprocess.CompletedProcess(args, 0, stdout=diff, stderr="")
+
+            monkeypatch.setattr(driver_publish, "_git", _git)
             driver = object.__new__(driver_mod.Driver)
             driver.prepush_review = True
-            driver._agent_runner = runner
+            driver._agent_runner = team
             driver.clone = tmp_path
             driver.log = logging.getLogger(__name__)
             driver._build_test_pre_push_clean = Mock(return_value=(False, "review unavailable"))
-            verdict = await await_until(
-                asyncio.ensure_future(
-                    asyncio.to_thread(
-                        driver._prepush_review_clean, target="feature", base_ref="main"
-                    )
-                ),
-                what="the pre-push review",
-            )
+            verdict = driver._prepush_review_clean(target="feature", base_ref="main")
             assert verdict == (True, "prepush_review clean")
             driver._build_test_pre_push_clean.assert_not_called()
-            # The review allows read and search only, so the Scout's shell is refused.
-            provider.reject_tool.assert_awaited_once_with("git-diff")
-            provider.approve_tool.assert_not_awaited()
-            assert "not in the caller's allowed_tools" in caplog.text
-            sessions.get_or_create.assert_awaited_once()
-            allocation = sessions.get_or_create.await_args
-            assert allocation.kwargs["agent"] == template["name"]
-            assert allocation.kwargs["cwd"] == str(tmp_path)
-            sessions.release.assert_called_once_with(allocation.args[0])
-            sessions.remove.assert_awaited_once_with(allocation.args[0])
+            assert [args[0] for args in read] == ["diff-tree"]
+            ((text, kwargs),) = turns.calls
+            assert kwargs["agent"] == "auto-improvement-scout"
+            assert kwargs["label"] == "scout"
+            assert kwargs["tools"] == ["fs_read", "grep"]
+            assert diff in text
         else:
-            # Discovery never reaches the Scout's session: it is an unattended pooled
-            # task on the discovery agent, whose allowlist holds no shell, and which the
-            # gateway refuses every shell call (``tests/test_turn_pool.py``). This
-            # gateway offers no pool, so discovery finds nothing and asks nobody.
-            assert runner.discovery.tools == ("fs_read", "grep")
-            surfaces = await await_until(
-                asyncio.ensure_future(
-                    asyncio.to_thread(
-                        discovery_mod.discover_surfaces_via_agent,
-                        runner,
-                        clone=tmp_path,
-                        timeout_s=MEMBER_BUDGET_SECS,
-                    )
-                ),
-                what="agent discovery",
-            )
+            turns.reply = "[]"
+            surfaces = discovery_mod.discover_surfaces_via_agent(team, clone=tmp_path)
             assert surfaces == []
-            provider.reject_tool.assert_not_awaited()
-            provider.approve_tool.assert_not_awaited()
-            sessions.get_or_create.assert_not_awaited()
+            ((_text, kwargs),) = turns.calls
+            assert kwargs["agent"] == "auto-improvement-discovery"
+            assert kwargs["label"] == "discovery"
+            assert kwargs["tools"] == ["fs_read", "grep"]
+        assert kwargs["work_dir"] == str(tmp_path)
+        assert kwargs["unattended"] is True
 
 
 # ── driver construction ──────────────────────────────────────────────────────

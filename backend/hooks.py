@@ -2,16 +2,15 @@
 
 The gateway executes a hook entry file once per hook it names, each time as a
 fresh module, so this module holds no state of its own: everything it touches
-(the supervisor, the watcher registry, the crew runtime, the bound context) lives
+(the supervisor, the watcher registry, the gateway loop, the bound context) lives
 in the sibling modules it imports, which load once and are shared.
 
 * :func:`register_routes` binds the context and returns the route records
   (:mod:`.routes`).
-* :func:`on_startup` runs on gateway start and on enable. It gives the watcher
-  registry the gateway's event loop, attaches the member session runtime from
-  the gateway's dashboard state (``ctx.http_app["state"]``), provisions the
-  Scout and Engineer crew members off the loop, and builds the run supervisor,
-  whose first read saves a run an in-place restart cut off as interrupted.
+* :func:`on_startup` runs on gateway start and on enable. It gives the run
+  supervisor and the watcher registry the gateway's event loop, which their agent
+  turns are put on, and builds the run supervisor off the loop, whose first read
+  saves a run an in-place restart cut off as interrupted.
 * :func:`on_shutdown` runs on disable (inside the disable request, before the
   enabled flag is written), on uninstall, on reload and at gateway exit. It asks
   every PR watcher and the run to stand down. The built-in reached the same
@@ -24,7 +23,7 @@ import asyncio
 import logging
 from typing import Any
 
-from . import _host, crew, pr_watchers, routes, runner, store
+from . import _host, pr_watchers, routes, runner, store
 
 logger = logging.getLogger("kirocrew.app.auto-improvement")
 
@@ -36,11 +35,15 @@ def register_routes(ctx: Any) -> list[_host.Route]:
 async def on_startup(ctx: Any) -> None:
     _host.bind(ctx)
     try:
-        pr_watchers.attach_loop(asyncio.get_running_loop())
-        crew.attach_gateway(_host.dashboard_state(ctx))
+        loop = asyncio.get_running_loop()
+        runner.attach_loop(loop)
+        pr_watchers.attach_loop(loop)
     except Exception:  # pragma: no cover - never break gateway startup
         logger.warning("%s: could not bind the watcher loop", store.APP_NAME, exc_info=True)
-    await crew.on_startup(ctx)
+    # Built here, off the loop, rather than at the first run request: building it reads the
+    # run record back, and after an in-place restart that read is what saves the run the
+    # restart cut off as interrupted, which a stdio MCP server cannot tell on its own.
+    await asyncio.to_thread(runner.get_supervisor)
 
 
 async def _stop_watchers() -> None:

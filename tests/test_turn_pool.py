@@ -1,12 +1,17 @@
-"""Discovery's turn on the gateway's turn pool, and the engines it runs on.
+"""The run's turns on the gateway's turn pool, and the engines they run on.
 
 What is pinned:
 
-* the discovery agent declares exactly ``fs_read`` and ``grep``, approves no call itself
-  (Kiro Crew's own ``preapproves``), and the discovery turn asks for exactly those two;
-* by the gateway's own positive-identity check (``unasked_tools_refusal``), that agent
-  runs unattended on KAS and is refused on Kiro CLI and on every other known engine, and
-  each refusal reaches the person as its own explicit "not supported yet" message;
+* each turn's agent (discovery, the Scout, the Engineer) declares exactly the built-ins its
+  turn asks for (``fs_read`` and ``grep``, and ``fs_write`` for the Engineer), approves no
+  call itself (Kiro Crew's own ``preapproves``), and reads no MCP config;
+* by the gateway's own positive-identity check (``unasked_tools_refusal``), each of those
+  agents runs unattended on KAS and is refused on Kiro CLI and on every other known
+  engine, and each refusal reaches the person as its own explicit "not supported yet"
+  message; an agent declaring a tool KAS does not ask about (``glob``, ``thinking``, an MCP
+  tool, as the earlier Bots' templates did) is refused on KAS too;
+* :class:`PoolTeam` gives each of the three its own turn on one loop, and has no ``run``
+  that could put a caller on some other agent;
 * :class:`PoolTurnRunner` runs one unattended pooled task on the gateway's loop in the
   clone it is given, and turns a refusal, a step cap, a stop and a missing pool into a
   result, never a raise; a task that finishes just as a poll times out returns its reply.
@@ -26,7 +31,6 @@ from typing import Any, Awaitable, Callable, Iterator
 import pytest
 
 from auto_improvement.spine import agent_discovery, turn_pool
-from auto_improvement.spine.crew_runner import CrewRunner
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,17 +42,37 @@ def _spec(name: str) -> dict:
 # ── the agent and its engines (K1, K2) ──────────────────────────────────────
 
 
-def test_the_discovery_agent_declares_exactly_a_read_and_a_search() -> None:
+#: Each turn of a run: its agent's spec file, agent name, label and allowlist.
+TURNS = {
+    "discovery": ("discovery.json", turn_pool.DISCOVERY_AGENT, "discovery", ["fs_read", "grep"]),
+    "scout": ("scout.json", turn_pool.SCOUT_AGENT, "scout", ["fs_read", "grep"]),
+    "engineer": (
+        "engineer.json",
+        turn_pool.ENGINEER_AGENT,
+        "engineer",
+        ["fs_read", "grep", "fs_write"],
+    ),
+}
+_TOOLS = {
+    "discovery": turn_pool.DISCOVERY_TOOLS,
+    "scout": turn_pool.SCOUT_TOOLS,
+    "engineer": turn_pool.ENGINEER_TOOLS,
+}
+
+
+@pytest.mark.parametrize("turn", list(TURNS))
+def test_each_turns_agent_declares_exactly_its_turns_tools(turn: str) -> None:
     from kiro_crew.apps.agent_turn_limits import preapproves
 
-    spec = _spec("discovery.json")
-    assert spec["name"] == turn_pool.DISCOVERY_AGENT
-    assert spec["tools"] == list(turn_pool.DISCOVERY_TOOLS) == ["fs_read", "grep"]
+    file, agent, _label, tools = TURNS[turn]
+    spec = _spec(file)
+    assert spec["name"] == agent
+    assert spec["tools"] == list(_TOOLS[turn]) == tools
     assert spec["allowedTools"] == []
     assert spec["includeMcpJson"] is False
     assert preapproves(spec) is False, "the gateway would refuse a spec that approves calls"
     manifest = json.loads((APP_ROOT / "app.json").read_text(encoding="utf-8"))
-    assert "agents/discovery.json" in manifest["agents"]
+    assert f"agents/{file}" in manifest["agents"]
 
 
 def test_the_discovery_turn_asks_for_no_glob_and_no_shell() -> None:
@@ -57,35 +81,60 @@ def test_the_discovery_turn_asks_for_no_glob_and_no_shell() -> None:
     assert "Glob" not in source
 
 
-def _refusal(harness: str | None) -> str:
+def _refusal(harness: str | None, file: str = "discovery.json") -> str:
     from kiro_crew.apps.agent_turn_unattended import unasked_tools_refusal
 
-    return unasked_tools_refusal(_spec("discovery.json")["tools"], harness)
+    return unasked_tools_refusal(_spec(file)["tools"], harness)
 
 
-def test_the_discovery_agent_runs_unattended_on_kas() -> None:
+@pytest.mark.parametrize("turn", list(TURNS))
+def test_each_turns_agent_runs_unattended_on_kas(turn: str) -> None:
     from kiro_crew.agent_sdk.backends import ACP_BACKEND_KAS
 
-    assert _refusal(ACP_BACKEND_KAS) == ""
+    assert _refusal(ACP_BACKEND_KAS, TURNS[turn][0]) == ""
 
 
-def test_on_kiro_cli_the_discovery_agent_is_refused_and_says_why() -> None:
+@pytest.mark.parametrize("turn", list(TURNS))
+def test_on_kiro_cli_each_turns_agent_is_refused_and_says_why(turn: str) -> None:
     from kiro_crew.agent_sdk.backends import ACP_BACKEND_KIRO
 
-    reason = _refusal(ACP_BACKEND_KIRO)
+    reason = _refusal(ACP_BACKEND_KIRO, TURNS[turn][0])
     assert reason, "Kiro CLI reads without asking, so an unattended read cannot be judged"
     assert turn_pool.engine_refusal_message(reason) == turn_pool.KIRO_CLI_UNSUPPORTED_MESSAGE
 
 
-def test_on_every_other_engine_the_discovery_agent_is_refused_and_says_why() -> None:
+@pytest.mark.parametrize("turn", list(TURNS))
+def test_on_every_other_engine_each_turns_agent_is_refused_and_says_why(turn: str) -> None:
     from kiro_crew.agent_sdk.backends import ACP_BACKEND_KAS, ACP_BACKEND_KIRO, ACP_BACKENDS_KNOWN
 
     others = sorted(ACP_BACKENDS_KNOWN - {ACP_BACKEND_KAS, ACP_BACKEND_KIRO})
     assert others, "no other engine to refuse"
     for harness in [*others, None, "an-engine-nobody-knows"]:
-        reason = _refusal(harness)
+        reason = _refusal(harness, TURNS[turn][0])
         assert reason, harness
         assert turn_pool.engine_refusal_message(reason) == turn_pool.ENGINE_UNSUPPORTED_MESSAGE
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "glob",
+        "thinking",
+        "@kirocrew-core/memory_recall",
+        "@kirocrew-core/learn_add",
+        "*",
+    ],
+)
+@pytest.mark.parametrize("turn", list(TURNS))
+def test_a_turn_whose_tools_do_not_all_ask_is_refused_on_kas(turn: str, extra: str) -> None:
+    """What the earlier Bots' templates declared beside these tools: a call KAS runs without
+    asking (or an MCP tool, which an unattended task never approves) is refused before any
+    session opens, so no such agent can run unattended."""
+    from kiro_crew.agent_sdk.backends import ACP_BACKEND_KAS
+    from kiro_crew.apps.agent_turn_unattended import unasked_tools_refusal
+
+    tools = [*_spec(TURNS[turn][0])["tools"], extra]
+    assert unasked_tools_refusal(tools, ACP_BACKEND_KAS), tools
 
 
 def test_the_session_backend_refusal_is_read_as_the_engines() -> None:
@@ -361,17 +410,115 @@ def test_the_pool_bills_credits_and_no_dollars(gateway_loop: asyncio.AbstractEve
 # ── wiring ──────────────────────────────────────────────────────────────────
 
 
-def test_the_crew_runner_gives_discovery_the_pooled_turn() -> None:
+def test_the_team_gives_each_turn_its_own_agent_and_tools_on_one_loop() -> None:
+    import re
+
     loop = asyncio.new_event_loop()
     try:
-        runner = CrewRunner(SimpleNamespace(loop=loop), {})
-        discovery = runner.discovery
-        assert isinstance(discovery, turn_pool.PoolTurnRunner)
-        assert discovery.agent == turn_pool.DISCOVERY_AGENT
-        assert discovery.tools == ("fs_read", "grep")
-        assert discovery._loop is loop
+        stop = threading.Event().is_set
+        team = turn_pool.PoolTeam(loop=loop, stop_check=stop)
+        for turn, (_file, agent, label, tools) in TURNS.items():
+            runner = getattr(team, turn)
+            assert isinstance(runner, turn_pool.PoolTurnRunner), turn
+            assert (runner.agent, runner.label, list(runner.tools)) == (agent, label, tools)
+            assert re.fullmatch(r"[a-z0-9_-]{1,32}", runner.label), "the pool's label rule"
+            assert runner._loop is loop and runner._stop_check is stop
+        assert not hasattr(team, "run"), "a caller naming no turn would run some agent"
+        assert team.total_cost_usd() == 0.0
     finally:
         loop.close()
+
+
+@pytest.mark.parametrize("turn", list(TURNS))
+def test_each_team_turn_runs_unattended_in_its_work_dir_on_its_tools(
+    gateway_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    turn: str,
+) -> None:
+    from kiro_crew.apps.agent_turn_pool import PooledTurn
+
+    async def answer(kwargs: dict) -> PooledTurn:
+        return PooledTurn(reply="done", turns=1)
+
+    turns = _Turns(answer)
+    _use(monkeypatch, turns)
+    team = turn_pool.PoolTeam(loop=gateway_loop)
+    result = getattr(team, turn).run("x", cwd=str(tmp_path), max_turns=5)
+    assert result.ok is True and result.text == "done"
+    ((_text, kwargs),) = turns.calls
+    _file, agent, label, tools = TURNS[turn]
+    assert (kwargs["agent"], kwargs["label"], kwargs["tools"]) == (agent, label, tools)
+    assert kwargs["work_dir"] == str(tmp_path)
+    assert kwargs["unattended"] is True
+    assert kwargs["max_turns"] == 5
+
+
+@pytest.mark.parametrize("turn", list(TURNS))
+def test_without_the_pool_no_team_turn_runs(
+    gateway_loop: asyncio.AbstractEventLoop, tmp_path: Path, turn: str
+) -> None:
+    """A gateway below the app's level, or one that gives the app no turns, offers no pool."""
+    assert turn_pool._turns() is None
+    result = getattr(turn_pool.PoolTeam(loop=gateway_loop), turn).run("x", cwd=str(tmp_path))
+    assert result.ok is False and result.error == turn_pool.NO_TURNS_MESSAGE
+
+
+def test_a_gateway_below_the_apps_level_offers_no_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    from auto_improvement.backend import _host
+
+    pool = SimpleNamespace(pool=lambda max_concurrent=0: None)
+    below = SimpleNamespace(sdk_level=_host.REQUIRED_SDK_LEVEL - 1, turns=pool)
+    monkeypatch.setattr(_host, "_ctx", below)
+    assert turn_pool.turns_available() is False
+    current = SimpleNamespace(sdk_level=_host.REQUIRED_SDK_LEVEL, turns=pool)
+    monkeypatch.setattr(_host, "_ctx", current)
+    assert turn_pool.turns_available() is True
+
+
+@pytest.mark.parametrize("turn", list(TURNS))
+def test_a_permission_not_yet_approved_refuses_each_team_turn(
+    gateway_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    turn: str,
+) -> None:
+    from kiro_crew.apps.agent_turn_sdk import AgentTurnRefused
+
+    refused = "agent turn for app 'auto-improvement' refused: the app's unattended grant is refused"
+
+    async def answer(kwargs: dict) -> Any:
+        raise AgentTurnRefused(refused)
+
+    _use(monkeypatch, _Turns(answer))
+    result = getattr(turn_pool.PoolTeam(loop=gateway_loop), turn).run("x", cwd=str(tmp_path))
+    assert result.ok is False and result.error == refused
+
+
+@pytest.mark.parametrize("turn", list(TURNS))
+def test_a_team_turn_on_an_agent_the_gateway_did_not_register_is_refused(
+    gateway_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    turn: str,
+) -> None:
+    """The gateway runs only an agent it registered from this app's manifest. A turn whose
+    agent it cannot tell is the app's is refused, and the turn asked for its own agent
+    only: it never lands on the default agent or another turn's."""
+    from kiro_crew.apps.agent_turn_sdk import AgentTurnRefused, _not_own_denial
+
+    _file, agent, _label, _tools = TURNS[turn]
+    denial = _not_own_denial("auto-improvement", "nobody-declares-this-agent")
+
+    async def answer(kwargs: dict) -> Any:
+        raise AgentTurnRefused(f"agent turn for app 'auto-improvement' refused: {denial}")
+
+    turns = _Turns(answer)
+    _use(monkeypatch, turns)
+    result = getattr(turn_pool.PoolTeam(loop=gateway_loop), turn).run("x", cwd=str(tmp_path))
+    assert result.ok is False, "an unregistered agent must not be used for unattended work"
+    assert result.error.endswith(turn_pool.LEGACY_COPY_HINT)
+    assert [kwargs["agent"] for _text, kwargs in turns.calls] == [agent]
 
 
 def test_discovery_runs_on_the_runners_discovery_turn(tmp_path: Path) -> None:

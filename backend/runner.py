@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from . import _host
 
+import asyncio
 import logging
 import math
 import os
@@ -696,94 +697,55 @@ class RunSupervisor:
     # ── construction (blocking; called from the route's worker thread) ────────
 
     def _build_runner(self, *, stop_check) -> Any:
-        """Build the app's member team on the gateway, or return None (offline).
+        """Build the run's agent turns on the gateway's turn pool, or return None (offline).
 
-        ``import kiro_crew.acp`` FIRST: there is a known circular import that only
-        resolves when the acp package is imported before ``create_provider_factory()``
-        is reached. Importing it here, ahead of the availability probe, is what keeps
-        this from failing on a cold gateway.
+        The turns are a :class:`~..spine.turn_pool.PoolTeam`: discovery, the Scout and the
+        Engineer, each an unattended pooled task on this app's own manifest agent, which
+        the gateway approves only inside the task's work dir. None, with the reason kept for
+        the run, when the credential confinement does not hold, when the gateway gives this
+        app no unattended turns (below the app's App Kit level, or without
+        ``permissions.agentTurns``), or when no gateway event loop is attached to put them
+        on. The engine (KAS only) and the unattended grant are judged by the gateway on each
+        turn, and its refusal reaches the run as that turn's error.
         """
-        # circular import — must precede the factory
-        _host.require_module("acp")
+        # Unattended repository execution requires effective strict isolation or explicit
+        # risk consent before any agent turn is built: the gate runs the target's tests in
+        # its sandboxed child, and a lesser profile exposes credentials to them. Watchers
+        # retain their separate egress acknowledgement.
+        unconfined = _credentials_are_unconfined()
+        if unconfined:
+            logger.warning(
+                "%s: refusing the provider-backed agent runner — %s, so an agent-run "
+                "command could read credential stores and exfiltrate. Running OFFLINE. "
+                "Set the governance `sandbox.min_level` floor to 'strict', "
+                "or set `acceptUnsandboxedAgentRisk` to acknowledge the residual risk.",
+                store.APP_NAME,
+                unconfined,
+            )
+            self._offline_reason = (
+                f"the provider-backed agent runner was refused because {unconfined}"
+            )
+            return None
+        # In the function: ``spine.turn_pool`` loads the spine, and this module is imported
+        # by the boot hook.
+        from ..spine import turn_pool
 
-        from ..spine.agent_runner import SessionAgentRunner
-
-        if SessionAgentRunner.available():
-            # Unattended repository execution requires effective strict isolation or
-            # explicit risk consent before constructing the member team. Lesser profiles
-            # expose credentials. Watchers retain their separate egress acknowledgement.
-            unconfined = _credentials_are_unconfined()
-            if unconfined:
-                logger.warning(
-                    "%s: refusing the provider-backed agent runner — %s, so an agent-run "
-                    "command could read credential stores and exfiltrate. Running OFFLINE. "
-                    "Set the governance `sandbox.min_level` floor to 'strict', "
-                    "or set `acceptUnsandboxedAgentRisk` to acknowledge the residual risk.",
-                    store.APP_NAME,
-                    unconfined,
-                )
-                self._offline_reason = (
-                    f"the provider-backed agent runner was refused because {unconfined}"
-                )
-                return None
-            from .crew import build_runner
-
-            try:
-                runner = build_runner(stop_check=stop_check, on_activity=self._on_agent_activity)
-            except Exception as exc:
-                self._offline_reason = f"member team unavailable: {exc}"
-                logger.warning("%s: %s", store.APP_NAME, self._offline_reason)
-                return None
-            # Verify both app-owned role templates before dispatching any assignment.
-            # FAIL CLOSED on the returned bool: an unknown agent name does not error, it
-            # silently activates the DEFAULT agent — which carries the full kirocrew-core
-            # toolset including `spawn_sub_agents`. Ignoring this result lets an unwritable
-            # agent dir quietly widen an unattended agent's tool scope to everything, which
-            # is the opposite of what registering it is for.
-            if not runner.ensure_agent_registered():
-                # OFFLINE, not the subprocess fallback. Falling through here lets a
-                # configured provider whose agent registration failed downgrade silently
-                # to `claude -p` — bypassing the provider's own permission gate even
-                # though a provider EXISTS. The hole is reachable, not theoretical:
-                # `available()` True with `ensure_agent_registered()` False is a state
-                # `_build_runner` sees here. The fallback is only defensible when there
-                # is NO provider to route through.
-                logger.warning(
-                    "%s: could not register the tool-restricted agent — running OFFLINE "
-                    "rather than falling back to the subprocess agent, because a provider "
-                    "is configured and its permission gate must not be bypassed",
-                    store.APP_NAME,
-                )
-                self._offline_reason = (
-                    "the tool-restricted member templates could not be registered, and falling "
-                    "back to the subprocess agent would bypass the configured provider's "
-                    "permission gate"
-                )
-                return None
-            self._offline_reason = ""
-            return runner
-        # NO subprocess fallback. The fallback's stated purpose — "the only path that authors
-        # fixes when no in-process provider is configured" — describes a state that cannot
-        # occur.
-        # `SessionAgentRunner.available()` is `cfg.create_provider_factory() is not None`, and
-        # `create_provider_factory` has exactly two returns (`AcpProvider(...)` and `_acp`) and
-        # NEVER returns None — verified by inspecting its source. So `available()` is False only
-        # when the config load or the factory RAISES, i.e. a broken install rather than an
-        # unconfigured one, and in that state shelling out to `claude -p` with
-        # `--dangerously-skip-permissions` is the wrong answer anyway: it runs an unattended
-        # agent outside the provider's permission gate precisely when the platform is unhealthy.
-        # Running OFFLINE (no fabricated fixes) is the honest outcome.
-        logger.warning(
-            "%s: no provider-backed agent runner available — running offline (the subprocess "
-            "fallback is deliberately not used: it would bypass the provider permission gate)",
-            store.APP_NAME,
+        if not turn_pool.turns_available():
+            self._offline_reason = turn_pool.NO_TURNS_MESSAGE
+            logger.warning("%s: running OFFLINE: %s", store.APP_NAME, self._offline_reason)
+            return None
+        loop = _gateway_loop()
+        if loop is None or not loop.is_running():
+            self._offline_reason = (
+                "the agent cannot run: no gateway event loop is attached for its turns "
+                "(the app's startup hook attaches it; disable and enable the app)"
+            )
+            logger.warning("%s: running OFFLINE: %s", store.APP_NAME, self._offline_reason)
+            return None
+        self._offline_reason = ""
+        return turn_pool.PoolTeam(
+            loop=loop, stop_check=stop_check, on_activity=self._on_agent_activity
         )
-        self._offline_reason = (
-            "no provider-backed agent runner is available: SessionAgentRunner.available() is "
-            "False, which means the gateway config load or the provider-factory construction "
-            "raised rather than that no provider is configured"
-        )
-        return None
 
     def _build_driver(self, config: dict[str, Any]) -> Any:
         """Build the profile + driver for ``config``. Raises on a refusal condition.
@@ -1721,6 +1683,22 @@ def _stats_dict(stats: Any) -> dict[str, Any]:
 
 _SUPERVISOR: RunSupervisor | None = None
 _SUPERVISOR_LOCK = threading.Lock()
+
+#: The gateway's event loop, which a run's agent turns are put on from its worker thread.
+_LOOP: asyncio.AbstractEventLoop | None = None
+_LOOP_LOCK = threading.Lock()
+
+
+def attach_loop(loop: asyncio.AbstractEventLoop) -> None:
+    """Remember the gateway's event loop; the startup hook calls it on that loop."""
+    global _LOOP
+    with _LOOP_LOCK:
+        _LOOP = loop
+
+
+def _gateway_loop() -> asyncio.AbstractEventLoop | None:
+    with _LOOP_LOCK:
+        return _LOOP
 
 
 def get_supervisor() -> RunSupervisor:

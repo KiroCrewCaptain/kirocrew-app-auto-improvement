@@ -12,10 +12,10 @@ the open-source personal AI agent.
 
 ## What it is
 
-Auto-Improvement adds an **Auto-Improve** page to Kiro Crew's sidebar and two
-helpers to your crew, a Scout and an Engineer. You point the page at one of your
-GitHub or GitLab repositories. Its helpers look for bugs and try small fixes one
-at a time, and plain tests decide what is kept: a fix survives only when a test
+Auto-Improvement adds an **Auto-Improve** page to Kiro Crew's sidebar. You point
+the page at one of your GitHub or GitLab repositories. Its two agents, a Scout and
+an Engineer, look for bugs and try small fixes one at a time, and plain tests
+decide what is kept: a fix survives only when a test
 that fails without it passes with it and the rest of the repository's tests still
 pass. What survives becomes a **draft** pull request on GitHub, or a draft merge
 request on GitLab, that you review and publish yourself. The page also has **The ruler**, the measurement the app
@@ -86,7 +86,7 @@ empty.</sub>
 2. Search for **Auto-Improvement** and choose **Install**.
 3. Kiro Crew asks **Trust “Auto-Improvement” to run its own code?** The app needs
    its own code to copy your repository, run its tests and measurements, and
-   drive its helpers. Trusting it gives that code the same access Kiro Crew has
+   drive its agents. Trusting it gives that code the same access Kiro Crew has
    (your files, your saved sign-ins and the internet), as the dialog says. Choose
    **Trust this app**. You can take it back later in **Settings → Security →
    Third-party apps**.
@@ -94,7 +94,9 @@ empty.</sub>
    as **Auto-Improve** under **Apps** in the sidebar and in **Apps → Library**.
 
 What it needs: a Mac, Linux or Windows computer running Kiro Crew 0.15.0 or
-later, where ordinary chats already work; `git` on the same computer, with the
+later, where ordinary chats already work on Kiro Crew's default agent engine
+(with Kiro CLI or another engine chosen, a run is refused with a message that
+says so); `git` on the same computer, with the
 GitHub command-line tool (`gh`) signed in for a GitHub repository, or the GitLab
 one (`glab`) signed in for a GitLab repository; and a repository you can open pull
 or merge requests against. A gitlab.com repository works as is. A self-managed
@@ -109,9 +111,10 @@ Paste the address of a GitHub or GitLab repository (for example
 `https://github.com/your-name/your-project` or
 `https://gitlab.com/your-group/your-project`) into **GitHub or GitLab repository
 to improve** and choose **Connect**. When the copy is ready the card says **Working on
-&lt;your-name/your-project&gt;** with a **push disabled** badge. The first time the
-app is turned on it also adds its two helpers to your crew, **auto-improvement-scout**
-and **auto-improvement-engineer**; you can see them under **Bots**.
+&lt;your-name/your-project&gt;** with a **push disabled** badge. The Scout and the
+Engineer run as the app's own agent turns, so they are not listed under **Bots**.
+If an earlier version added **auto-improvement-scout** and
+**auto-improvement-engineer** there, the app no longer uses them.
 
 ## How to use it
 
@@ -137,7 +140,9 @@ every fix it tries is judged by a test that fails before the change and passes
 after it, so the ruler card keeps saying **Not calibrated** while runs go ahead.
 The page has no button that calibrates the ruler. **Start run** is refused when
 the copy no longer has pushing switched off, when a run is already going, or
-when Kiro Crew cannot start the app's sandbox.
+when Kiro Crew cannot start the app's sandbox. When Kiro Crew gives the app no
+agent turns (its agent permissions are not approved on its page yet), a run
+starts but finds nothing, and its activity feed says why.
 
 ## Settings & data
 
@@ -153,15 +158,14 @@ when Kiro Crew cannot start the app's sandbox.
   connect.
 - **What leaves your computer:** the repository is copied from GitHub or GitLab,
   and the draft pull or merge requests, their status and their checks go to and
-  from it through your signed-in `gh` or `glab`. The helpers' and chats' messages go to the AI model Kiro
+  from it through your signed-in `gh` or `glab`. The agents' and chats' messages go to the AI model Kiro
   Crew uses, like any other chat. Nothing is pushed or published without a draft
   pull request you review, or your confirmation for **Commit to the branch**.
 - **Turn it off:** **Apps → Library**, open the **⋯** menu on Auto-Improvement,
   choose **Disable**. A run in progress is stopped. Your data is kept.
 - **Remove it:** the same menu, **Uninstall**. **Keep app data** is ticked by
   default; untick it to delete the data too, which deletes the copies of your
-  repository and the trial changes with it. The two helpers under **Bots** stay
-  until you delete them.
+  repository and the trial changes with it.
 
 ## Troubleshooting / FAQ
 

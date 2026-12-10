@@ -12,8 +12,10 @@
   ``_host.seam`` reads a ``ctx`` attribute at the level that published it.
 * ``ctx.require_owner`` is the owner gate; without it every caller is refused.
 * ``ctx.data_dir`` is where the app's data lives, created owner-only.
-* The hooks the manifest names bind the context, attach the gateway's session
-  runtime from ``ctx.http_app``, and stand both workers down.
+* ``ctx.turns`` is where the run's and the watchers' agent turns run; a current gateway
+  without it is named through ``ctx.health``.
+* The hooks the manifest names bind the context, give both workers the gateway's loop,
+  and stand both workers down.
 * The stdio MCP server starts from ``backend/mcp_launch.py`` in a fresh interpreter.
 """
 
@@ -29,10 +31,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
-from auto_improvement.backend import _host, crew, hooks, pr_watchers, routes, runner, store
+from auto_improvement.backend import _host, hooks, pr_watchers, routes, runner, store
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 
@@ -286,17 +287,28 @@ class TestSeam:
         assert _host.seam("health", ctx=SimpleNamespace(sdk_level=True, health=object())) is None
 
 
+def _pool(max_concurrent: int = 0) -> None:
+    return None
+
+
+#: ``ctx.turns`` with the pool, as a gateway that granted the app its turns gives it.
+_TURNS = SimpleNamespace(pool=_pool)
+_NO_TURNS = (
+    "no ctx.turns: the run and the PR watchers run no agent turn (permissions.agentTurns "
+    "and permissions.unattended must be declared and approved)"
+)
+
+
 class TestCapabilityReport:
     def test_a_current_gateway_with_everything_reports_nothing(self, bound_ctx: Any) -> None:
-        bound_ctx.http_app = web.Application()
+        bound_ctx.turns = _TURNS
         assert _host.capability_issues(bound_ctx) == []
 
     def test_each_missing_seam_is_named(self, no_host: None) -> None:
         old = SimpleNamespace(sdk_level=0)
         issues = _host.capability_issues(old)
         assert any("App Kit level 0" in i for i in issues)
-        assert any("ctx.http_app" in i for i in issues)
-        no_gate = SimpleNamespace(sdk_level=_host.REQUIRED_SDK_LEVEL, http_app=object())
+        no_gate = SimpleNamespace(sdk_level=_host.REQUIRED_SDK_LEVEL, turns=_TURNS)
         assert _host.capability_issues(no_gate) == [
             "no ctx.require_owner: every owner-only action is refused",
             "no ctx.audit: an allowed owner-only action is not recorded in the security "
@@ -306,27 +318,33 @@ class TestCapabilityReport:
         _host.need("sandbox", "run_limited")
         assert any("kiro_crew.sandbox.run_limited" in i for i in _host.capability_issues(no_gate))
 
+    def test_a_current_gateway_without_the_turn_pool_is_named(self, bound_ctx: Any) -> None:
+        for turns in (None, SimpleNamespace(), SimpleNamespace(pool="not callable")):
+            bound_ctx.turns = turns
+            assert _host.capability_issues(bound_ctx) == [_NO_TURNS]
+
     def test_a_gateway_below_the_required_level_is_named(self, bound_ctx: Any) -> None:
-        bound_ctx.http_app = web.Application()
         below = _host.REQUIRED_SDK_LEVEL - 1
         old = SimpleNamespace(
             sdk_level=below,
             require_owner=bound_ctx.require_owner,
             audit=bound_ctx.audit,
             lifecycle=bound_ctx.lifecycle,
-            http_app=bound_ctx.http_app,
+            turns=_TURNS,
         )
+        # Below the level ``_host.seam`` reads no ``ctx.turns`` at all, so the level is the
+        # one issue: its sentence already says the operations that need it refuse.
         assert _host.capability_issues(old) == [
             f"App Kit level {below} is below {_host.REQUIRED_SDK_LEVEL}: the backend SDK "
             "names this app takes are not provided, and the operations that need them refuse"
         ]
 
     def test_register_routes_reports_the_issues_through_health(self, bound_ctx: Any) -> None:
-        bound_ctx.http_app = None
+        bound_ctx.turns = None
         records = routes.register_routes(bound_ctx)
         assert records
         assert bound_ctx.health.status == "degraded"
-        assert any("ctx.http_app" in issue for issue in bound_ctx.health.issues)
+        assert any("ctx.turns" in issue for issue in bound_ctx.health.issues)
 
     def test_sdk_level_reads_only_an_int(self) -> None:
         assert _host.sdk_level(SimpleNamespace(sdk_level=True)) == 0
@@ -394,42 +412,17 @@ class TestDataDirectory:
 
 class TestHooks:
     @pytest.mark.asyncio
-    async def test_startup_binds_the_context_and_attaches_the_session_runtime(
+    async def test_startup_binds_the_context_and_gives_the_run_the_loop(
         self, bound_ctx: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        app = web.Application()
-        state = SimpleNamespace(sessions=object(), context_builder=object())
-        app["state"] = state
-        bound_ctx.http_app = app
-        started: list[Any] = []
+        import asyncio
 
-        async def _crew_startup(ctx: Any) -> None:
-            started.append(ctx)
-
-        monkeypatch.setattr(crew, "on_startup", _crew_startup)
-        monkeypatch.setattr(crew, "_runtime", None)
+        monkeypatch.setattr(runner, "get_supervisor", lambda: None)
         monkeypatch.setattr(pr_watchers, "attach_loop", lambda loop: None)
         _host.unbind()
         await hooks.on_startup(bound_ctx)
         assert _host.bound() is bound_ctx
-        assert crew._runtime is not None and crew._runtime.sessions is state.sessions
-        assert started == [bound_ctx]
-
-    @pytest.mark.asyncio
-    async def test_startup_without_the_application_attaches_no_runtime(
-        self, bound_ctx: Any, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        async def _crew_startup(ctx: Any) -> None:
-            return None
-
-        monkeypatch.setattr(crew, "on_startup", _crew_startup)
-        monkeypatch.setattr(crew, "_runtime", None)
-        monkeypatch.setattr(pr_watchers, "attach_loop", lambda loop: None)
-        bound_ctx.http_app = None
-        await hooks.on_startup(bound_ctx)
-        assert crew._runtime is None
-        with pytest.raises(RuntimeError, match="member session runtime"):
-            crew.build_runner(stop_check=lambda: False, on_activity=lambda _e: None)
+        assert runner._gateway_loop() is asyncio.get_running_loop()
 
     @pytest.mark.asyncio
     async def test_shutdown_stops_both_workers(self, monkeypatch: pytest.MonkeyPatch) -> None:

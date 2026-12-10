@@ -84,9 +84,12 @@ _DEFINED: dict[str, frozenset[str]] = {
     ),
     "agent_runner_authoring": frozenset(
         {
+            "_ENGINEER_ALLOWED",
             "_GIT_SAFE_CONFIG",
             "_UNFINISHED_TURN_ERROR",
             "_adopt_authored_test",
+            "_engineer",
+            "_gate_runs_block",
             "_raise_on_failed_status",
             "_repro_test_dir",
             "author_bug_fix",

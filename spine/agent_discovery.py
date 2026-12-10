@@ -691,7 +691,7 @@ def discover_surfaces_via_agent(
 
     Args:
       runner: anything with ``.run(prompt, ...)`` returning an ``AgentResult``; its
-        ``discovery`` runner when it has one (``CrewRunner.discovery``, the unattended pooled
+        ``discovery`` runner when it has one (``PoolTeam.discovery``, the unattended pooled
         turn). If None / unavailable, returns [] (offline → no agent discovery, ruff still
         runs).
       clone: the push-disabled working clone the agent reads (cwd for the agent).

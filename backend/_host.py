@@ -9,18 +9,18 @@ needs two kinds of host surface:
    the seam level (``ctx.sdk_level``), health reporting (``ctx.health``), the
    security event log writer (``ctx.audit``), the app's own lifecycle
    (``ctx.lifecycle``, App Kit level 2), the app's sealed record, which holds the
-   clone quarantine markers (``ctx.sealed_record``, level 54), and the gateway's
-   aiohttp application (``ctx.http_app``, granted because the manifest declares
-   routes). These are public seams. Each is read off the
+   clone quarantine markers (``ctx.sealed_record``, level 54), the gateway's turn
+   pool the agent turns run on (``ctx.turns``, levels 38, 43 and 44). These are
+   public seams. Each is read off the
    context with ``getattr`` and has a fallback that is never MORE permissive
    than the host: no owner gate refuses every caller, the owner included.
    :func:`seam` is that read for a seam held to the App Kit level that
    published it.
 
-2. **Gateway services with no App Kit seam yet.** The run creates persistent
-   crew members and drives their sessions, spawns every agent and every
-   repository command inside the gateway's OS sandbox, gates each tool call
-   through the gateway's own hook manager and transport floor, redacts through
+2. **Gateway services with no App Kit seam yet.** The run spawns every
+   repository command inside the gateway's OS sandbox, the agent session runner
+   (``spine.agent_runner.SessionAgentRunner``) gates each tool call through the
+   gateway's own hook manager and transport floor, the run redacts through
    the active platform context, and writes owner-only files the way the data
    home requires. None of that has a public seam, so each name is resolved from
    the running gateway here, by name, through :func:`_host_attr`
@@ -528,22 +528,6 @@ def audit(ctx: Any) -> Any | None:
     return writer if callable(getattr(writer, "record", None)) else None
 
 
-def http_app(ctx: Any) -> Any | None:
-    """The gateway's aiohttp application, when the context carries it."""
-    return getattr(ctx, "http_app", None)
-
-
-def dashboard_state(ctx: Any) -> Any | None:
-    """The dashboard state the gateway keeps on its application, if any."""
-    app = http_app(ctx)
-    if app is None:
-        return None
-    try:
-        return app.get("state")
-    except Exception:  # noqa: BLE001 - an application that cannot be read has no state
-        return None
-
-
 def report_health(ctx: Any, issues: list[str]) -> None:
     """Mark the app degraded with *issues*; a context without health is skipped."""
     health = getattr(ctx, "health", None)
@@ -583,10 +567,12 @@ def capability_issues(ctx: Any) -> list[str]:
         and fallback("apps.manager", "is_app_enabled")
     ):
         issues.append("no ctx.lifecycle and no app lifecycle lock: every run start is refused")
-    if http_app(ctx) is None:
+    if level >= REQUIRED_SDK_LEVEL and not callable(
+        getattr(seam("turns", ctx=ctx), "pool", None)
+    ):
         issues.append(
-            "no ctx.http_app: the run has no member session runtime and PR watchers "
-            "cannot read live pull-request status"
+            "no ctx.turns: the run and the PR watchers run no agent turn (permissions."
+            "agentTurns and permissions.unattended must be declared and approved)"
         )
     for name in missing_names():
         issues.append(f"the gateway does not provide {name}; the operations that need it refuse")
