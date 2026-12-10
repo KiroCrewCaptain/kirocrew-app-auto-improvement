@@ -293,6 +293,8 @@ def _pool(max_concurrent: int = 0) -> None:
 
 #: ``ctx.turns`` with the pool, as a gateway that granted the app its turns gives it.
 _TURNS = SimpleNamespace(pool=_pool)
+#: ``ctx.lifecycle``, which the gateway's context factory always fills in.
+_LIFECYCLE = SimpleNamespace(admit=lambda *_a, **_k: None)
 _NO_TURNS = (
     "no ctx.turns: the run and the PR watchers run no agent turn (permissions.agentTurns "
     "and permissions.unattended must be declared and approved)"
@@ -302,6 +304,7 @@ _NO_TURNS = (
 class TestCapabilityReport:
     def test_a_current_gateway_with_everything_reports_nothing(self, bound_ctx: Any) -> None:
         bound_ctx.turns = _TURNS
+        bound_ctx.lifecycle = _LIFECYCLE
         assert _host.capability_issues(bound_ctx) == []
 
     def test_each_missing_seam_is_named(self, no_host: None) -> None:
@@ -313,12 +316,13 @@ class TestCapabilityReport:
             "no ctx.require_owner: every owner-only action is refused",
             "no ctx.audit: an allowed owner-only action is not recorded in the security "
             "event log",
-            "no ctx.lifecycle and no app lifecycle lock: every run start is refused",
+            "no ctx.lifecycle: every run start is refused",
         ]
         _host.need("sandbox", "run_limited")
         assert any("kiro_crew.sandbox.run_limited" in i for i in _host.capability_issues(no_gate))
 
     def test_a_current_gateway_without_the_turn_pool_is_named(self, bound_ctx: Any) -> None:
+        bound_ctx.lifecycle = _LIFECYCLE
         for turns in (None, SimpleNamespace(), SimpleNamespace(pool="not callable")):
             bound_ctx.turns = turns
             assert _host.capability_issues(bound_ctx) == [_NO_TURNS]
@@ -329,7 +333,7 @@ class TestCapabilityReport:
             sdk_level=below,
             require_owner=bound_ctx.require_owner,
             audit=bound_ctx.audit,
-            lifecycle=bound_ctx.lifecycle,
+            lifecycle=_LIFECYCLE,
             turns=_TURNS,
         )
         # Below the level ``_host.seam`` reads no ``ctx.turns`` at all, so the level is the

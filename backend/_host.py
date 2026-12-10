@@ -287,7 +287,7 @@ def fallback(module: str, name: str) -> Any:
     """The gateway's ``kiro_crew.<module>.<name>`` for an older host, or a stand-in.
 
     For a name the app uses only on a gateway that lacks the public seam replacing
-    it (``apps.manager.app_lifecycle_lock`` where there is no ``ctx.lifecycle``).
+    it, or reads only when the gateway still has it.
     The stand-in refuses like :func:`need`'s, but a missing name is NOT recorded:
     a host that moved it also has the seam, so it is no capability gap there.
     :func:`capability_issues` reports the case where neither is present.
@@ -563,11 +563,8 @@ def capability_issues(ctx: Any) -> list[str]:
             f"App Kit level {level} is below {REQUIRED_SDK_LEVEL}: the backend SDK names "
             "this app takes are not provided, and the operations that need them refuse"
         )
-    if lifecycle(ctx) is None and not (
-        fallback("apps.manager", "app_lifecycle_lock")
-        and fallback("apps.manager", "is_app_enabled")
-    ):
-        issues.append("no ctx.lifecycle and no app lifecycle lock: every run start is refused")
+    if lifecycle(ctx) is None:
+        issues.append("no ctx.lifecycle: every run start is refused")
     if level >= REQUIRED_SDK_LEVEL and not callable(
         getattr(seam("turns", ctx=ctx), "pool", None)
     ):

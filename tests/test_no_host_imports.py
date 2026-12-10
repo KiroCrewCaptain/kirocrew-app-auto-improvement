@@ -78,8 +78,6 @@ HOST_NAME_ALLOWLIST = frozenset(
         "agent_sdk.kas_floor_wait.wait_kas_floor_verdict_blocking",
         "agent_sdk.native_allow_stores.home_leaves",
         "apps.manager.app_data_dir",
-        "apps.manager.app_lifecycle_lock",
-        "apps.manager.is_app_enabled",
         "config.KiroCrewConfig",
         "config.loader.build_provider_factory",
         "constants.DENY_CAUSE_AUDIT_UNAVAILABLE",
@@ -126,7 +124,7 @@ HOST_NAME_ALLOWLIST = frozenset(
 
 #: The size :data:`HOST_NAME_ALLOWLIST` has shrunk to (107 when it was frozen). It never
 #: goes up: a change that takes names off the list lowers it to the new size.
-_ALLOWLIST_CEILING = 54
+_ALLOWLIST_CEILING = 52
 
 #: A read of the gateway's dashboard state or its aiohttp Application, in code.
 _STATE_READS = re.compile(

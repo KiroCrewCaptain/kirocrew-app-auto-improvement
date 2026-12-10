@@ -298,9 +298,34 @@ def recipe(monkeypatch: pytest.MonkeyPatch) -> type[FakeRecipe]:
     return FakeRecipe
 
 
+class Admission:
+    def __init__(self, admitted: bool, value: Any = None, timed_out: bool = False) -> None:
+        self.admitted = admitted
+        self.value = value
+        self.timed_out = timed_out
+
+
+class FakeLifecycle:
+    """``ctx.lifecycle``: runs the check only when it admits, as the host's does."""
+
+    def __init__(self, *, enabled: bool = True, timed_out: bool = False) -> None:
+        self.enabled = enabled
+        self.timed_out = timed_out
+        self.checks = 0
+
+    async def admit(self, check: Any = None, **_kw: Any) -> Admission:
+        if self.timed_out:
+            return Admission(False, timed_out=True)
+        if not self.enabled:
+            return Admission(False)
+        self.checks += 1
+        return Admission(True, check() if check is not None else None)
+
+
 @pytest.fixture()
-def enabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(routes, "is_app_enabled", lambda _name: True)
+def enabled(bound_ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gateway's ``ctx.lifecycle`` for an enabled app, which run start admits through."""
+    monkeypatch.setattr(bound_ctx, "lifecycle", FakeLifecycle())
 
 
 def _config(data_root: Path, **fields: Any) -> Path:
@@ -1862,11 +1887,11 @@ class TestRunEngine:
         assert used["maxCycles"] == 2
 
     async def test_start_is_refused_once_the_app_is_disabled(
-        self, supervisor: FakeSupervisor, monkeypatch: pytest.MonkeyPatch
+        self, supervisor: FakeSupervisor, bound_ctx: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Enablement is read again at admission, under the app lifecycle lock, so a
         disable that finished after the route guard passed still refuses the start."""
-        monkeypatch.setattr(routes, "is_app_enabled", lambda _name: False)
+        monkeypatch.setattr(bound_ctx, "lifecycle", FakeLifecycle(enabled=False))
         response = await routes._handle_run_start(_request("POST"))
         assert response.status == 403
         assert _json_of(response)["code"] == "app_disabled"

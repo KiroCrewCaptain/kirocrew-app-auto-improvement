@@ -25,7 +25,6 @@ def data_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("KIROCREW_HOME", str(tmp_path))
     monkeypatch.setattr(store, "data_dir", lambda: tmp_path / "data")
     monkeypatch.setattr(store, "workspace_dir", lambda: tmp_path / "data")
-    monkeypatch.setattr(routes, "is_app_enabled", lambda _n: True)
     (tmp_path / "data").mkdir(parents=True, exist_ok=True)
     store.ensure_layout()
     return tmp_path / "data"

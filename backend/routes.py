@@ -40,10 +40,6 @@ from . import (
     store,
 )
 
-# Only for a gateway below App Kit level 2, which has no ``ctx.lifecycle``
-# (:func:`_admit_run_start`).
-app_lifecycle_lock = _host.fallback("apps.manager", "app_lifecycle_lock")
-is_app_enabled = _host.fallback("apps.manager", "is_app_enabled")
 redact = _host.need("security", "redact")
 
 logger = logging.getLogger(__name__)
@@ -1487,9 +1483,8 @@ async def _admit_run_start() -> tuple[int | None, web.Response | None]:
     across its stop hook and the ``enabled`` write. Either this sees the app disabled,
     or the stop count it records predates that hook, so the hook's stop makes
     ``start`` refuse. The lock is held only for that short read, never across the
-    driver build. ``ctx.lifecycle.admit`` (App Kit level 2) does exactly that; a
-    gateway below level 2 has no such seam, so there the app takes the same lock
-    through the gateway's own names.
+    driver build. ``ctx.lifecycle.admit`` (App Kit level 2) does exactly that. A context
+    without it (a gateway below the app's level, or a hand-built one) admits no run.
     """
 
     def _stop_seq() -> int:
@@ -1514,25 +1509,13 @@ async def _admit_run_start() -> tuple[int | None, web.Response | None]:
             )
         return None, disabled
 
-    if not (app_lifecycle_lock and is_app_enabled):
-        return None, web.json_response(
-            {
-                "code": "app_disabled",
-                "error": "this Kiro Crew gateway cannot admit a run: it has no app lifecycle",
-            },
-            status=403,
-        )
-
-    def _admit() -> int | None:
-        if not is_app_enabled(store.APP_NAME):
-            return None
-        return _stop_seq()
-
-    async with app_lifecycle_lock(store.APP_NAME):
-        admitted_at = await asyncio.to_thread(_admit)
-    if admitted_at is None:
-        return None, disabled
-    return admitted_at, None
+    return None, web.json_response(
+        {
+            "code": "app_disabled",
+            "error": "this Kiro Crew gateway cannot admit a run: it has no app lifecycle",
+        },
+        status=403,
+    )
 
 
 async def _handle_run_start(request: web.Request) -> web.StreamResponse:

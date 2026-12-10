@@ -20,8 +20,9 @@ from unittest import mock
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
+from test_ai_backend_routes_coverage import FakeLifecycle
 
-from auto_improvement.backend import routes, store
+from auto_improvement.backend import _host, routes, store
 
 OWNER = "owner-subject"
 
@@ -118,7 +119,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
 
     monkeypatch.setattr(routes.ledger_admin, "purge_dead", _sync_sink("purge_dead"))
     # Run start re-reads enablement at admission; these tests are about the owner gate.
-    monkeypatch.setattr(routes, "is_app_enabled", lambda _name: True)
+    monkeypatch.setattr(_host.bound(), "lifecycle", FakeLifecycle())
     monkeypatch.setattr(routes.runner, "get_supervisor", _sync_sink("supervisor"))
     monkeypatch.setattr(store, "delete_session", _sync_sink("delete_session"))
     monkeypatch.setattr(routes.pr_checks, "fetch_pr_status", _fetch_pr_status)
