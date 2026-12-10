@@ -93,7 +93,7 @@ def _tiny_repo(root: Path, *, push_disabled: bool = True) -> Path:
 
 
 class FakeAgentRunner:
-    """A stand-in for the run's agent runner (:class:`~..spine.agent_runner.SessionAgentRunner`).
+    """A stand-in for the run's agent runner (:class:`~..spine.turn_pool.PoolTeam`).
 
     Mirrors the duck-typed surface the spine uses — ``available``, ``run``,
     ``total_cost_usd`` — and returns a canned :class:`AgentResult`. Discovery replies
@@ -127,7 +127,7 @@ class FakeAgentRunner:
         return 0.0
 
     def run(self, prompt: str, *, cwd: str | None = None, **_kw: Any) -> Any:
-        from auto_improvement.spine.agent_runner import AgentResult
+        from auto_improvement.spine.turn_pool import AgentResult
 
         self.prompts.append(prompt)
         if "DISCOVERY" in prompt or "JSON array" in prompt:

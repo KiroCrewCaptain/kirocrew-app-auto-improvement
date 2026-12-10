@@ -11,9 +11,6 @@ candidate at the reproducing test the agent actually wrote, and ``_repro_test_di
 the directory the repository keeps its tests in. The host-side ``git status`` presence
 check runs under ``_GIT_SAFE_CONFIG``; a run the backend cut off begins its error with
 ``_UNFINISHED_TURN_ERROR`` and is harvested like a timeout.
-
-The facade ``spine.agent_runner`` serves every name here and is the import path callers
-use; a patch through it reaches this module (``kiro_crew._facade_mirror``).
 """
 
 from __future__ import annotations
@@ -30,7 +27,8 @@ from .git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
 
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
-#: The facade's logger, named from this package so the app loader's copy shares it too.
+#: Named for the runner module this one was split from, so a log filter on that name still
+#: matches; built from this package so the app loader's copy shares it too.
 logger = logging.getLogger(f"{__package__}.agent_runner")
 
 #: Trusted git config for host-side git run over the agent-writable worktree — identical to the

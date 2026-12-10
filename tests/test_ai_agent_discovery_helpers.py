@@ -216,7 +216,7 @@ class TestDiscoveryPromptSourceRoot:
     """The unscoped prompt names the folder the target's source really lives in."""
 
     def _prompt(self, clone: Path) -> str:
-        from auto_improvement.spine.agent_runner import AgentResult
+        from auto_improvement.spine.turn_pool import AgentResult
 
         captured: dict[str, str] = {}
 

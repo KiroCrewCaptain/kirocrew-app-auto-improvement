@@ -40,7 +40,6 @@ from auto_improvement.backend import clone_setup, deps
 from auto_improvement.backend import runner as R
 from auto_improvement.backend import store
 from auto_improvement.spine import agent_discovery as discovery_mod
-from auto_improvement.spine import agent_runner as agent_runner_mod
 from auto_improvement.spine import driver as driver_mod
 from auto_improvement.spine import turn_pool
 from kiro_crew.testing.wait import wait_until
@@ -649,7 +648,7 @@ class TestBuildRunner:
 class TestEachStageRunsOnItsOwnPooledTurn:
     def test_the_scout_has_no_shell(self) -> None:
         """The pre-push review reads the diff the driver hands it; it runs no command."""
-        template_path = Path(agent_runner_mod.__file__).parents[1] / "agents" / "scout.json"
+        template_path = Path(turn_pool.__file__).parents[1] / "agents" / "scout.json"
         template = json.loads(template_path.read_text(encoding="utf-8"))
         assert template["tools"] == ["fs_read", "grep"]
         assert "execute_bash" not in template["tools"]

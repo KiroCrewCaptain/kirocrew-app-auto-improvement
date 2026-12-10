@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -91,8 +92,8 @@ class TestResolution:
             "encoding": "utf-8",
             "errors": "replace",
         }
-        assert _host.need("hooks", "TOOL_DENY") == "deny"
-        assert _host.require("acp.types", "EVENT_COMPLETE") == "complete"
+        assert _host.need("sandbox", "_LAUNCHER_SCRIPT_SUFFIX") == ".py"
+        assert _host.require("platform_compat", "SIGKILL") == getattr(signal, "SIGKILL", 9)
 
     def test_every_literal_fallback_is_the_hosts_current_value(self) -> None:
         """The fallbacks restate the pinned host; a host that changed one fails here."""

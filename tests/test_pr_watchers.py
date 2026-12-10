@@ -62,7 +62,7 @@ def _tiny_repo(root: Path, *, branch: str = "fix/thing") -> Path:
 
 
 class StubResult:
-    """Duck-types :class:`~..spine.agent_runner.AgentResult`."""
+    """Duck-types :class:`~..spine.turn_pool.AgentResult`."""
 
     def __init__(self, ok: bool = True, text: str = "fixed the failing test") -> None:
         self.ok = ok

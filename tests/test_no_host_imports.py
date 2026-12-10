@@ -45,12 +45,10 @@ _RESOLVER_MODULE = re.compile(r"(?:.*\.)?_host")
 
 #: The modules whose ``import_module`` is handed a computed name: the resolver, whose
 #: names the allowlist below bounds; the stdio MCP launcher, which loads this app's own
-#: package; and the two facades, which load their owners by a name built from their own
+#: package; and the driver facade, which loads its owners by a name built from its own
 #: ``__package__`` (``test_the_facades_import_only_their_own_owners``). A computed
 #: import anywhere else fails the scan.
-_COMPUTED_IMPORTS = frozenset(
-    {"backend/_host.py", "backend/mcp_launch.py", "spine/agent_runner.py", "spine/driver.py"}
-)
+_COMPUTED_IMPORTS = frozenset({"backend/_host.py", "backend/mcp_launch.py", "spine/driver.py"})
 
 #: Resolver calls handed ``(module, name)``: a private ``kiro_crew.<module>.<name>``.
 _NAME_BINDERS = frozenset({"need", "require", "fallback"})
@@ -68,34 +66,13 @@ _BINDERS = _NAME_BINDERS | _MODULE_BINDERS | _SDK_BINDERS
 HOST_NAME_ALLOWLIST = frozenset(
     {
         "_facade_mirror.",
-        "acp.types.EVENT_COMPLETE",
-        "acp.types.EVENT_PERMISSION_REQUEST",
-        "acp.types.EVENT_TEXT_CHUNK",
-        "acp.types.EVENT_TOOL_CALL",
-        "acp.types.EVENT_TOOL_CALL_UPDATE",
-        "acp.types.STOP_REASON_STALE_RECOVER",
-        "agent_discovery.list_agents",
-        "agent_sdk.kas_floor_wait.wait_kas_floor_verdict_blocking",
         "agent_sdk.native_allow_stores.home_leaves",
         "apps.manager.app_data_dir",
-        "config.KiroCrewConfig",
-        "config.loader.build_provider_factory",
-        "constants.DENY_CAUSE_AUDIT_UNAVAILABLE",
-        "constants.DENY_CAUSE_HOOK_ERROR",
-        "constants.DENY_CAUSE_POLICY",
-        "constants.DENY_CAUSE_SURFACE_POLICY",
         "dashboard.handlers.source_providers",
         "git_config_hooks.config_hook_disable_args",
-        "hooks.HookManager",
-        "hooks.TOOL_DENY",
-        "hooks.hook_gate_kwargs",
-        "hooks.hooks_config_from_config_dict",
         "json_line.parse_json_object_line",
         "json_line.recover_line_id",
         "llm_helpers._extract_json_of_type",
-        "llm_helpers._steer_host_deny",
-        "permission_floor.OUTCOME_PENDING_APPROVAL",
-        "permission_floor.OUTCOME_REJECTED_TRANSPORT_FLOOR",
         "platform.context.redact_log_via_context",
         "platform.context.redact_via_context",
         "platform.update_governance.nested_repo_exec_driver_reason",
@@ -124,7 +101,7 @@ HOST_NAME_ALLOWLIST = frozenset(
 
 #: The size :data:`HOST_NAME_ALLOWLIST` has shrunk to (107 when it was frozen). It never
 #: goes up: a change that takes names off the list lowers it to the new size.
-_ALLOWLIST_CEILING = 52
+_ALLOWLIST_CEILING = 31
 
 #: A read of the gateway's dashboard state or its aiohttp Application, in code.
 _STATE_READS = re.compile(
@@ -319,6 +296,19 @@ def _used() -> tuple[set[str], set[str]]:
     return private, sdk_names
 
 
+def _literal_keys(tree: ast.Module) -> list[str]:
+    """The keys of the resolver's ``_LITERALS`` table."""
+    for node in tree.body:
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "_LITERALS"
+            and isinstance(node.value, ast.Dict)
+        ):
+            return [k.value for k in node.value.keys if isinstance(k, ast.Constant)]
+    raise AssertionError("the resolver has no _LITERALS table")
+
+
 def _state_reads(tree: ast.Module) -> dict[str, int]:
     return dict(Counter(m.group(0) for m in _STATE_READS.finditer(_code(tree))))
 
@@ -386,6 +376,15 @@ class TestNoHostImports(unittest.TestCase):
         )
         self.assertLessEqual(len(HOST_NAME_ALLOWLIST), _ALLOWLIST_CEILING)
 
+    def test_every_literal_fallback_is_a_name_on_the_allowlist(self) -> None:
+        """``_host._LITERALS`` holds a fallback only for a private name the code still
+        takes, so the table shrinks with the allowlist instead of keeping dead keys."""
+        keys = _literal_keys(_tree(_RESOLVER))
+        self.assertTrue(keys)
+        self.assertEqual(sorted(set(keys) - HOST_NAME_ALLOWLIST), [])
+        stale = _literal_keys(ast.parse("_LITERALS: dict = {'hooks.TOOL_DENY': 'deny'}"))
+        self.assertEqual(sorted(set(stale) - HOST_NAME_ALLOWLIST), ["hooks.TOOL_DENY"])
+
     def test_sdk_names_lists_every_backend_sdk_name_the_code_uses(self) -> None:
         from auto_improvement.backend import _host
 
@@ -424,9 +423,9 @@ class TestNoHostImports(unittest.TestCase):
                 self.assertNotIn("apps.builtins", text)
 
     def test_the_facades_import_only_their_own_owners(self) -> None:
-        """``driver`` and ``agent_runner`` import their owner modules by a name built from
-        their own ``__package__``, never by a literal, so no host module can be named."""
-        for rel in ("spine/driver.py", "spine/agent_runner.py"):
+        """``driver`` imports its owner modules by a name built from its own
+        ``__package__``, never by a literal, so no host module can be named."""
+        for rel in ("spine/driver.py",):
             tree = ast.parse((APP_ROOT / rel).read_text(encoding="utf-8"))
             owners = next(
                 node.value

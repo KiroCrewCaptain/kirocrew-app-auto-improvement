@@ -1061,12 +1061,12 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
         outside the sandbox. Both probes must carry the safe config."""
         import inspect
 
-        from auto_improvement.spine import agent_runner as ar
+        from auto_improvement.spine import agent_runner_authoring as ar
 
         cfg = " ".join(ar._GIT_SAFE_CONFIG)
         assert (
             "core.hooksPath=" in cfg and "core.fsmonitor=false" in cfg
-        ), "agent_runner._GIT_SAFE_CONFIG does not neutralize hooks + fsmonitor"
+        ), "agent_runner_authoring._GIT_SAFE_CONFIG does not neutralize hooks + fsmonitor"
         for fn_name in ("author_bug_fix", "author_perf_fix"):
             src = inspect.getsource(getattr(ar, fn_name))
             # Every git invocation in these functions must carry the config — assert there is no

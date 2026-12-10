@@ -111,7 +111,7 @@ class TestReproTestDirIsRepoAware:
     def test_the_runner_helper_agrees_with_the_profile(self, tmp_path: Path) -> None:
         """Two code paths decide this — the PROMPT (runner) and the DECLARED path
         (profile). If they disagree, the gate collects a file the agent did not write."""
-        from auto_improvement.spine.agent_runner import (
+        from auto_improvement.spine.agent_runner_authoring import (
             _repro_test_dir,
         )
 
@@ -122,11 +122,9 @@ class TestReproTestDirIsRepoAware:
     def test_the_prompt_names_the_detected_dir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from auto_improvement.spine import agent_runner
-        from auto_improvement.spine.agent_runner import (
-            AgentResult,
-            author_bug_fix,
-        )
+        from auto_improvement.spine import agent_runner_authoring
+        from auto_improvement.spine.agent_runner_authoring import author_bug_fix
+        from auto_improvement.spine.turn_pool import AgentResult
         from auto_improvement.spine.contracts import (
             TRACK_BUG,
             Candidate,
@@ -134,7 +132,7 @@ class TestReproTestDirIsRepoAware:
 
         # A clean tree: this test reads the prompt, not the worktree status.
         monkeypatch.setattr(
-            agent_runner.subprocess,
+            agent_runner_authoring.subprocess,
             "run",
             lambda argv, **kw: SimpleNamespace(returncode=0, stdout="", stderr=""),
         )

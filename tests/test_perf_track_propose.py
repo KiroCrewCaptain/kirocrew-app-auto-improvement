@@ -19,15 +19,13 @@ from pathlib import Path
 
 import pytest
 
-from auto_improvement.spine.agent_runner import (
-    AgentResult,
-    author_perf_fix,
-)
+from auto_improvement.spine.agent_runner_authoring import author_perf_fix
 from auto_improvement.spine.contracts import (
     TRACK_BUG,
     TRACK_PERF,
     Candidate,
 )
+from auto_improvement.spine.turn_pool import AgentResult
 
 
 def _git(*args: str, cwd: Path) -> None:
@@ -171,7 +169,7 @@ class TestProposerDispatch:
         signatures must not drift."""
         import inspect
 
-        from auto_improvement.spine.agent_runner import (
+        from auto_improvement.spine.agent_runner_authoring import (
             author_bug_fix,
         )
 
@@ -194,7 +192,7 @@ class TestLintSelfCheckInPrompts:
     def _sources() -> list[tuple[str, str]]:
         import inspect
 
-        from auto_improvement.spine.agent_runner import (
+        from auto_improvement.spine.agent_runner_authoring import (
             author_bug_fix,
         )
 
