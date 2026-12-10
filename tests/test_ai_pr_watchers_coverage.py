@@ -16,8 +16,8 @@ exercised, so it runs everywhere the backend runs — Linux, macOS, Windows, 3.1
   on the state a real repository ends up in;
 * the two functions that own that boundary are still tested directly, against a patched
   ``subprocess.run``, using the originals captured at import time;
-* ``store.data_dir`` and ``AUTO_IMPROVEMENT_SCRATCH`` are redirected per test, so the
-  app's config, PR queue, and clone scratch all live under ``tmp_path``.
+* ``store.data_dir`` is redirected per test, so the app's config, PR queue, and clone
+  scratch (a folder of the data directory) all live under ``tmp_path``.
 """
 
 from __future__ import annotations
@@ -162,7 +162,6 @@ def _isolated_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "crew-home"
     home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("KIROCREW_HOME", str(home))
-    monkeypatch.setenv("AUTO_IMPROVEMENT_SCRATCH", str(tmp_path / "scratch"))
     monkeypatch.setattr(store, "data_dir", lambda: data)
     return data
 
@@ -1769,9 +1768,16 @@ class TestConfigFlags:
     def test_the_configured_clone_defaults_to_empty(self) -> None:
         assert W.configured_clone() == ""
 
-    def test_the_configured_clone_is_read_from_config(self, tmp_path: Path) -> None:
+    def test_the_configured_clone_is_read_from_config(self) -> None:
+        shared = store.scratch_dir() / "shared"
+        store.write_json_atomic(store.config_path(), {"clone": str(shared)})
+        assert W.configured_clone() == str(shared)
+
+    def test_a_configured_clone_outside_the_scratch_root_reads_as_none(
+        self, tmp_path: Path
+    ) -> None:
         store.write_json_atomic(store.config_path(), {"clone": str(tmp_path / "shared")})
-        assert W.configured_clone() == str(tmp_path / "shared")
+        assert W.configured_clone() == ""
 
 
 class TestAutoPublishGate:

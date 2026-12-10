@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from auto_improvement.backend import clone_setup
+from auto_improvement.backend import clone_setup, store
 from auto_improvement.tests.dogfood_learnings_helpers import (  # noqa: F401
     _cwd_is_the_scratch_dir,
     synthetic_clone_is_safe,
@@ -86,6 +86,13 @@ class TestCheckoutPrecedesProfileBuild:
     diff scope is for.
     """
 
+    @staticmethod
+    def _clone() -> str:
+        """A folder where setup makes a clone: a run starts on no other."""
+        clone = store.scratch_dir() / "o--r"
+        clone.mkdir(parents=True, exist_ok=True)
+        return str(clone)
+
     def test_checkout_happens_before_build_profile(self, monkeypatch, tmp_path) -> None:
         import auto_improvement.profiles as profiles_mod
         from auto_improvement.backend import clone_setup
@@ -106,7 +113,7 @@ class TestCheckoutPrecedesProfileBuild:
 
         with pytest.raises(ValueError):
             RunSupervisor()._build_driver(
-                {"clone": str(tmp_path), "branch": "feat/x", "scopeDiffBase": "origin/main"}
+                {"clone": self._clone(), "branch": "feat/x", "scopeDiffBase": "origin/main"}
             )
         assert order == ["checkout", "build_profile"], order
 
@@ -124,11 +131,11 @@ class TestCheckoutPrecedesProfileBuild:
         monkeypatch.setattr(clone_setup, "checkout_branch", lambda p, b: (False, "no such ref"))
         # UNSCOPED must now refuse too.
         with pytest.raises(RuntimeError, match="wrong revision"):
-            RunSupervisor()._build_driver({"clone": str(tmp_path), "branch": "feat/x"})
+            RunSupervisor()._build_driver({"clone": self._clone(), "branch": "feat/x"})
         # SCOPED still refuses, and the message notes the mis-scoped fence.
         with pytest.raises(RuntimeError, match="scopeDiffBase"):
             RunSupervisor()._build_driver(
-                {"clone": str(tmp_path), "branch": "feat/x", "scopeDiffBase": "origin/main"}
+                {"clone": self._clone(), "branch": "feat/x", "scopeDiffBase": "origin/main"}
             )
 
 

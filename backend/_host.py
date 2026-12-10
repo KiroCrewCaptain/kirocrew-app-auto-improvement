@@ -74,13 +74,15 @@ logger = logging.getLogger("kirocrew.app.auto-improvement")
 APP_NAME = "auto-improvement"
 
 #: The App Kit level that publishes every backend SDK name and context seam this app
-#: takes. Level 54 added ``ctx.sealed_record`` and ``SealedRecordUnreadable``; every
-#: other name used here is older (``current_process_identity`` and
-#: ``pid_identity_alive`` 27; ``ctx.data_home`` 26; the owner-only file, git-pack,
-#: GitLab-host, sandbox-tier and ``isolated_python_argv`` names 21 and 22;
-#: ``GitHookScanError`` 17; the rest of the SDK 7; ``ctx.lifecycle`` 2; structural route
-#: records and ``ctx.require_owner`` 1).
-REQUIRED_SDK_LEVEL = 54
+#: takes. Level 71 added ``hide_data_home`` on ``run_sandboxed``, the mask that keeps a
+#: clone or worktree in the data directory open to the gate's own test run; every other
+#: name used here is older (``ctx.sealed_record`` and ``SealedRecordUnreadable`` 54;
+#: ``current_process_identity`` and ``pid_identity_alive`` 27; ``ctx.data_home`` 26; the
+#: owner-only file, git-pack, GitLab-host, sandbox-tier and ``isolated_python_argv`` names
+#: 21 and 22; ``GitHookScanError`` 17; the rest of the SDK, ``run_sandboxed`` and
+#: ``SandboxUnavailableError`` among it, 7; ``ctx.lifecycle`` 2; structural route records
+#: and ``ctx.require_owner`` 1).
+REQUIRED_SDK_LEVEL = 71
 
 #: The App Kit level of structural route records and ``ctx.require_owner``.
 OWNER_GATE_LEVEL = 1
@@ -325,7 +327,9 @@ _SDK_LITERALS: dict[str, Any] = {"IS_WINDOWS": sys.platform == "win32"}
 
 #: SDK exception classes the app names in an ``except`` clause. Without the SDK the
 #: stand-in is a fresh :class:`HostCapabilityMissing` subclass, which nothing raises.
-_SDK_EXCEPTIONS = frozenset({"GitHookScanError", "SealedRecordUnreadable"})
+_SDK_EXCEPTIONS = frozenset(
+    {"GitHookScanError", "SandboxUnavailableError", "SealedRecordUnreadable"}
+)
 
 
 def need_sdk(name: str) -> Any:
@@ -373,6 +377,7 @@ def require_sdk(name: str) -> Any:
 SDK_NAMES: tuple[str, ...] = (
     "GitHookScanError",
     "IS_WINDOWS",
+    "SandboxUnavailableError",
     "SealedRecordUnreadable",
     "atomic_write",
     "configured_sandbox_mode",
@@ -390,6 +395,7 @@ SDK_NAMES: tuple[str, ...] = (
     "reap_stale_tmp_packs",
     "replace_with_retry",
     "rmtree_force",
+    "run_sandboxed",
 )
 
 

@@ -264,7 +264,6 @@ def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "crew-home"
     home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("KIROCREW_HOME", str(home))
-    monkeypatch.setenv("AUTO_IMPROVEMENT_SCRATCH", str(tmp_path / "scratch"))
     monkeypatch.setattr(store, "data_dir", lambda: root)
     return root
 
@@ -454,6 +453,21 @@ class TestConfig:
         payload = _json_of(await routes._handle_get_config(_request()))
         assert payload["branch"] == "origin/main"
 
+    async def test_get_reports_the_clone_in_the_scratch_root(self, data_root: Path) -> None:
+        clone = str(store.scratch_path() / "o--r")
+        _config(data_root, clone=clone)
+        assert _json_of(await routes._handle_get_config(_request()))["clone"] == clone
+
+    async def test_get_reports_a_clone_kept_elsewhere_as_none(self, data_root: Path) -> None:
+        """The page reads a set ``clone`` as connected, so a clone an earlier version kept
+        outside the data folder, which no run uses, must read as none. The file keeps it."""
+        earlier = str(data_root.parent / "earlier" / "o--r")
+        _config(data_root, branch="origin/main", clone=earlier)
+        payload = _json_of(await routes._handle_get_config(_request()))
+        assert payload["clone"] == ""
+        assert payload["branch"] == "origin/main"
+        assert store.read_json(store.config_path(), {})["clone"] == earlier
+
     async def test_put_applies_the_allowlist_and_reports_the_rest(
         self, data_root: Path
     ) -> None:
@@ -548,13 +562,10 @@ class TestSetupClone:
         response = await routes._handle_setup_clone(_request("POST", body={"url": self.URL}))
         assert response.status == 400
 
-    async def test_hands_the_configured_clone_to_setup(
-        self, data_root: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The one-time retirement of an earlier version's clones covers the clone the
-        stored configuration names, wherever an earlier scratch root put it."""
-        earlier = data_root / "earlier" / "o--r"
-        store.write_json_atomic(store.config_path(), {"clone": str(earlier)})
+    async def _configured_clone_handed_to_setup(
+        self, recorded: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> list[Any]:
+        store.write_json_atomic(store.config_path(), {"clone": str(recorded)})
         received: list[Any] = []
 
         def _fake(_url: str, _scratch: Path, **kw: Any) -> tuple[dict, str]:
@@ -564,7 +575,41 @@ class TestSetupClone:
         monkeypatch.setattr(clone_setup, "setup_safe_clone", _fake)
         response = await routes._handle_setup_clone(_request("POST", body={"url": self.URL}))
         assert response.status == 400
-        assert received == [earlier]
+        return received
+
+    async def test_hands_the_configured_clone_to_setup(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The one-time retirement of an earlier version's clones covers the clone the
+        stored configuration names, when it lies in the scratch root."""
+        configured = store.scratch_path() / "nested" / "o--r"
+        received = await self._configured_clone_handed_to_setup(configured, monkeypatch)
+        assert received == [configured]
+
+    async def test_a_configured_clone_outside_the_scratch_root_is_not_handed_to_setup(
+        self, data_root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A clone an earlier version kept elsewhere is never retired, read or removed:
+        setup sees no configured clone at all."""
+        earlier = data_root.parent / "earlier" / "o--r"
+        received = await self._configured_clone_handed_to_setup(earlier, monkeypatch)
+        assert received == [None]
+
+    async def test_a_scratch_override_outside_the_data_folder_is_a_400(
+        self, data_root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(store.SCRATCH_ENV, str(data_root.parent / "elsewhere"))
+        monkeypatch.setattr(
+            clone_setup,
+            "setup_safe_clone",
+            lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("cloned anyway")),
+        )
+        response = await routes._handle_setup_clone(_request("POST", body={"url": self.URL}))
+        assert response.status == 400
+        payload = _json_of(response)
+        assert payload["code"] == "scratch_refused"
+        assert store.SCRATCH_ENV in payload["error"]
+        assert store.read_json(store.config_path(), {}) == {}
 
     async def test_refuses_while_a_run_is_live(self, supervisor: FakeSupervisor) -> None:
         supervisor._status = runner.STATUS_RUNNING
@@ -724,10 +769,24 @@ class TestBranches:
         assert response.status == 409
         assert _json_of(response)["code"] == "no_repo_configured"
 
+    async def test_a_clone_outside_the_scratch_root_is_a_409(
+        self, data_root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A clone an earlier version kept elsewhere is never read: no git runs there."""
+        _config(data_root, clone="/scratch/repo")
+        monkeypatch.setattr(
+            clone_setup,
+            "list_clone_branches",
+            lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("listed anyway")),
+        )
+        response = await routes._handle_branches(_request())
+        assert response.status == 409
+        assert _json_of(response)["code"] == "no_repo_configured"
+
     async def test_a_listing_failure_is_a_502_with_an_empty_list(
         self, data_root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _config(data_root, clone="/scratch/repo")
+        _config(data_root, clone=str(store.scratch_path() / "repo"))
         monkeypatch.setattr(
             clone_setup, "list_clone_branches", lambda _clone, **_kw: ([], "git ls-remote failed")
         )
@@ -740,18 +799,19 @@ class TestBranches:
     async def test_the_branches_are_returned(
         self, data_root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _config(data_root, clone="/scratch/repo")
+        repo = str(store.scratch_path() / "repo")
+        _config(data_root, clone=repo)
         seen: list[str] = []
 
         def _list(clone: Path, *, config: dict) -> tuple[list[str], str]:
-            assert config["clone"] == "/scratch/repo"
+            assert config["clone"] == repo
             seen.append(os.path.realpath(str(clone)))
             return ["origin/main", "origin/dev"], ""
 
         monkeypatch.setattr(clone_setup, "list_clone_branches", _list)
         response = await routes._handle_branches(_request())
         assert _json_of(response)["branches"] == ["origin/main", "origin/dev"]
-        assert seen == [os.path.realpath("/scratch/repo")]
+        assert seen == [os.path.realpath(repo)]
 
 
 # ── pull-request status ──────────────────────────────────────────────────────
@@ -1078,8 +1138,9 @@ class TestFindingDetail:
 
 @pytest.fixture()
 def queued(data_root: Path) -> Path:
-    """A finding with a body and a diff sitting in the PR queue, and a clone configured."""
-    clone = data_root / "clone"
+    """A finding with a body and a diff sitting in the PR queue, and a clone configured
+    where setup makes one: no other is used."""
+    clone = store.scratch_dir() / "clone"
     clone.mkdir(parents=True, exist_ok=True)
     _config(data_root, clone=str(clone), branch="origin/work", githubUser="octo")
     _write(store.pr_queue_dir() / f"{FP}.pr.md", "# speed up f()\n\ndetail\n")
@@ -1152,6 +1213,20 @@ class TestDraftPr:
         _write(store.pr_queue_dir() / f"{FP}.diff", "d\n")
         response = await routes._handle_draft_pr(_request("POST", match_info={"fp": FP}))
         assert response.status == 400
+
+    async def test_a_clone_kept_elsewhere_is_never_drafted_from(
+        self, data_root: Path, draft_stubs: dict[str, Any]
+    ) -> None:
+        """A clone an earlier version kept outside the data folder reads as none: nothing
+        is staged, committed or published from it."""
+        _config(data_root, clone=str(data_root.parent / "earlier"), branch="origin/work")
+        _write(store.pr_queue_dir() / f"{FP}.pr.md", "# t\n")
+        _write(store.pr_queue_dir() / f"{FP}.diff", "d\n")
+        response = await routes._handle_draft_pr(_request("POST", match_info={"fp": FP}))
+        assert response.status == 400
+        assert "no repository configured" in _json_of(response)["error"]
+        assert draft_stubs["git"] == []
+        assert FakeRecipe.instances == []
 
     async def test_a_staging_failure_never_commits(
         self, queued: Path, draft_stubs: dict[str, Any]
@@ -1412,7 +1487,8 @@ class TestWatcherStart:
     ) -> None:
         """The registry's own fallback uses ``get_running_loop()``, and the start body
         runs in a worker thread where there is none — which would refuse the start."""
-        _config(data_root, branch="origin/work", clone="/scratch/repo")
+        repo = str(store.scratch_path() / "repo")
+        _config(data_root, branch="origin/work", clone=repo)
         monkeypatch.setattr(
             progress,
             "read_findings",
@@ -1430,8 +1506,22 @@ class TestWatcherStart:
         assert response.status == 200
         assert registry.loops == [asyncio.get_running_loop()]
         assert registry.started[0]["base_ref"] == "origin/work"
-        assert registry.started[0]["clone"] == "/scratch/repo"
+        assert registry.started[0]["clone"] == repo
         assert _json_of(response)["session"]["status"] == "nudging"
+
+    async def test_a_clone_kept_elsewhere_is_not_handed_to_the_watcher(
+        self, data_root: Path, registry: FakeRegistry, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _config(data_root, branch="origin/work", clone=str(data_root.parent / "earlier"))
+        monkeypatch.setattr(
+            progress,
+            "read_findings",
+            lambda: [{"fp": FP, "pr": "https://github.com/o/r/pull/1", "kind": "bug"}],
+        )
+        monkeypatch.setattr(pr_watchers, "is_watchable_pr", lambda _url: True)
+        response = await routes._handle_watcher_start(_request("POST", match_info={"fp": FP}))
+        assert response.status == 200
+        assert registry.started[0]["clone"] == ""
 
     async def test_a_registry_without_a_snapshot_falls_back_to_the_state(
         self, registry: FakeRegistry, monkeypatch: pytest.MonkeyPatch

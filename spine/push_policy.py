@@ -20,8 +20,9 @@ for a protected branch, but THIS is the authoritative check the driver consults 
 any push — a crafted config that sets ``directCommit: true`` + ``branch:
 "origin/mainline"`` is refused here, in the spine.
 
-It also holds two sandbox helpers the app's spawns share: the credential-env strip and
-the write-protected directories to mask.
+It also holds the sandbox helpers the app's spawns share: the credential-env strip, the
+write-protected directories to mask, and those directories as the gate's test child takes
+them beside the whole data home it hides.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from __future__ import annotations
 from ..backend import _host
 
 import logging
+import os
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -284,7 +286,9 @@ def write_protected_targets() -> tuple[str, ...]:
     child is the TARGET REPOSITORY's pytest or the candidate admission checker, and neither
     has a legitimate reason to read Kiro Crew's own configuration. It is a superset of the 18
     per-file entries ``strict`` already hides there, and measured not to disturb the
-    interpreter.
+    interpreter. The admission checker takes this list as it is; the gate's test child
+    hides the whole data home through the SDK and takes it through
+    :func:`write_protected_targets_beside`.
 
     Each harness's own permission files (``native_allow_stores``) are left out: they are on
     the write tier only to refuse the agent's file-edit tools, and masking their parents
@@ -313,3 +317,80 @@ def write_protected_targets() -> tuple[str, ...]:
     except Exception:  # noqa: BLE001 (masking is defense-in-depth, not the only control)
         logger.debug("could not resolve write-protected paths to mask", exc_info=True)
         return ()
+
+
+#: Where Kiro Crew keeps a data home under ``$HOME`` by default, the two spellings the
+#: sandbox hides with ``hide_data_home`` (``kiro_crew.security.crew_home_prefixes()``;
+#: ``tests/test_gate_data_home_mask.py`` holds them equal).
+CREW_HOME_PREFIXES: tuple[str, ...] = (".kiro/crew", ".kirocrew")
+
+
+def _spellings(path: str) -> tuple[str, ...]:
+    return tuple(
+        dict.fromkeys(os.path.normcase(p) for p in (os.path.abspath(path), os.path.realpath(path)))
+    )
+
+
+def _within(child: str, parent: str) -> bool:
+    """Whether *child* is *parent* or lies inside it; both absolute and normcased."""
+    try:
+        return os.path.commonpath([child, parent]) == parent
+    except ValueError:  # another drive
+        return False
+
+
+def _relation(path: str, homes: tuple[str, ...]) -> str:
+    """``"in"`` a data home (or one itself), ``"holds"`` one, or ``"apart"`` from them all."""
+    mine = _spellings(path)
+    if any(_within(m, h) for m in mine for h in homes):
+        return "in"
+    if any(_within(h, m) for m in mine for h in homes):
+        return "holds"
+    return "apart"
+
+
+def _beside_the_homes(path: str, homes: tuple[str, ...]) -> list[str]:
+    """*path*, or the folders in it that hold no data home, or nothing (see the caller)."""
+    relation = _relation(path, homes)
+    if relation != "holds":
+        return [path] if relation == "apart" else []
+    beside: list[str] = []
+    try:
+        entries = sorted(os.scandir(path), key=lambda entry: entry.name)
+    except OSError:
+        return []
+    for entry in entries:
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                beside.extend(_beside_the_homes(entry.path, homes))
+            elif entry.is_dir() and _relation(entry.path, homes) == "apart":
+                # A link to a folder is hidden by its name, and never followed: what it
+                # reaches is hidden only when it holds no data home.
+                beside.append(entry.path)
+        except OSError:
+            continue
+    return beside
+
+
+def write_protected_targets_beside(data_home: str | os.PathLike[str] | None) -> tuple[str, ...]:
+    """:func:`write_protected_targets` for a child that also hides the whole data home.
+
+    ``hide_data_home`` hides every data home (the live one, *data_home*, and both default
+    spellings under ``$HOME``) and keeps its four governance ceilings readable, and the SDK
+    refuses an extra mask that is, holds or sits in one of those ceilings, because hiding a
+    ceiling would remove it. So a target in a data home is left to that mask, and a target
+    that holds one is replaced by each folder in it that holds none. That case is real:
+    ``~/.kiro`` is the parent of ``~/.kiro/agents`` and ``~/.kiro/hooks``, and of the default
+    data home. Every other folder in it stays hidden, the kiro-cli sessions, identities
+    and steering among them; only files directly in it, and a folder made there after the
+    child starts, are not.
+    """
+    home = Path.home()
+    named = [str(home / prefix) for prefix in CREW_HOME_PREFIXES]
+    if data_home:
+        named.append(os.fspath(data_home))
+    homes = tuple(dict.fromkeys(s for path in named for s in _spellings(path)))
+    beside: list[str] = []
+    for target in write_protected_targets():
+        beside.extend(_beside_the_homes(target, homes))
+    return tuple(dict.fromkeys(beside))

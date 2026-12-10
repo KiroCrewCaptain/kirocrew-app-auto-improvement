@@ -382,22 +382,59 @@ def test_setup_first_sets_the_configured_clone_aside_too(
     rows: list[dict[str, Any]],
     _earlier_clones_already_retired: Path,
 ) -> None:
-    """Setup may be the first reuse decision while the stored configuration still names a
-    clone under an earlier scratch root. Recording the retirement as done without it would
-    let the next run start reuse that clone unread."""
+    """Setup may be the first reuse decision while the stored configuration names a clone
+    the listing of the scratch root does not reach (one level down). Recording the
+    retirement as done without it would let the next run start reuse that clone unread."""
     bare = _seeded_bare(tmp_path)
-    earlier = tmp_path / "earlier" / "o--r"
-    (earlier / ".git").mkdir(parents=True)
+    root = tmp_path / "root"
+    configured = root / "nested" / "x--y"
+    (configured / ".git").mkdir(parents=True)
     _earlier_clones_already_retired.unlink()
 
     with mock.patch.object(clone_setup, "validate_target_url", return_value=(_spec(bare), "")):
         result, err = clone_setup.setup_safe_clone(
-            "https://github.com/o/r", tmp_path / "root", configured=earlier
+            "https://github.com/o/r", root, configured=configured
         )
 
     assert result and not err, err
-    assert not earlier.exists()
-    assert [p.name for p in earlier.parent.glob(".o--r.unsafe-*/o--r")] == ["o--r"]
+    assert not configured.exists()
+    assert [p.name for p in configured.parent.glob(".x--y.unsafe-*/x--y")] == ["x--y"]
+    assert bound_ctx.sealed_record.read()[RETIRED] is True
+
+
+@pytest.mark.parametrize("where", ["an earlier scratch root", "a link out of the scratch root"])
+def test_a_configured_clone_outside_the_scratch_root_is_never_set_aside(
+    tmp_path: Path,
+    where: str,
+    bound_ctx: Any,
+    rows: list[dict[str, Any]],
+    _earlier_clones_already_retired: Path,
+) -> None:
+    """The clones an earlier version kept in its home-directory folder can hold branches
+    nobody pushed, so the one-time retirement never renames, reads or removes one: it reads
+    as no clone, and setup clones afresh inside the scratch root."""
+    bare = _seeded_bare(tmp_path)
+    root = tmp_path / "root"
+    earlier = tmp_path / "earlier" / "o--r"
+    (earlier / ".git").mkdir(parents=True)
+    (earlier / "unpushed.txt").write_text("kept", encoding="utf-8")
+    configured = earlier
+    if where == "a link out of the scratch root":
+        root.mkdir()
+        configured = root / "linked"
+        os.symlink(earlier, configured, target_is_directory=True)
+    _earlier_clones_already_retired.unlink()
+
+    with mock.patch.object(clone_setup, "validate_target_url", return_value=(_spec(bare), "")):
+        result, err = clone_setup.setup_safe_clone(
+            "https://github.com/o/r", root, configured=configured
+        )
+
+    assert result and not err, err
+    assert Path(result["clone"]).parent == root
+    assert (earlier / "unpushed.txt").read_text(encoding="utf-8") == "kept"
+    assert (earlier / ".git").is_dir()
+    assert list(earlier.parent.glob(".o--r.unsafe-*")) == []
     assert bound_ctx.sealed_record.read()[RETIRED] is True
 
 
@@ -438,19 +475,16 @@ def test_a_retirement_whose_record_cannot_be_written_runs_again(
     assert bound_ctx.sealed_record.read() is None, "the retirement was recorded as done"
 
 
-@pytest.mark.parametrize("where", ["in the scratch root", "under an earlier scratch root"])
 def test_a_run_start_sets_earlier_clones_aside_before_it_reads_the_clone(
     tmp_path: Path,
-    where: str,
     monkeypatch: pytest.MonkeyPatch,
     rows: list[dict[str, Any]],
     _earlier_clones_already_retired: Path,
 ) -> None:
-    """A run reuses the configured clone, so it is a reuse decision too, wherever the
-    scratch root was when the clone was made. The clone set aside then fails the metadata
-    check, which tells the person to set it up again."""
+    """A run reuses the configured clone, so it is a reuse decision too. The clone set
+    aside then fails the metadata check, which tells the person to set it up again."""
     monkeypatch.setattr(deps, "gate_pytest_problem", lambda: "")
-    root = store.scratch_path() if where == "in the scratch root" else tmp_path / "earlier"
+    root = store.scratch_path()
     clone = root / "o--r"
     (clone / ".git").mkdir(parents=True)
     _earlier_clones_already_retired.unlink()
@@ -465,6 +499,47 @@ def test_a_run_start_sets_earlier_clones_aside_before_it_reads_the_clone(
 
     assert not clone.exists()
     assert [p.name for p in root.glob(".o--r.unsafe-*/o--r")] == ["o--r"]
+
+
+@pytest.mark.parametrize("entry", ["run start", "calibration"])
+def test_a_clone_an_earlier_version_kept_elsewhere_is_refused_and_left_as_it_is(
+    tmp_path: Path,
+    entry: str,
+    monkeypatch: pytest.MonkeyPatch,
+    rows: list[dict[str, Any]],
+    _earlier_clones_already_retired: Path,
+) -> None:
+    """Run start and calibration refuse a recorded clone outside the scratch root before
+    anything reads, retires or marks it: no rename, no marker, no git."""
+    monkeypatch.setattr(deps, "gate_pytest_problem", lambda: "")
+    earlier = tmp_path / ".autoimprove-scratch" / "o--r"
+    (earlier / ".git").mkdir(parents=True)
+    (earlier / "unpushed.txt").write_text("kept", encoding="utf-8")
+    _earlier_clones_already_retired.unlink()
+    touched: list[str] = []
+    monkeypatch.setattr(
+        clone_setup, "checkout_branch", lambda *_a, **_k: touched.append("checkout") or (True, "")
+    )
+    monkeypatch.setattr(
+        clone_setup, "_retire_unsafe_clone", lambda *_a: touched.append("retire") or None
+    )
+    config = {"clone": str(earlier), "branch": "main"}
+
+    if entry == "run start":
+        with pytest.raises(PermissionError, match="outside this app's data folder"):
+            runner.RunSupervisor()._build_driver_locked(config, lambda _c: None, None, None)
+    else:
+        sup = runner.RunSupervisor()
+        sup._calibrate_loop(config)
+        assert "refusing to calibrate: the repository copy is outside" in str(
+            sup.status()["error"]
+        )
+
+    assert touched == []
+    assert (earlier / "unpushed.txt").read_text(encoding="utf-8") == "kept"
+    assert list(earlier.parent.glob(".o--r.unsafe-*")) == []
+    assert _key(earlier) not in ((clone_setup._read_record() or {}).get(MARKERS) or {})
+    assert rows == []
 
 
 def test_a_run_start_without_a_readable_record_is_refused(

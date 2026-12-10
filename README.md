@@ -144,8 +144,13 @@ when Kiro Crew cannot start the app's sandbox.
 - **Where your data lives:** `~/.kiro/crew/apps/auto-improvement/data/` (or under
   `$KIROCREW_HOME` if you set it): the connected repository, the ruler, the
   findings, the queued changes and the links to your chats, one set per repository
-  and branch. The copies of your repository and the trial changes live in
-  `~/.autoimprove-scratch/` (or the folder `AUTO_IMPROVEMENT_SCRATCH` names).
+  and branch. The copies of your repository and the trial changes live in the
+  `scratch` folder inside it, or in the folder `AUTO_IMPROVEMENT_SCRATCH` names,
+  which must be inside the data folder (anything else is refused). Versions before
+  this one kept the copies in `~/.autoimprove-scratch/`. That folder is no longer
+  used and is left as it is, since it may hold changes you never pushed; delete it
+  yourself once you no longer need it. The app makes a fresh copy the next time you
+  connect.
 - **What leaves your computer:** the repository is copied from GitHub or GitLab,
   and the draft pull or merge requests, their status and their checks go to and
   from it through your signed-in `gh` or `glab`. The helpers' and chats' messages go to the AI model Kiro
@@ -154,8 +159,9 @@ when Kiro Crew cannot start the app's sandbox.
 - **Turn it off:** **Apps → Library**, open the **⋯** menu on Auto-Improvement,
   choose **Disable**. A run in progress is stopped. Your data is kept.
 - **Remove it:** the same menu, **Uninstall**. **Keep app data** is ticked by
-  default; untick it to delete the data too. The copies in the scratch folder and
-  the two helpers under **Bots** stay until you delete them.
+  default; untick it to delete the data too, which deletes the copies of your
+  repository and the trial changes with it. The two helpers under **Bots** stay
+  until you delete them.
 
 ## Troubleshooting / FAQ
 
@@ -233,13 +239,13 @@ The pictures and the recording come from a real, isolated Kiro Crew gateway
 driven by [`capture/`](capture/README.md). After any change to what the app shows:
 
 ```bash
-AUTO_IMPROVEMENT_SCRATCH=$(mktemp -d) python capture/capture.py --kirocrew /path/to/KiroCrew
+python capture/capture.py --kirocrew /path/to/KiroCrew
 python capture/check_readme.py
 ```
 
-`AUTO_IMPROVEMENT_SCRATCH` keeps the capture's repository copy out of your own
-scratch folder. Then look at every image and at a few frames of the video before
-committing (see [CHECKLIST.md](CHECKLIST.md)).
+The capture's repository copy lands in its own temporary Kiro Crew home, never in
+yours. Then look at every image and at a few frames of the video before committing
+(see [CHECKLIST.md](CHECKLIST.md)).
 
 ## License
 

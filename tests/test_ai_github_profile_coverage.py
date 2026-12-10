@@ -35,6 +35,7 @@ from auto_improvement.backend import clone_setup
 from auto_improvement.backend import profile_normalize as PN
 from auto_improvement.backend import store
 from auto_improvement.profiles.github_repo import profile as gh
+from auto_improvement.spine import push_policy
 from auto_improvement.spine.contracts import TRACK_BUG, TRACK_PERF
 
 # ── scaffolding ──────────────────────────────────────────────────────────────
@@ -168,7 +169,7 @@ def test_write_protected_targets_masks_existing_parent_dirs(tmp_path, monkeypatc
     fake_home = tmp_path / "h"
     (fake_home / ".kiro" / "crew").mkdir(parents=True)
     (fake_home / ".kiro" / "workspace-roots").touch()
-    monkeypatch.setattr(gh.Path, "home", staticmethod(lambda: fake_home))
+    monkeypatch.setattr(push_policy.Path, "home", staticmethod(lambda: fake_home))
     monkeypatch.setattr(
         security,
         "write_protected_home_paths",
@@ -183,7 +184,7 @@ def test_write_protected_targets_masks_existing_parent_dirs(tmp_path, monkeypatc
     monkeypatch.setattr(
         paths_lists, "_KIRO_PERMISSION_RULE_LEAVES", (".kiro/workspace-roots",), raising=False
     )
-    out = gh.write_protected_targets()
+    out = push_policy.write_protected_targets()
     assert str(fake_home / ".kiro") not in out
     assert out == (str(fake_home / ".kiro" / "crew"),)
 
@@ -192,14 +193,14 @@ def test_a_gateway_without_permission_rule_leaves_still_masks(tmp_path, monkeypa
     """A gateway with no such list leaves nothing of its own out, and the mask holds."""
     fake_home = tmp_path / "h"
     (fake_home / ".kiro" / "crew").mkdir(parents=True)
-    monkeypatch.setattr(gh.Path, "home", staticmethod(lambda: fake_home))
+    monkeypatch.setattr(push_policy.Path, "home", staticmethod(lambda: fake_home))
     monkeypatch.setattr(
         security,
         "write_protected_home_paths",
         lambda: (".kiro/crew/config.json", ".absent/dir/file.json"),
     )
     monkeypatch.delattr(paths_lists, "_KIRO_PERMISSION_RULE_LEAVES", raising=False)
-    assert gh.write_protected_targets() == (str(fake_home / ".kiro" / "crew"),)
+    assert push_policy.write_protected_targets() == (str(fake_home / ".kiro" / "crew"),)
 
 
 def test_write_protected_targets_fails_soft(monkeypatch):
@@ -209,7 +210,7 @@ def test_write_protected_targets_fails_soft(monkeypatch):
         raise RuntimeError("no platform list")
 
     monkeypatch.setattr(security, "write_protected_home_paths", _boom)
-    assert gh.write_protected_targets() == ()
+    assert push_policy.write_protected_targets() == ()
 
 
 # ── _measure_env ─────────────────────────────────────────────────────────────

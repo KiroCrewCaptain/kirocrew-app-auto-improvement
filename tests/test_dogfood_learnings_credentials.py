@@ -132,8 +132,11 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
     protection was inert for exactly the code that most needs it: the target repository's
     pytest, including a candidate's agent-authored conftest.
 
-    `_run` now bind-mounts an empty dir over the PARENT of each write-protected path.
-    Raised by the GPT review of this branch.
+    The candidate checker bind-mounts an empty dir over the PARENT of each write-protected
+    path (`push_policy.write_protected_targets`). The gate's `_run` hides the whole data home
+    (`hide_data_home`) and the same parents outside it, a folder that holds a data home
+    replaced by the folders in it (`write_protected_targets_beside`). Raised by the GPT
+    review of this branch.
     """
 
     def test_the_masked_targets_are_directories_that_exist(self) -> None:
@@ -141,7 +144,7 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
         `os.path.isdir(target)`, and files are masked through a separate list that
         `sandboxed_spawn_argv` does not expose. Passing files is why the first attempt at
         this fix changed nothing."""
-        from auto_improvement.profiles.github_repo import profile as P
+        from auto_improvement.spine import push_policy as P
 
         targets = P.write_protected_targets()
         for t in targets:
@@ -150,7 +153,7 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
     def test_it_covers_every_write_protected_path(self) -> None:
         """Derived from the platform list, so a newly-protected path cannot drift uncovered."""
         from kiro_crew.agent_sdk.native_allow_stores import home_leaves
-        from auto_improvement.profiles.github_repo import profile as P
+        from auto_improvement.spine import push_policy as P
         from kiro_crew.security import write_protected_home_paths
 
         masked = {Path(t) for t in P.write_protected_targets()}
@@ -166,7 +169,7 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
         tools only; masking their parents would hide ``~/.claude`` and its siblings from
         the target repo's pytest, reads included."""
         from kiro_crew.agent_sdk.native_allow_stores import home_leaves
-        from auto_improvement.profiles.github_repo import profile as P
+        from auto_improvement.spine import push_policy as P
 
         monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
         native_parents = {tmp_path / Path(rel).parent for rel in home_leaves()}
@@ -192,20 +195,71 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
             assert is_sensitive_write_path(str(tmp_path.joinpath(*Path(rel).parts))), rel
 
     def test_the_run_helper_passes_the_mask_to_the_sandbox(self) -> None:
-        """Structural: resolving the targets is useless unless `_run` actually passes them."""
+        """Structural: resolving the mask is useless unless each spawn actually passes it.
+
+        The gate hides the whole data home and opens nothing but its working directory; the
+        candidate checker masks the write-protected parents."""
         import inspect
 
-        from auto_improvement.profiles.github_repo import profile as P
+        from auto_improvement.profiles.github_repo import profile as G
+        from auto_improvement.spine import candidate_admission as A
 
-        src = inspect.getsource(P._run)
+        src = inspect.getsource(G._run)
         assert (
-            "extra_hidden_dirs=write_protected_targets()" in src
-        ), "the sandbox spawn does not mask Kiro Crew's write-protected paths"
+            "hide_data_home=_host.bound() or True" in src
+        ), "the gate's sandbox spawn does not hide the data home"
+        assert "extra_visible_dirs" not in src, "the gate re-opens a path in the sandbox"
+        assert (
+            "extra_hidden_dirs=write_protected_targets()" in inspect.getsource(A)
+        ), "the candidate checker does not mask Kiro Crew's write-protected paths"
+
+    def test_the_gate_hides_every_write_protected_path(self, tmp_path, monkeypatch) -> None:
+        """Behavioural: every write-protected path whose parent the candidate checker masks is
+        hidden from the gate too, in a data home (`hide_data_home`) or in a folder
+        `write_protected_targets_beside` names, and no such folder touches a ceiling."""
+        from kiro_crew.agent_sdk.native_allow_stores import home_leaves
+        from kiro_crew.apps.backend_sdk import data_home_mask, spawn
+        from kiro_crew.config.paths import config_dir
+        from kiro_crew.security import write_protected_home_paths
+        from kiro_crew.security.paths_lists import _KIRO_PERMISSION_RULE_LEAVES
+
+        from auto_improvement.spine import push_policy as P
+
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+        rows = [
+            rel
+            for rel in write_protected_home_paths()
+            if rel not in set(home_leaves()) | set(_KIRO_PERMISSION_RULE_LEAVES)
+        ]
+        for rel in rows:
+            path = tmp_path / rel
+            # A folder row is made as one, so the folder that holds the data home has it in.
+            (path if not Path(rel).suffix else path.parent).mkdir(parents=True, exist_ok=True)
+        beside = P.write_protected_targets_beside(config_dir())
+        assert beside, "no write-protected folder to compare against"
+        roots = [*data_home_mask.data_home_roots()[0], *beside]
+
+        def _hidden(path: Path) -> bool:
+            real = os.path.normcase(os.path.realpath(path))
+            for root in roots:
+                spelled = os.path.normcase(os.path.realpath(root))
+                if os.path.commonpath([real, spelled]) == spelled:
+                    return True
+            return False
+
+        uncovered = [
+            rel
+            for rel in rows
+            if not (_hidden((tmp_path / rel).parent) or _hidden(tmp_path / rel))
+        ]
+        assert not uncovered, uncovered
+        touching = [path for path in beside if spawn._ceiling_overlap(path) is not None]
+        assert not touching, f"the SDK refuses to hide these: {touching}"
 
     def test_a_broken_helper_still_runs_the_suite(self, monkeypatch) -> None:
         """Fail-soft: masking is defense-in-depth. Refusing to run any test would be worse."""
         import kiro_crew.security as security_mod
-        from auto_improvement.profiles.github_repo import profile as P
+        from auto_improvement.spine import push_policy as P
 
         def _boom():
             raise RuntimeError("unavailable")

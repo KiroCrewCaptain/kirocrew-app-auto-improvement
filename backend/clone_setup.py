@@ -39,6 +39,7 @@ from ..profiles.gitlab_repo.glab_cli import GITLAB_SAAS_HOSTS as _GITLAB_SAAS_HO
 from ..profiles.gitlab_repo.glab_cli import glab_prefers_ssh as _glab_prefers_ssh
 from ..profiles.gitlab_repo.glab_cli import host_pinned_env as _glab_host_pinned_env
 from ..spine.git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
+from . import store
 
 reap_stale_tmp_packs = _host.need_sdk("reap_stale_tmp_packs")
 redact_via_context = _host.need("platform.context", "redact_via_context")
@@ -752,12 +753,16 @@ def _may_be_a_clone(entry: Path) -> bool:
 
 
 def _legacy_clones(scratch_root: Path, configured: Path | None) -> list[Path]:
-    """Every clone directly under *scratch_root*, then *configured* (:func:`_may_be_a_clone`)."""
+    """Every clone directly under *scratch_root*, then *configured* (:func:`_may_be_a_clone`).
+
+    *configured* only when it lies strictly inside *scratch_root*, by name and resolved: a
+    clone an earlier version kept in another folder is never set aside, read or removed.
+    """
     try:
         entries = list(scratch_root.iterdir())
     except FileNotFoundError:
         entries = []
-    if configured is not None:
+    if configured is not None and store.lies_in_scratch(configured, scratch_root):
         entries.append(configured)
     return [entry for entry in entries if _may_be_a_clone(entry)]
 
@@ -767,8 +772,8 @@ def retire_legacy_clones(scratch_root: Path, configured: Path | None = None) -> 
 
     ``""`` once that is done, now or on an earlier call; otherwise why no clone may be
     reused yet. Every reuse decision calls this first: clone setup, run start and
-    calibration, each with the configured clone as *configured*, which an earlier scratch
-    root may have put outside this one.
+    calibration, each with the configured clone as *configured*. Each refuses or skips a
+    configured clone outside *scratch_root* first, and one that reaches here is ignored.
 
     An earlier version kept its markers in a data-home folder of Kiro Crew's own, which
     an app outside Kiro Crew does not read. A clone that folder refused could otherwise
@@ -1533,7 +1538,7 @@ def configured_base(config: dict, *, timeout_s: int = 30) -> str:
     branch = str(config.get("branch") or "").strip()
     if branch:
         return branch
-    clone_dir = str(config.get("clone") or "").strip()
+    clone_dir = store.recorded_clone(config)
     if not clone_dir or not (Path(clone_dir) / ".git").is_dir():
         return FALLBACK_BASE
     clone = Path(clone_dir)

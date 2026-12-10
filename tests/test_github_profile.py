@@ -782,25 +782,31 @@ class TestGateRunsInStrictSandboxMode:
     where user namespaces are unavailable.
     """
 
-    def test_the_gate_requests_strict_mode(self, monkeypatch, tmp_path) -> None:
+    def test_the_gate_requests_strict_mode(self, monkeypatch, tmp_path, bound_ctx) -> None:
         from auto_improvement.profiles.github_repo import profile as prof
+        from auto_improvement.spine.push_policy import write_protected_targets_beside
 
         seen: dict = {}
 
-        def _fake(argv, mode="standard", **kw):
+        def _fake(argv, *, mode="standard", **kw):
             seen["mode"] = mode
             seen["kw"] = kw
-            return list(argv), {}, None
+            return None
 
-        # Patch the name where it is BOUND, not where it is defined: `profile.py` imports
-        # `sandboxed_spawn_argv` at module scope, so patching `kiro_crew.sandbox` leaves the
-        # already-bound reference — and the REAL sandbox — in place, and this test then
-        # asserts nothing while still passing. (It did exactly that when the import was
-        # function-local and was later hoisted.)
-        monkeypatch.setattr(gp, "sandboxed_spawn_argv", _fake)
-        monkeypatch.setattr(prof, "run_limited", lambda *a, **k: None)
+        # Patch the name where it is BOUND, not where it is defined: `profile.py` binds
+        # `run_sandboxed` at module scope, so patching the SDK leaves the already-bound
+        # reference, and the REAL sandbox, in place, and this test then asserts nothing
+        # while still passing.
+        monkeypatch.setattr(prof, "run_sandboxed", _fake)
         prof._run(["/bin/true"], cwd=tmp_path, timeout=5)
 
         assert seen["mode"] == "strict", "agent-authored tests must not see credential dirs"
-        # The worktree must stay visible or there is nothing to test.
-        assert str(tmp_path.resolve()) in seen["kw"]["extra_visible_dirs"]
+        # The worktree is the child's working directory, which the SDK keeps open.
+        assert seen["kw"]["cwd"] == str(tmp_path.resolve())
+        # The whole data home is hidden, judged for this app by the context it runs under,
+        # and so are the write-protected folders beside it.
+        assert seen["kw"]["hide_data_home"] is bound_ctx
+        assert seen["kw"]["extra_hidden_dirs"] == write_protected_targets_beside(
+            bound_ctx.data_home
+        )
+        assert "extra_visible_dirs" not in seen["kw"]

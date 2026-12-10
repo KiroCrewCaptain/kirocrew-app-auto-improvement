@@ -397,7 +397,7 @@ def _sweepable_clone(config: dict[str, Any]) -> Path | None:
     may still be alive, because a run that is still stopping owns its worktrees. Called
     before this run's own thread and in-flight record exist.
     """
-    recorded = str(config.get("clone") or "").strip()
+    recorded = store.recorded_clone(config)
     if not recorded:
         return None
     clone = Path(recorded).resolve()
@@ -833,10 +833,17 @@ class RunSupervisor:
         # test.
         clone_dir = str(config.get("clone") or "").strip()
         if clone_dir:
+            # Only a clone inside the scratch root is ever used: one an earlier version kept
+            # in its home-directory folder is refused before anything reads, retires or marks
+            # it, and the person connects again. A refused scratch root raises its own
+            # message (`ScratchRootRefused`, a ValueError: 409).
+            scratch_root = store.scratch_path()
+            if not store.recorded_clone(config, scratch_root):
+                raise PermissionError(f"refusing to start: {store.CLONE_OUTSIDE_SCRATCH}")
             # A run reuses the configured clone, so the clones an earlier version made are
             # set aside once before anything reads it (`retire_legacy_clones`). A clone set
             # aside then fails the metadata check below, and the person connects again.
-            refusal = clone_setup.retire_legacy_clones(store.scratch_path(), Path(clone_dir))
+            refusal = clone_setup.retire_legacy_clones(scratch_root, Path(clone_dir))
             if refusal:
                 raise PermissionError(f"refusing to start: {refusal}")
             # A clone a failed rollback left in place carries the refused commit, and every
@@ -926,8 +933,8 @@ class RunSupervisor:
             archive_root=store.results_dir(),
             ledger_path=store.ledger_path(),
             pr_queue_dir=store.pr_queue_dir(),
-            # Worktrees are disposable and can be large — scratch, never the data dir
-            # (which the do-not-pollute snapshot watches).
+            # Worktrees are disposable and can be large: they go in the scratch folder,
+            # which the do-not-pollute snapshot skips with the rest of the data dir.
             worktree_root=scratch / "worktrees",
             caps=caps,
             on_progress=self._on_progress,
@@ -1176,10 +1183,14 @@ class RunSupervisor:
                 # operator can inspect and re-run, rather than starting an edit loop.
                 clone_dir = str(config.get("clone") or "").strip()
                 if clone_dir:
-                    # Calibration reuses the configured clone too (see `_build_driver_locked`).
-                    refusal = clone_setup.retire_legacy_clones(
-                        store_mod.scratch_path(), Path(clone_dir)
-                    )
+                    # Calibration reuses the configured clone too (see `_build_driver_locked`),
+                    # and only one inside the scratch root.
+                    scratch_root = store_mod.scratch_path()
+                    if not store_mod.recorded_clone(config, scratch_root):
+                        raise RuntimeError(
+                            f"refusing to calibrate: {store_mod.CLONE_OUTSIDE_SCRATCH}"
+                        )
+                    refusal = clone_setup.retire_legacy_clones(scratch_root, Path(clone_dir))
                     if refusal:
                         raise RuntimeError(f"refusing to calibrate: {refusal}")
                     if clone_setup._clone_is_quarantined(Path(clone_dir)):
@@ -1213,7 +1224,7 @@ class RunSupervisor:
                     profile.ruler.stop_check = self._stop_check  # type: ignore[attr-defined]
                 except Exception:  # noqa: BLE001 — a frozen/slotted ruler just runs to completion
                     pass
-                clone = Path(str(config.get("clone") or ""))
+                clone = Path(clone_dir)
                 reps = _pos_int(config.get("calibrationReps"), 5)
 
                 # Between-phase cancellation. `baseline_samples` and `measure_canary`

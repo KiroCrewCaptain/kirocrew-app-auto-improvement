@@ -467,6 +467,8 @@ def isolated_gateway(
     env = dict(os.environ)
     env["PYTHONPATH"] = str(src) + os.pathsep + env.get("PYTHONPATH", "")
     env.pop("KIROCREW_HOME", None)  # the harness sets its own; never inherit a live one
+    # The app refuses an override outside the harness's data folder, so never inherit one.
+    env.pop("AUTO_IMPROVEMENT_SCRATCH", None)
     env["PYTHONUNBUFFERED"] = "1"
     kind = "live model through your kiro-cli" if live_backend else "stub ACP backend"
     log(f"booting an isolated gateway from {kirocrew} (fixture {fixture!r}, {kind})")
