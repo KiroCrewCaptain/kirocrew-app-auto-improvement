@@ -17,6 +17,7 @@ import pytest
 
 from kiro_crew.testing.ids import UNALLOCATABLE_PID
 
+from driver_family import patch_family
 from auto_improvement.spine import candidate_admission as A
 from auto_improvement.spine import driver as D
 from auto_improvement.spine import ledger as L
@@ -160,7 +161,7 @@ def _driver(tmp_path: Path, monkeypatch, mode: str | None) -> tuple[D.Driver, Pr
     monkeypatch.setattr(driver, "_reset_provisional", Mock(return_value=True))
     monkeypatch.setattr(driver, "_commit_winner_provisional", Mock(side_effect=ReachedCommit))
     monkeypatch.setattr(driver, "_commit_bug_winner_provisional", Mock(side_effect=ReachedCommit))
-    monkeypatch.setattr(D, "_git", Mock(return_value=SimpleNamespace(stdout="b" * 40)))
+    patch_family(monkeypatch, "_git", Mock(return_value=SimpleNamespace(stdout="b" * 40)))
     winner = Proposal("c1", Candidate("perf", "mod::fn"), tmp_path, "b", "d", "diff")
     return driver, winner
 

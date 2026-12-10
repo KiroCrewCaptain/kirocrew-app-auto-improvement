@@ -21,6 +21,7 @@ from auto_improvement.backend import clone_setup
 from auto_improvement.tests.dogfood_learnings_helpers import (  # noqa: F401
     _cwd_is_the_scratch_dir,
 )
+from auto_improvement.tests.driver_family import patch_family
 from auto_improvement.tests.synthetic_credentials_helpers import synth
 
 #: A GitLab personal access token in its published form (``glpat-`` and 20 characters).
@@ -301,7 +302,7 @@ class TestProvisionalCommitFailsClosed:
                 return subprocess.CompletedProcess(args, 1, "", "simulated commit rejection")
             return real_git(args, cwd, **kwargs)
 
-        monkeypatch.setattr(drv_mod, "_git", _git_fail_commit)
+        patch_family(monkeypatch, "_git", _git_fail_commit)
 
         ok = drv._commit_winner_provisional(winner)
         assert ok is False, "a rejected commit reported success"
@@ -367,7 +368,7 @@ class TestProvisionalCommitFailsClosed:
                 return subprocess.CompletedProcess(args, 1, "", "simulated commit rejection")
             return real_git(args, cwd, **kwargs)
 
-        monkeypatch.setattr(drv_mod, "_git", _git_fail_commit)
+        patch_family(monkeypatch, "_git", _git_fail_commit)
 
         assert drv._commit_winner_provisional(winner) is False
 

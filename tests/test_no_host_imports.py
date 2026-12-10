@@ -44,11 +44,9 @@ _HOST_NAME = re.compile(r"kiro_crew(\.[A-Za-z_]*)*")
 _RESOLVER_MODULE = re.compile(r"(?:.*\.)?_host")
 
 #: The modules whose ``import_module`` is handed a computed name: the resolver, whose
-#: names the allowlist below bounds; the stdio MCP launcher, which loads this app's own
-#: package; and the driver facade, which loads its owners by a name built from its own
-#: ``__package__`` (``test_the_facades_import_only_their_own_owners``). A computed
-#: import anywhere else fails the scan.
-_COMPUTED_IMPORTS = frozenset({"backend/_host.py", "backend/mcp_launch.py", "spine/driver.py"})
+#: names the allowlist below bounds, and the stdio MCP launcher, which loads this app's own
+#: package. A computed import anywhere else fails the scan.
+_COMPUTED_IMPORTS = frozenset({"backend/_host.py", "backend/mcp_launch.py"})
 
 #: Resolver calls handed ``(module, name)``: a private ``kiro_crew.<module>.<name>``.
 _NAME_BINDERS = frozenset({"need", "require", "fallback"})
@@ -65,7 +63,6 @@ _BINDERS = _NAME_BINDERS | _MODULE_BINDERS | _SDK_BINDERS
 #: leaves this list in the same change; a name is never added here.
 HOST_NAME_ALLOWLIST = frozenset(
     {
-        "_facade_mirror.",
         "agent_sdk.native_allow_stores.home_leaves",
         "apps.manager.app_data_dir",
         "dashboard.handlers.source_providers",
@@ -101,7 +98,7 @@ HOST_NAME_ALLOWLIST = frozenset(
 
 #: The size :data:`HOST_NAME_ALLOWLIST` has shrunk to (107 when it was frozen). It never
 #: goes up: a change that takes names off the list lowers it to the new size.
-_ALLOWLIST_CEILING = 31
+_ALLOWLIST_CEILING = 30
 
 #: A read of the gateway's dashboard state or its aiohttp Application, in code.
 _STATE_READS = re.compile(
@@ -421,23 +418,6 @@ class TestNoHostImports(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             with self.subTest(module=_rel(path)):
                 self.assertNotIn("apps.builtins", text)
-
-    def test_the_facades_import_only_their_own_owners(self) -> None:
-        """``driver`` imports its owner modules by a name built from its own
-        ``__package__``, never by a literal, so no host module can be named."""
-        for rel in ("spine/driver.py",):
-            tree = ast.parse((APP_ROOT / rel).read_text(encoding="utf-8"))
-            owners = next(
-                node.value
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == "_OWNERS" for t in node.targets)
-            )
-            with self.subTest(module=rel):
-                self.assertIsInstance(owners, ast.Tuple)
-                for element in owners.elts:
-                    self.assertIsInstance(element, ast.JoinedStr)
-                    self.assertIn("__package__", ast.unparse(element))
 
     def test_the_scan_sees_each_import_form(self) -> None:
         """The detector itself: every spelling it must catch is caught."""

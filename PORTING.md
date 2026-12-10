@@ -264,12 +264,12 @@ else, from an SDK at `REQUIRED_SDK_LEVEL` or later. `_host.seam(name, level=)` r
 the App Kit level that published it, and `_host.SDK_NAMES` lists the SDK names the app
 takes. `tests/test_no_host_imports.py` holds the reach to what it is today and lets it
 only shrink: every private name handed to `_host` is on a frozen allowlist (107 names
-when it landed, 31 now), and a change that stops using one removes it from the list. The reads of the dashboard state and `ctx.http_app` are pinned the same way, and
+when it landed, 30 now), and a change that stops using one removes it from the list. The reads of the dashboard state and `ctx.http_app` are pinned the same way, and
 none is left: the member session runtime the crew runner borrowed went with it.
 
 | Kiro Crew module | Names | Built-in call sites | What it does for the app | Without it | Seam Kiro Crew needs |
 |---|---|---|---|---|---|
-| `kiro_crew` | `_facade_mirror`, `platform_compat` | `profiles/github_repo/profile.py:83` `spine/driver.py:44` | `_facade_mirror` keeps the `spine.driver` facade's patch seams whole; `platform_compat` (`env_key_allowed`, the measurement environment's allowlist match) | `driver` refuses to load (an import-time stand-in that refuses); no measurement environment (refused) | `platform_compat` is the module App Kit already names for platform decisions (`docs/app-kit/manifest-reference.md`); the facade mirror is a pure helper an SDK could export |
+| `kiro_crew` | `platform_compat` | `profiles/github_repo/profile.py:83` | `platform_compat` (`env_key_allowed`, the measurement environment's allowlist match) | no measurement environment (refused) | `platform_compat` is the module App Kit already names for platform decisions (`docs/app-kit/manifest-reference.md`) |
 | `kiro_crew.agent_sdk.native_allow_stores` | `home_leaves` | `spine/push_policy.py:300` | each harness's own permission files, which the write-protected mask of the measurement and admission-check children leaves out | no measurement (refused) | a sensitive-path predicate on the context |
 | `kiro_crew.apps` | `teardown` | `backend/routes.py:26` | `teardown.register_app_disable_hook` | not used: `on_shutdown` replaces it | none |
 | `kiro_crew.apps.manager` | `app_data_dir` | `backend/store.py:31` | `app_data_dir` (only for the stdio MCP server, which has no context). The run-start admission that disable races goes through `ctx.lifecycle.admit` alone: the fallback to `app_lifecycle_lock` and `is_app_enabled` for a gateway below App Kit level 2 is gone, since the app requires a far later level | the MCP server has no data root (its tools refuse); without `ctx.lifecycle` a run start is refused (reported through `ctx.health`) | the data directory as an environment variable for an app's own child processes; the lifecycle read is `ctx.lifecycle` (#32648) |

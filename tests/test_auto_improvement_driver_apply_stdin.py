@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from auto_improvement.spine import driver as drv
+from driver_family import patch_family
 from auto_improvement.spine import driver_commit
 
 DIFF = "--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n line1\n-line2\n+line2 changed\n line3\n"
@@ -52,9 +52,9 @@ def test_apply_stdin_is_the_diffs_exact_bytes(tmp_path, monkeypatch, stage):
     def git_succeeds(args, *_rest, **_kwargs):
         return subprocess.CompletedProcess(args, 0, "", "")
 
-    # Patched through the driver facade, which mirrors both names onto driver_commit.
-    monkeypatch.setattr(drv, "_git", git_succeeds)
-    monkeypatch.setattr(drv, "subprocess", SimpleNamespace(run=fake_run))
+    # Patched on every module of the driver's family that binds them, driver_commit included.
+    patch_family(monkeypatch, "_git", git_succeeds)
+    patch_family(monkeypatch, "subprocess", SimpleNamespace(run=fake_run))
 
     getattr(driver_commit, stage)(_driver(tmp_path), SimpleNamespace(diff=DIFF))
 
