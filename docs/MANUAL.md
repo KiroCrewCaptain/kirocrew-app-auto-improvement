@@ -46,8 +46,14 @@ Each turn runs on the agent spec Kiro Crew registered from the app; an agent Kir
 cannot tell is the app's own is refused by name.
 
 Earlier versions gave the Scout's and the Engineer's work to two Crew Members,
-**auto-improvement-scout** and **auto-improvement-engineer**. Those Bots have nothing
-left to do: the app no longer runs them.
+**auto-improvement-scout** and **auto-improvement-engineer**, recorded in
+`apps/auto-improvement/data/crew.json`. Those Bots have nothing left to do. At each start
+the app deletes the ones that file records through Kiro Crew's own delete, which removes
+their threads, worktrees and private template copy and keeps their memory store, then
+deletes the file. A Bot Kiro Crew says is not the app's to delete (renamed, re-made, or
+never the app's) is left alone and dropped from the file. One that cannot be deleted yet
+(the app's members permission not approved, or the Bot set as your default agent) stays in
+the file and is tried again at the next start. No other Bot is touched.
 
 Unattended runs retain the app's credential-isolation prerequisite.
 The gateway's effective sandbox must be `strict`, selected through the

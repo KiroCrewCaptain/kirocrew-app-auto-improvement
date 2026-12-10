@@ -114,7 +114,8 @@ to improve** and choose **Connect**. When the copy is ready the card says **Work
 &lt;your-name/your-project&gt;** with a **push disabled** badge. The Scout and the
 Engineer run as the app's own agent turns, so they are not listed under **Bots**.
 If an earlier version added **auto-improvement-scout** and
-**auto-improvement-engineer** there, the app no longer uses them.
+**auto-improvement-engineer** there, the app deletes those two the next time it
+starts; their memory is kept.
 
 ## How to use it
 
