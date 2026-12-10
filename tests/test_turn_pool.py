@@ -230,6 +230,27 @@ def test_any_other_refusal_is_reported_as_the_gateway_gave_it(
     assert result.ok is False and result.error == refused
 
 
+def test_an_agent_the_gateway_cannot_tell_is_the_apps_names_the_old_copy(
+    gateway_loop: asyncio.AbstractEventLoop, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The gateway's own words for an unresolvable agent, and the likely cause after an
+    upgrade: a bare copy an earlier watcher wrote beside the app's registered spec."""
+    from kiro_crew.apps.agent_turn_sdk import _not_own_denial
+
+    denial = _not_own_denial("auto-improvement", "nobody-declares-this-agent")
+    assert denial and turn_pool._NOT_OWN_REFUSAL in denial
+
+    async def answer(kwargs: dict) -> Any:
+        from kiro_crew.apps.agent_turn_sdk import AgentTurnRefused
+
+        raise AgentTurnRefused(f"agent turn for app 'auto-improvement' refused: {denial}")
+
+    _use(monkeypatch, _Turns(answer))
+    result = _runner(gateway_loop).run("x", cwd=str(tmp_path))
+    assert result.ok is False
+    assert denial in result.error and result.error.endswith(turn_pool.LEGACY_COPY_HINT)
+
+
 def test_a_stop_cancels_the_task_and_reads_as_stopped(
     gateway_loop: asyncio.AbstractEventLoop, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

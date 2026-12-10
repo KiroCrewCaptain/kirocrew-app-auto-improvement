@@ -62,6 +62,16 @@ NO_TURNS_MESSAGE = (
     "permissions.unattended approved on the app's page, is needed)"
 )
 
+#: The gateway's refusal of an agent it cannot resolve to this app's own spec.
+_NOT_OWN_REFUSAL = "is not one of this app's own agents"
+#: Why that happens after an upgrade: the PR watcher of an earlier version copied the
+#: discovery agent into the agents folder under its bare name, and two files declaring one
+#: name leave the gateway unable to tell which is the app's.
+LEGACY_COPY_HINT = (
+    "If the Kiro agents folder (~/.kiro/agents) holds auto-improvement-discovery.json, a "
+    "copy an earlier version of this app wrote, remove that file and start again."
+)
+
 #: How often a waiting call looks at its stop check.
 _POLL_SECS = 0.25
 
@@ -213,7 +223,10 @@ class PoolTurnRunner:
         except Exception as exc:  # noqa: BLE001 - a refusal is a result, never a crash
             reason = str(exc) or type(exc).__name__
             logger.info("%s: pooled task refused or failed: %s", self.label, reason)
-            return _done(ok=False, error=engine_refusal_message(reason) or reason)
+            message = engine_refusal_message(reason)
+            if not message and _NOT_OWN_REFUSAL in reason:
+                message = f"{reason}. {LEGACY_COPY_HINT}"
+            return _done(ok=False, error=message or reason)
         reply = str(getattr(done, "reply", "") or "")
         raw = {
             "credits": float(getattr(done, "credits", 0.0) or 0.0),
