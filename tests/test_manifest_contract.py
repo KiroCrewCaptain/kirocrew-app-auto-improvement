@@ -373,9 +373,6 @@ class TestTheManifest:
 
 # A model id literal in code: the families Kiro Crew's own review gate refuses.
 _MODEL_LITERAL = re.compile(r"""["'`](?:claude-|opus|sonnet|haiku|gpt-|fable)[\w.:-]*["'`]""", re.I)
-#: Literals of that shape that name no model: the subprocess runner's audit row names
-#: the tool it ran (``tool_name="claude-cli"``), the built-in's own label.
-_NOT_MODEL_IDS = {("spine/agent_runner.py", '"claude-cli"')}
 
 
 class TestNoHardcodedModel:
@@ -392,8 +389,7 @@ class TestNoHardcodedModel:
                 ):
                     rel = path.relative_to(APP_ROOT).as_posix()
                     for m in _MODEL_LITERAL.finditer(path.read_text(encoding="utf-8")):
-                        if (rel, m.group(0)) not in _NOT_MODEL_IDS:
-                            found.append(f"{rel}: {m.group(0)}")
+                        found.append(f"{rel}: {m.group(0)}")
         assert found == []
 
 

@@ -1,10 +1,9 @@
 """``spine.agent_runner`` keeps every name it bound, and a patch through it reaches the owners.
 
 The agent runner's tool-request gate, activity-feed shaping and fix authoring live in the
-``spine/agent_runner_*`` owner modules beside it. ``AgentRunner``, ``SessionAgentRunner``
-and the helpers only they call stay in ``agent_runner.py``, which is the import path
-callers use and serves a ``kiro_crew._facade_mirror`` mirror over the owners. This file
-pins that contract:
+``spine/agent_runner_*`` owner modules beside it. ``SessionAgentRunner`` and the helpers
+only it calls stay in ``agent_runner.py``, which is the import path callers use and serves
+a ``kiro_crew._facade_mirror`` mirror over the owners. This file pins that contract:
 
 * the owner set is exactly the ``agent_runner_*`` modules beside the facade, and each owner
   defines the names frozen here;
@@ -80,7 +79,6 @@ _DEFINED: dict[str, frozenset[str]] = {
             "_LineBuffer",
             "_TOOL_TARGET_KEYS",
             "_detail_is_richer",
-            "_summarize_stream_event",
             "_tool_detail",
         }
     ),
@@ -108,7 +106,6 @@ _IMPORTED_BY_THE_FACADE = frozenset(
         "_detail_is_richer",
         "_governance_denial",
         "_requested_command",
-        "_summarize_stream_event",
         "_tool_detail",
         "_tool_permitted",
         "shell_command_refusal",
@@ -220,7 +217,7 @@ def _imported_spine_modules(tree: ast.Module, runtime_only: bool) -> dict[str, i
 def test_the_import_scan_reads_every_spelling_and_skips_type_checking() -> None:
     tree = ast.parse(
         "from typing import TYPE_CHECKING\n"
-        "if TYPE_CHECKING:\n    from .agent_runner import AgentRunner\n"
+        "if TYPE_CHECKING:\n    from .agent_runner import SessionAgentRunner\n"
         "def f():\n    from .agent_runner import x\n"
         f"import {_PACKAGE}.agent_runner\n"
         f"from {_PACKAGE} import agent_runner\n"
@@ -317,7 +314,7 @@ def test_the_family_logs_through_one_logger_named_for_the_facade() -> None:
 
 def test_the_runners_keep_the_facade_module() -> None:
     """What a traceback, a log line or a repr names: the runners never left the facade."""
-    for cls in (facade.AgentResult, facade.AgentRunner, facade.SessionAgentRunner):
+    for cls in (facade.AgentResult, facade.SessionAgentRunner):
         assert cls.__module__ == facade.__name__, cls
 
 

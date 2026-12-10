@@ -690,7 +690,7 @@ def discover_surfaces_via_agent(
     discovery source emits: ``{target, rule, message, file, line, symbol, hypothesis}``.
 
     Args:
-      runner: an AgentRunner / SessionAgentRunner (anything with ``.run(prompt, ...)``
+      runner: a SessionAgentRunner (anything with ``.run(prompt, ...)``
         returning an ``AgentResult``). If None / unavailable, returns [] (offline → no
         agent discovery, ruff still runs).
       clone: the push-disabled working clone the agent reads (cwd for the agent).

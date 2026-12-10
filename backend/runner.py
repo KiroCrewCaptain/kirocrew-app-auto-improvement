@@ -772,9 +772,7 @@ class RunSupervisor:
         # unconfigured one, and in that state shelling out to `claude -p` with
         # `--dangerously-skip-permissions` is the wrong answer anyway: it runs an unattended
         # agent outside the provider's permission gate precisely when the platform is unhealthy.
-        # Running OFFLINE (no fabricated fixes) is the honest outcome. Removing the selection
-        # rather than the class keeps `AgentRunner` available for a future caller that can route
-        # it properly.
+        # Running OFFLINE (no fabricated fixes) is the honest outcome.
         logger.warning(
             "%s: no provider-backed agent runner available — running offline (the subprocess "
             "fallback is deliberately not used: it would bypass the provider permission gate)",

@@ -97,7 +97,7 @@ class Proposer:
         self.own_clone = Path(own_clone) if own_clone is not None else None
         self.wide = wide  # N cheap parallel proposers (breadth)
         self.deep = deep  # strong refiners exploiting top-K near-misses
-        # OPTIONAL headless agent runner (claude -p). When wired, bug candidates whose
+        # OPTIONAL headless agent runner. When wired, bug candidates whose
         # profile ``propose`` returns False (= "awaiting the agent edit", no fabricated
         # fix) are authored by the agent in their worktree. None keeps the spine offline:
         # bug candidates simply produce no diff and are skipped (honest, no fake fixes).
