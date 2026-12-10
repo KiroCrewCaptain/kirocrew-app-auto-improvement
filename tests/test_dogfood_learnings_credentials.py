@@ -791,6 +791,12 @@ class TestANestedProcessCannotAuthenticateToGitHub:
     `gh auth status` reports "You are not logged into any GitHub hosts" (rc=1). So the
     escalation this finding describes ends at an unauthenticated `gh`. The denylist remains
     valuable as defence in depth for the DIRECT command; it was never the only control.
+
+    The watcher's agent runs through the provider session, under the gateway's sandbox and
+    the `watcherAcceptEgressRisk` consent (`backend/pr_watchers.py` `_make_runner`), not
+    through a spawn of the app's own. These tests pin the two controls themselves, which
+    the app's own sandboxed children (the repository test run and the admission check)
+    apply.
     """
 
     def test_the_env_route_is_closed(self) -> None:
@@ -818,16 +824,6 @@ class TestANestedProcessCannotAuthenticateToGitHub:
             "strict mode no longer hides gh's credential store, so a nested process can "
             "authenticate and mutate GitHub state"
         )
-
-    def test_the_watcher_spawns_in_strict_mode(self) -> None:
-        """Both controls above only apply if the agent actually goes through them."""
-        import inspect
-
-        from auto_improvement.spine import agent_runner as ar
-
-        src = inspect.getsource(ar)
-        assert 'mode="strict"' in src, "the agent spawn left strict mode"
-        assert "strip_credential_env(" in src, "the spawn no longer strips credentials"
 
 
 class TestMcpErrorsAreRedacted:
