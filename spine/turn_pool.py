@@ -85,10 +85,22 @@ def engine_refusal_message(reason: str) -> str:
     return ""
 
 
+def is_standing_refusal(error: str) -> bool:
+    """Whether a run's *error* is a refusal no later attempt clears by itself: the engine,
+    a gateway that gives no turns, or an agent the gateway cannot tell is the app's."""
+    standing = (ENGINE_UNSUPPORTED_MESSAGE, KIRO_CLI_UNSUPPORTED_MESSAGE, NO_TURNS_MESSAGE)
+    return error in standing or error.endswith(LEGACY_COPY_HINT)
+
+
 def _turns() -> Any | None:
     """The bound context's ``ctx.turns`` when it offers the pool, else ``None``."""
     turns = _host.seam("turns")
     return turns if callable(getattr(turns, "pool", None)) else None
+
+
+def turns_available() -> bool:
+    """Whether the bound context offers the turn pool at all."""
+    return _turns() is not None
 
 
 class _Stopped(Exception):
@@ -167,7 +179,9 @@ class PoolTurnRunner:
                 return future.result(timeout=min(_POLL_SECS, remaining))
             except concurrent.futures.TimeoutError:
                 if future.done():
-                    raise  # the task's own timeout, not the poll's
+                    # The task finished between the poll's timeout and this check, or the
+                    # timeout was the task's own: its result, or its own exception, either way.
+                    return future.result()
                 continue
 
     def run(

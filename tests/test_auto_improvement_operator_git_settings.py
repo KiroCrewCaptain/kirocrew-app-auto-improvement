@@ -835,6 +835,9 @@ _MARKERS = frozenset(
 _SITES: dict[str, tuple[str, ...]] = {
     "backend/clone_setup.py:_repository_is_safe": (),  # config key names
     "backend/commit.py:materialize_queued_diff": ("--whitespace=nowarn",),
+    "backend/pr_watcher_steps.py:WatcherSteps._conflicted": ('"-z"', 'split("\\0")'),
+    "backend/pr_watcher_steps.py:WatcherSteps.finish": ("--untracked-files=normal",),
+    "backend/pr_watcher_steps.py:WatcherSteps.merge_base": ("--untracked-files=normal",),
     "backend/pr_watchers.py:PRWatcherRegistry._export_is_durable": ("--untracked-files=normal",),
     "spine/agent_discovery.py:changed_py_files": ("_git(", '"-z"', "_names("),
     "spine/agent_discovery.py:allowlisted_py_files": ("_git(", '"-z"', "_names("),

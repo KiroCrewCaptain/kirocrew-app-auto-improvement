@@ -467,6 +467,12 @@ path is what the built-in had. The agent approval rows and the MCP server's rows
     adoption refuses an unattended grant the copy did not hold
     (`builtin_adoption_checks.widening_refusal`), so `tests/test_manifest_contract.py`
     names the two flags and the new agent as the only difference from that copy.
+    The PR watcher's turn is a pooled task too, on its own `auto-improvement-pr-fixer`
+    agent, which declares exactly `fs_read`, `grep` and `fs_write`. The shell steps its
+    agent used to run are the app's (`backend/pr_watcher_steps.py`): the suite through the
+    gate's strict sandboxed runner, the base merge and the commit through the watcher's
+    pinned host-side git, and the review threads from the gateway's pull-request read
+    (`pr_checks.review_threads`). They run only in the watcher's isolated clone.
 
 ## UI
 

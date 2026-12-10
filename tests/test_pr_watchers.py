@@ -332,7 +332,7 @@ class TestNudgeLoop:
         _await_status(reg, "fp-tools", {pr_watchers.STATUS_EXHAUSTED})
         call = runner.calls[0]
         assert call["cwd"] == str(tmp_path)
-        assert call["allowed_tools"] == ["Bash", "Read", "Edit", "Write", "Grep", "Glob"]
+        assert call["allowed_tools"] == ["fs_read", "grep", "fs_write"]
         assert call["timeout_s"] == pr_watchers.DEFAULT_NUDGE_TIMEOUT_S
 
     def test_a_failed_status_fetch_consumes_a_pass_and_does_not_wedge(
@@ -1242,13 +1242,15 @@ class TestNudgePromptGitlab:
 
     MR = "https://gitlab.com/group/sub/proj/-/merge_requests/12"
 
-    def test_prompt_names_glab_read_only_diagnostics(self) -> None:
+    def test_prompt_names_no_cli_to_run(self) -> None:
+        """The turn has no shell: the app read the threads and ran the suite, so a CLI
+        hint would only invite a call the gateway refuses."""
         st = pr_watchers.WatcherState(fp="fp", pr=self.MR)
         prompt = pr_watchers.build_nudge_prompt(st, "/tmp/clone", _status())
-        assert "glab mr view <url> --comments" in prompt
-        # The clone has no remote, so a project-scoped read would always fail.
+        assert "glab mr view" not in prompt
         assert "glab ci status" not in prompt
         assert "gh pr view" not in prompt, "GitHub hints would misdirect a GitLab pass"
+        assert "there is no shell" in prompt
 
     def test_prompt_forbids_publishing_with_glab_verbs(self) -> None:
         st = pr_watchers.WatcherState(fp="fp", pr=self.MR)

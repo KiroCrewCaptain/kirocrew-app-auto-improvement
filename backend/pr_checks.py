@@ -163,13 +163,46 @@ def _count_unresolved(pr: dict[str, Any]) -> int:
     "resolved"; counting those would block publish on ordinary discussion. Raised by the
     Opus 5 review.
     """
-    total = 0
+    return sum(1 for comment in pr.get("comments") or [] if _is_unresolved(comment))
+
+
+def _is_unresolved(comment: object) -> bool:
+    return (
+        isinstance(comment, dict)
+        and bool(comment.get("resolvable"))
+        and comment.get("resolved") is False
+    )
+
+
+#: Unresolved review threads a status record carries for the PR watcher's agent, at most,
+#: and how much of each one's text.
+MAX_THREADS = 8
+MAX_THREAD_CHARS = 600
+
+
+def review_threads(pr: dict[str, Any]) -> list[dict[str, Any]]:
+    """The unresolved review threads of *pr*: who wrote each, where it anchors, its text.
+
+    The same comments :func:`_count_unresolved` counts, bounded, so the PR watcher's agent
+    reads what a thread asks without a shell of its own (``pr_watcher_steps``). The text is
+    whatever anyone who can comment wrote; the prompt fences it as data.
+    """
+    threads: list[dict[str, Any]] = []
     for comment in pr.get("comments") or []:
-        if not isinstance(comment, dict):
+        if not _is_unresolved(comment):
             continue
-        if comment.get("resolvable") and comment.get("resolved") is False:
-            total += 1
-    return total
+        line = comment.get("line")
+        threads.append(
+            {
+                "author": str(comment.get("author") or ""),
+                "path": str(comment.get("path") or ""),
+                "line": line if isinstance(line, int) and not isinstance(line, bool) else None,
+                "body": str(comment.get("body") or "")[:MAX_THREAD_CHARS],
+            }
+        )
+        if len(threads) >= MAX_THREADS:
+            break
+    return threads
 
 
 async def fetch_pr_status(url: str, *, refresh: bool = False) -> dict[str, Any]:
@@ -225,6 +258,7 @@ async def fetch_pr_status(url: str, *, refresh: bool = False) -> dict[str, Any]:
         "changedFiles": pr.get("changedFiles") or 0,
         "updatedAt": pr.get("updatedAt") or "",
         "unresolvedThreads": enriched["unresolvedThreads"],
+        "threads": review_threads(pr),
         "checks": summary,
         "verdict": verdict,
         "verdictReason": reason,

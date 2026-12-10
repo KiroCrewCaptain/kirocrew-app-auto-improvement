@@ -628,6 +628,7 @@ _STAGE_SITES = frozenset(
         "spine/driver_commit.py:_stage_winner",
         "spine/driver_commit.py:_stage_bug_winner",
         "spine/driver.py:_run_dry",
+        "backend/pr_watcher_steps.py:WatcherSteps._commit",
     }
 )
 

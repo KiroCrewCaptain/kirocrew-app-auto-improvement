@@ -353,55 +353,48 @@ class TestTheFallbackNeverBypassesAConfiguredProvider:
     def test_the_watcher_path_also_refuses_rather_than_falling_through(self) -> None:
         """`pr_watchers._make_runner` is the TWIN of `runner._build_runner`.
 
-        Fixing one and not the other left the same hole open: inside
-        `if SessionAgentRunner.available():` a registration failure fell through to
-        `claude -p`, bypassing a CONFIGURED provider's permission gate. GPT's finding moved
-        straight from `runner.py` to `pr_watchers.py:781` once the first was fixed, which is
-        how the second site surfaced. It RAISES here (this function's contract) and
-        `_run_watcher` turns that into `STATUS_ERROR` — a failed pass, not a dead gateway.
+        Fixing one and not the other left the same hole open: a registration failure fell
+        through to `claude -p`, bypassing a CONFIGURED provider's permission gate. GPT's
+        finding moved straight from `runner.py` to `pr_watchers.py:781` once the first was
+        fixed, which is how the second site surfaced. The watcher now has ONE runner, the
+        gateway's turn pool, and a gateway that offers no pool is refused: it RAISES here
+        (this function's contract) and `_run_watcher` turns that into `STATUS_ERROR` — a
+        failed pass, not a dead gateway, and never another runner.
         """
         import threading
         from unittest.mock import patch
 
         from auto_improvement.backend import pr_watchers as W
-        from auto_improvement.spine import agent_runner as ar
+        from auto_improvement.spine import turn_pool
 
         st = W.WatcherState(fp="fp1", pr="https://github.com/o/r/pull/1")
         registry = W.PRWatcherRegistry()
         with (
             # The egress gate fires FIRST and is a separate refusal; accept it so this test
-            # reaches the subprocess-fallback refusal it is actually about.
+            # reaches the refusal it is actually about.
             patch.object(W, "_watcher_egress_accepted", lambda: True),
-            patch.object(ar.SessionAgentRunner, "available", staticmethod(lambda: True)),
-            patch.object(ar.SessionAgentRunner, "ensure_agent_registered", lambda self: False),
+            patch.object(turn_pool, "_turns", lambda: None),
         ):
-            with pytest.raises(RuntimeError, match="refusing the subprocess fallback"):
+            with pytest.raises(RuntimeError, match="watcher runner refused"):
                 registry._make_runner(st, threading.Event())
 
     def test_the_watcher_never_selects_the_subprocess_fallback(self) -> None:
-        """An unavailable provider must NOT shell out.
+        """An unavailable runner must NOT shell out.
 
-        REPLACES a test that asserted the opposite. `create_provider_factory` has two
-        returns (`AcpProvider(...)` and `_acp`) and never returns None, so
-        `SessionAgentRunner.available()` is False only when the config load or the factory
-        RAISES — a broken install, not an unconfigured one. Nudging a PR through
-        `claude -p --dangerously-skip-permissions` in that state runs an unattended agent
-        outside the provider's permission gate exactly when the platform is unhealthy.
+        REPLACES a test that asserted the opposite. Nudging a PR through
+        `claude -p --dangerously-skip-permissions` when the platform cannot give a governed
+        agent runs an unattended agent outside every permission gate exactly when the
+        platform is unhealthy. Structural: the watcher's runner build names no other runner
+        and no subprocess agent, so there is nothing to fall through to.
         """
-        import threading
-        from unittest.mock import patch
+        import inspect
 
         from auto_improvement.backend import pr_watchers as W
-        from auto_improvement.spine import agent_runner as ar
 
-        st = W.WatcherState(fp="fp1", pr="https://github.com/o/r/pull/1")
-        registry = W.PRWatcherRegistry()
-        with (
-            patch.object(W, "_watcher_egress_accepted", lambda: True),
-            patch.object(ar.SessionAgentRunner, "available", staticmethod(lambda: False)),
-        ):
-            with pytest.raises(RuntimeError, match="refusing the subprocess fallback"):
-                registry._make_runner(st, threading.Event())
+        src = inspect.getsource(W.PRWatcherRegistry._make_runner)
+        assert "PoolTurnRunner(" in src
+        for other in ("SessionAgentRunner", "claude", "subprocess", "Popen"):
+            assert other not in src, f"the watcher's runner build reaches {other}"
 
     def test_the_run_path_never_selects_the_subprocess_fallback(self) -> None:
         """REPLACES a test that asserted the fallback was kept for the no-provider case.
@@ -489,7 +482,7 @@ class TestTheWatcherRefusesToRunWithoutEgressAcknowledgement:
         )
         # And the gate must precede the runner construction, not sit after it.
         assert src.index("_watcher_egress_accepted()") < src.index(
-            "SessionAgentRunner"
+            "PoolTurnRunner("
         ), "the egress gate runs AFTER the runner is chosen — it must refuse first"
 
     def test_an_injected_factory_bypasses_the_gate_for_tests(self, monkeypatch) -> None:
@@ -664,15 +657,32 @@ class TestAgentRegistrationFailsClosed:
         got = RunSupervisor()._build_runner(stop_check=lambda: False)
         assert isinstance(got, CrewRunner)
 
-    def test_the_watcher_builder_registers_before_returning(self) -> None:
-        """Structural: the watcher path must call registration and honor its result."""
+    def test_the_watcher_runs_only_an_agent_the_gateway_registered_as_the_apps(self) -> None:
+        """The watcher's turn names the app's own manifest agent and its allowlist, and the
+        pool runs only an agent the gateway registered from this app's manifest
+        (``agent_turn_sdk``'s own-agent check), refusing any other by name: a refusal is a
+        failed pass whose message names it, never a turn on an unscoped agent."""
+        import json
+        import threading
         from pathlib import Path
+        from unittest.mock import patch
 
-        src = (Path(__file__).resolve().parent.parent / "backend" / "pr_watchers.py").read_text(
-            encoding="utf-8"
-        )
-        assert "ensure_agent_registered()" in src, "watcher never registers the agent"
-        assert "if session_runner.ensure_agent_registered():" in src, "result not honored"
+        from auto_improvement.backend import pr_watchers as W
+        from auto_improvement.spine import turn_pool
+
+        root = Path(__file__).resolve().parent.parent
+        manifest = json.loads((root / "app.json").read_text(encoding="utf-8"))
+        assert "agents/pr-fixer.json" in manifest["agents"]
+        spec = json.loads((root / "agents" / "pr-fixer.json").read_text(encoding="utf-8"))
+        assert spec["name"] == W.WATCHER_AGENT
+        with (
+            patch.object(W, "_watcher_egress_accepted", lambda: True),
+            patch.object(turn_pool, "_turns", lambda: object()),
+        ):
+            runner = W.PRWatcherRegistry()._make_runner(
+                W.WatcherState(fp="fp1", pr="https://github.com/o/r/pull/1"), threading.Event()
+            )
+        assert runner.agent == spec["name"] and list(runner.tools) == spec["tools"]
 
     def test_registration_never_writes_into_the_users_agents_folder(
         self, tmp_path, monkeypatch
@@ -851,13 +861,14 @@ class TestANestedProcessCannotAuthenticateToGitHub:
     `python helper.py` is allowed and the helper could call `gh api` itself. The premise is
     correct — measured, `python helper.py`, `make test` and `./run.sh` are all ALLOWED.
 
-    The proposed fix is declined, because it deletes the feature: the watcher's own prompt
-    requires running the repo's build/test/lint commands, `gh pr view --comments`,
-    `gh pr checks`, `gh run view --log-failed`, a rebase, and a local commit. Without Bash
-    there is no watcher.
+    It was declined while the watcher's own prompt required running the repo's
+    build/test/lint commands, `gh pr view --comments`, a rebase and a local commit. The
+    watcher's turn now runs on the gateway's turn pool with no shell at all, and the app runs
+    those steps itself (`backend/pr_watcher_steps.py`); the suite it runs is still a nested
+    process over code an agent wrote.
 
-    The mutation is instead blocked one layer down, where it is actually enforceable rather
-    than pattern-matched: a nested process inherits no GitHub credential.
+    The mutation is blocked one layer down, where it is actually enforceable rather than
+    pattern-matched: a nested process inherits no GitHub credential.
       * ``strip_credential_env`` removes GH_TOKEN / GITHUB_TOKEN / GITHUB_ENTERPRISE_TOKEN
         from the spawn env, so the env route is closed.
       * ``sandboxed_spawn_argv(mode="strict")`` hides ``~/.config/gh``, so the STORED OAuth
@@ -1139,11 +1150,12 @@ class TestCommitErrorsReachTheBrowserRedacted:
 class TestWatcherSandboxConfinesCredentialsButNotEgress:
     """The watcher's residual risk, pinned and stated rather than papered over.
 
-    Review asked twice to remove `Bash` from the PR watcher (D-84, then again). It stays,
-    because the watcher's four documented jobs — run the repo's build/test/lint, rebase,
-    `gh pr view --comments`, commit locally — are all shell, so removing it deletes the
-    feature rather than hardening it. But the second report added a claim D-84 never tested,
-    and re-measuring showed it is CORRECT:
+    Review asked twice to remove `Bash` from the PR watcher (D-84, then again). It is gone:
+    the watcher's turn reads, searches and writes files on the gateway's turn pool, and the
+    app runs its four shell jobs — the repo's suite, the base merge, reading the review
+    threads, the local commit — itself. The suite still executes code an agent wrote, so the
+    second report's claim, which D-84 never tested and re-measuring showed is CORRECT, still
+    holds for that child:
 
       * CREDENTIALS are confined. A nested process under `mode="strict"` sees `~/.aws`,
         `~/.config/gh` and `~/.docker` as EMPTY on a host where they are populated, and
