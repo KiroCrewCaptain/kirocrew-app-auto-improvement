@@ -26,6 +26,7 @@ from __future__ import annotations
 from . import _host
 
 import os
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,11 +54,17 @@ _MARKER_SCAN_BYTES = 8 * 1024 * 1024
 
 Git = Callable[..., subprocess.CompletedProcess[str]]
 
+#: A run of three or more ``=``, the prompt's data-fence marker.
+_FENCE_RUN = re.compile(r"={3,}")
+
 
 def one_line(text: object, limit: int = 300) -> str:
     """*text* from outside this machine as one bounded line that cannot end the prompt's
-    data fence (a ``===`` run is broken up)."""
-    return " ".join(str(text).split())[:limit].replace("===", "= = =")
+    data fence: whitespace (newlines included) collapses to one space, and every run of
+    three or more ``=`` is spaced out whole, so no ``===`` is left whatever the run's
+    length. A single ``str.replace`` is not enough: it leaves one in a run of five."""
+    collapsed = " ".join(str(text).split())[:limit]
+    return _FENCE_RUN.sub(lambda run: " ".join(run.group()), collapsed)
 
 
 def _stderr(proc: subprocess.CompletedProcess[str]) -> str:
