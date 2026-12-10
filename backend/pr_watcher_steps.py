@@ -34,6 +34,7 @@ from typing import Any, Callable
 from ..spine.git_safety import STAGE_CONFIG
 
 IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
+redact_via_context = _host.need("platform.context", "redact_via_context")
 
 #: The watcher's turn: its own manifest agent's three tools, in the spec's vocabulary.
 WATCHER_TOOLS: tuple[str, ...] = ("fs_read", "grep", "fs_write")
@@ -57,6 +58,12 @@ def one_line(text: object, limit: int = 300) -> str:
     """*text* from outside this machine as one bounded line that cannot end the prompt's
     data fence (a ``===`` run is broken up)."""
     return " ".join(str(text).split())[:limit].replace("===", "= = =")
+
+
+def _stderr(proc: subprocess.CompletedProcess[str]) -> str:
+    """A failed git call's stderr for a note: redacted whole, then bounded, so the bound
+    never cuts a credential redaction could still have matched."""
+    return redact_via_context((proc.stderr or "").strip())[:160]
 
 
 def needs_merge(status: dict[str, Any]) -> bool:
@@ -145,7 +152,7 @@ class WatcherSteps:
         if conflicts:
             return conflicts, f"merging {base_rev} left {len(conflicts)} conflicted file(s)"
         self._abort_merge()
-        return [], f"could not merge {base_rev}: {(merge.stderr or '').strip()[:160]}"
+        return [], f"could not merge {base_rev}: {_stderr(merge)}"
 
     # ── after the turn ───────────────────────────────────────────────────────
 
@@ -174,10 +181,10 @@ class WatcherSteps:
     def _commit(self, commit: tuple[str, ...], what: str) -> str:
         added = self._git("-C", self.clone, *STAGE_CONFIG, "add", "-A", timeout=120)
         if added.returncode != 0:
-            return f"could not stage {what}: {(added.stderr or '').strip()[:160]}"
+            return f"could not stage {what}: {_stderr(added)}"
         done = self._git("-C", self.clone, *_IDENTITY, *commit, timeout=120)
         if done.returncode != 0:
-            return f"could not commit {what}: {(done.stderr or '').strip()[:160]}"
+            return f"could not commit {what}: {_stderr(done)}"
         return f"committed {what}"
 
     def _conflicted(self) -> list[str]:
