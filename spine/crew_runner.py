@@ -11,6 +11,7 @@ import uuid
 
 from ..backend import crew, store
 from .agent_runner import AgentResult, SessionAgentRunner
+from .turn_pool import DISCOVERY_AGENT, DISCOVERY_LABEL, DISCOVERY_TOOLS, PoolTurnRunner
 
 _read_agent_spec = _host.need("agent_discovery", "_read_agent_spec")
 served_provider_label = _host.need("agent_discovery", "served_provider_label")
@@ -84,6 +85,16 @@ class CrewRunner:
             )
             for role, identity in identities.items()
         }
+        #: Discovery's read-only turn, an unattended pooled task on the app's own
+        #: discovery agent (``spine.agent_discovery`` prefers it to :meth:`run`).
+        self.discovery = PoolTurnRunner(
+            agent=DISCOVERY_AGENT,
+            label=DISCOVERY_LABEL,
+            tools=DISCOVERY_TOOLS,
+            loop=getattr(runtime, "loop", None),
+            stop_check=stop_check,
+            on_activity=on_activity,
+        )
 
     def for_role(self, role: str) -> MemberSessionRunner:
         return self._runners[role]

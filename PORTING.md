@@ -261,7 +261,7 @@ else, from an SDK at `REQUIRED_SDK_LEVEL` or later. `_host.seam(name, level=)` r
 the App Kit level that published it, and `_host.SDK_NAMES` lists the SDK names the app
 takes. `tests/test_no_host_imports.py` holds the reach to what it is today and lets it
 only shrink: every private name handed to `_host` is on a frozen allowlist (107 names
-when it landed, 85 now), and a change that stops using one removes it from the list. The reads of the dashboard state and `ctx.http_app`, which are the member session
+when it landed, 83 now), and a change that stops using one removes it from the list. The reads of the dashboard state and `ctx.http_app`, which are the member session
 runtime the crew runner borrows, are pinned the same way.
 
 | Kiro Crew module | Names | Built-in call sites | What it does for the app | Without it | Seam Kiro Crew needs |
@@ -383,10 +383,15 @@ path is what the built-in had. The agent approval rows and the MCP server's rows
    `app_busy`. Only a gateway below level 2 still goes through
    `apps.manager.app_lifecycle_lock` / `is_app_enabled`
    (`tests/test_run_start_admission.py`).
-6. **Agent self-registration.** The discovery runner writes its own agent spec into the
-   kiro-cli agents directory under the shared agents-spec lock
-   (`spine/agent_runner.py:744-788`); an agent-spec install seam would replace the
-   `agent` module calls.
+6. **Agent self-registration (closed).** The built-in wrote its discovery agent's spec
+   into the kiro-cli agents directory under the bare name, under the shared agents-spec
+   lock. The gateway registers every agent the manifest lists as `<app>--<name>.json`,
+   and a second file declaring the same name makes its resolver refuse the name as
+   ambiguous, so nothing is written any more: the PR watcher's session runner runs its
+   own manifest agent (`agents/pr-fixer.json`) and only asks the gateway's listing
+   whether it is registered (`SessionAgentRunner.ensure_agent_registered`). The `agent`
+   module and `config.paths.kiro_agents_dir` left the allowlist. A copy an earlier
+   version wrote is left where it is.
 7. **Styles.** The page keeps the built-in's Tailwind utility class strings. They render
    because the dashboard's stylesheet still carries them while the compiled built-in
    page ships with Kiro Crew.
@@ -443,6 +448,25 @@ path is what the built-in had. The agent approval rows and the MCP server's rows
     under a relocated data home nothing changes for it. When the SDK grows
     that spawn the checker moves onto it with `hide_data_home`, and the four private names
     go.
+15. **Discovery on the gateway's turn pool (App Kit levels 38, 43, 44).** Discovery's
+    read-only turn is an unattended pooled task (`spine/turn_pool.py`,
+    `ctx.turns.pool().run(..., unattended=True)`) on the app's own
+    `auto-improvement-discovery` agent, whose spec declares exactly `fs_read` and `grep`
+    (and `includeMcpJson: false`, without which the gateway reads a spec as approving
+    calls itself). The gateway approves a call only when its tool is on the allowlist and
+    every path is inside the clone, the task's work dir under `ctx.data_dir/scratch`;
+    it refuses the rest without asking and writes the SEL rows. It needs
+    `permissions.agentTurns` and `permissions.unattended`, both held on the update that
+    adds them, so discovery is refused until the owner approves them on the app's page.
+    The engine is the gateway's to judge, by its positive identity
+    (`agent_turn_unattended.unasked_tools_refusal`, keyed on `ACP_BACKEND_KAS` and
+    `ACP_BACKEND_KIRO`): KAS asks before every read and search, so discovery runs there;
+    Kiro CLI does not, so it is refused there, and any other engine is refused as
+    unknown, each with its own message. The adoption pin cannot move to a tree that
+    declares `permissions.unattended` until Kiro Crew's built-in copy declares it too:
+    adoption refuses an unattended grant the copy did not hold
+    (`builtin_adoption_checks.widening_refusal`), so `tests/test_manifest_contract.py`
+    names the two flags and the new agent as the only difference from that copy.
 
 ## UI
 

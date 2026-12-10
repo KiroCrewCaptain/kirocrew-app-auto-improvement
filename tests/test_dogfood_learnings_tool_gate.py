@@ -915,10 +915,11 @@ class TestTheDiscoveryAgentIsNotPreAuthorized:
                 "tool never reaches hooks.on_tool_call, so governance cannot see it"
             )
 
-    def test_the_discovery_agent_still_declares_the_tools_it_needs(self) -> None:
-        """Removing the pre-approval must not leave the agent unable to ask."""
+    def test_the_watcher_agent_still_declares_the_tools_it_needs(self) -> None:
+        """Removing the pre-approval must not leave the agent unable to ask. The PR watcher
+        runs its own agent (``pr-fixer.json``); discovery's reads and searches only."""
         spec = json.loads(
-            (Path(__file__).resolve().parents[1] / "agents" / "discovery.json").read_text(
+            (Path(__file__).resolve().parents[1] / "agents" / "pr-fixer.json").read_text(
                 encoding="utf-8"
             )
         )
@@ -938,7 +939,7 @@ class TestDiscoveryHasNoShell:
     already records for other tools.
 
     Nothing needs it: `_build_prompt`'s own docstring says "Read-only investigation" and names
-    only Read/Grep/Glob, and the prompt text never mentions a shell, a command, or git —
+    only Read and Grep, and the prompt text never mentions a shell, a command, or git —
     verified by grep, 0 matches. Raised by the GPT review.
     """
 
@@ -965,8 +966,11 @@ class TestDiscoveryHasNoShell:
         src = inspect.getsource(ad)
         grants = [ln for ln in src.splitlines() if "allowed_tools=[" in ln and "[]" not in ln]
         assert grants, "the discovery tool grant disappeared entirely"
-        for tool in ('"Read"', '"Grep"', '"Glob"'):
+        for tool in ('"Read"', '"Grep"'):
             assert any(tool in ln for ln in grants), f"discovery lost {tool}"
+        # Not Glob: KAS runs it without a permission request, so an unattended turn could
+        # not hold it to the clone, and the gateway refuses an agent that declares it.
+        assert not any('"Glob"' in ln for ln in grants), "discovery grants Glob"
 
     def test_the_prompt_does_not_advertise_a_shell_it_lacks(self) -> None:
         """The prompt must not offer shell COMMANDS the agent cannot run — otherwise it

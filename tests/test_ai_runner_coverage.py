@@ -696,11 +696,18 @@ class TestScoutShellCapability:
             driver._build_test_pre_push_clean.assert_not_called()
             provider.approve_tool.assert_awaited_once_with("git-diff")
             provider.reject_tool.assert_not_awaited()
+            sessions.get_or_create.assert_awaited_once()
+            allocation = sessions.get_or_create.await_args
+            assert allocation.kwargs["agent"] == template["name"]
+            assert allocation.kwargs["cwd"] == str(tmp_path)
+            sessions.release.assert_called_once_with(allocation.args[0])
+            sessions.remove.assert_awaited_once_with(allocation.args[0])
         else:
-            # The discovery budget is a lost-run guard, not the property: the member
-            # assignment before the provider is reached is config and sqlite work
-            # that takes tens of seconds on a loaded Windows shard. A budget near
-            # that work ends discovery before the git request is ever judged.
+            # Discovery never reaches the Scout's session: it is an unattended pooled
+            # task on the discovery agent, whose allowlist holds no shell, and which the
+            # gateway refuses every shell call (``tests/test_turn_pool.py``). This
+            # gateway offers no pool, so discovery finds nothing and asks nobody.
+            assert runner.discovery.tools == ("fs_read", "grep")
             surfaces = await await_until(
                 asyncio.ensure_future(
                     asyncio.to_thread(
@@ -713,16 +720,9 @@ class TestScoutShellCapability:
                 what="agent discovery",
             )
             assert surfaces == []
-            provider.reject_tool.assert_awaited_once_with("git-diff")
+            provider.reject_tool.assert_not_awaited()
             provider.approve_tool.assert_not_awaited()
-            assert "not in the caller's allowed_tools" in caplog.text
-
-        sessions.get_or_create.assert_awaited_once()
-        allocation = sessions.get_or_create.await_args
-        assert allocation.kwargs["agent"] == template["name"]
-        assert allocation.kwargs["cwd"] == str(tmp_path)
-        sessions.release.assert_called_once_with(allocation.args[0])
-        sessions.remove.assert_awaited_once_with(allocation.args[0])
+            sessions.get_or_create.assert_not_awaited()
 
 
 # ── driver construction ──────────────────────────────────────────────────────

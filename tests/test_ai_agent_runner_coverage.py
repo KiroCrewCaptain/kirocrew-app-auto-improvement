@@ -18,7 +18,6 @@ import asyncio
 import dataclasses
 import logging
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -457,71 +456,42 @@ def test_session_runner_emit_activity_swallows_a_sink_error():
     R.SessionAgentRunner(on_activity=_boom)._emit_activity({"kind": "text"})
 
 
-def test_ensure_agent_registered_writes_the_apps_own_spec(monkeypatch, tmp_path):
+def _listed(monkeypatch, *agents):
+    """The gateway's agent listing, as ``(name, filename)`` pairs."""
+    listed = [SimpleNamespace(name=name, filename=filename) for name, filename in agents]
+    monkeypatch.setattr("kiro_crew.agent_discovery.list_agents", lambda: listed)
+
+
+def test_ensure_agent_registered_reads_the_gateways_registration(monkeypatch, tmp_path):
     monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
-    runner = R.SessionAgentRunner()
+    runner = R.SessionAgentRunner(agent_name="auto-improvement-pr-fixer")
+    _listed(
+        monkeypatch,
+        ("auto-improvement-pr-fixer", "auto-improvement--auto-improvement-pr-fixer.json"),
+    )
     assert runner.ensure_agent_registered() is True
-    dest = tmp_path / "kiro" / "agents" / f"{runner.agent_name}.json"
-    assert dest.is_file()
-    src = (
-        Path(R.__file__).resolve().parent.parent / "agents" / "discovery.json"
+    assert not (tmp_path / "kiro").exists(), "registration writes nothing into the agents folder"
+
+
+def test_ensure_agent_registered_never_takes_a_bare_copy_for_the_apps_own(monkeypatch, tmp_path):
+    """A file of the same name outside the app's namespace is somebody else's, or the copy
+    an earlier version wrote; neither is the app's registered spec."""
+    monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
+    runner = R.SessionAgentRunner(agent_name="auto-improvement-pr-fixer")
+    _listed(monkeypatch, ("auto-improvement-pr-fixer", "auto-improvement-pr-fixer.json"))
+    assert runner.ensure_agent_registered() is False
+    _listed(
+        monkeypatch,
+        ("auto-improvement-discovery", "auto-improvement--auto-improvement-discovery.json"),
     )
-    assert dest.read_bytes() == src.read_bytes()
-    assert runner.ensure_agent_registered() is True  # idempotent re-register
+    assert runner.ensure_agent_registered() is False, "only the agent this runner drives"
 
 
-def test_ensure_agent_registered_writes_nothing_into_a_foreign_owned_shared_dir(
-    monkeypatch, tmp_path
-):
-    from kiro_crew import agent as agent_mod
-
-    monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
-    shared = tmp_path / "kiro" / "agents"
-    monkeypatch.setattr(agent_mod, "KIRO_AGENTS_DIR", shared)
-    monkeypatch.setattr(agent_mod, "ambient_agents_dir", lambda: shared)
-    monkeypatch.setattr(
-        agent_mod, "_decline_shared_agent_home", lambda **_kw: shared / agent_mod.AGENT_FILENAME
-    )
-    runner = R.SessionAgentRunner()
-    assert runner.ensure_agent_registered() is False
-    assert not (shared / f"{runner.agent_name}.json").exists()
-
-
-def test_ensure_agent_registered_never_clobbers_the_users_own_file(monkeypatch, tmp_path):
-    monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
-    runner = R.SessionAgentRunner()
-    dest_dir = tmp_path / "kiro" / "agents"
-    dest_dir.mkdir(parents=True)
-    dest = dest_dir / f"{runner.agent_name}.json"
-    dest.write_text('{"name": "mine"}\n', newline="\n")
-    assert runner.ensure_agent_registered() is False
-    assert dest.read_text() == '{"name": "mine"}\n'
-
-
-def test_ensure_agent_registered_tolerates_an_unreadable_destination(monkeypatch, tmp_path):
-    monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
-    runner = R.SessionAgentRunner()
-    dest_dir = tmp_path / "kiro" / "agents"
-    dest_dir.mkdir(parents=True)
-    # A DIRECTORY at the destination path exists but cannot be read as bytes.
-    (dest_dir / f"{runner.agent_name}.json").mkdir()
-    assert runner.ensure_agent_registered() is False
-
-
-def test_ensure_agent_registered_only_self_registers_its_own_agent(monkeypatch, tmp_path):
-    monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
-    runner = R.SessionAgentRunner(agent_name="somebody-elses-agent")
-    assert runner.ensure_agent_registered() is False
-    assert not (tmp_path / "kiro" / "agents").exists()
-
-
-def test_ensure_agent_registered_never_blocks_a_run_on_a_path_failure(monkeypatch, tmp_path):
-    monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
-
+def test_ensure_agent_registered_never_blocks_a_run_on_a_lookup_failure(monkeypatch):
     def _boom():
         raise RuntimeError("no agents dir")
 
-    monkeypatch.setattr("kiro_crew.config.paths.kiro_agents_dir", _boom)
+    monkeypatch.setattr("kiro_crew.agent_discovery.list_agents", _boom)
     assert R.SessionAgentRunner().ensure_agent_registered() is False
 
 

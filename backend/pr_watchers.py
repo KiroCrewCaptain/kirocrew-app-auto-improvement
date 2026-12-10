@@ -103,6 +103,9 @@ RECONCILE_MIN_INTERVAL_S = 120.0
 #: Per-pass agent ceiling. One pass reads the PR, reproduces a failure, edits, and
 #: re-runs a suite, so a short ceiling trips before the work can finish.
 DEFAULT_NUDGE_TIMEOUT_S = 1800.0
+#: The watcher's own agent (``agents/pr-fixer.json``), registered by the gateway from the
+#: manifest like every agent the app lists.
+WATCHER_AGENT = "auto-improvement-pr-fixer"
 
 #: How long a thread waits on the loop-bridged status fetch. The provider layer
 #: has its own timeouts; this only guards against a wedged loop.
@@ -1085,6 +1088,8 @@ class PRWatcherRegistry:
 
         if SessionAgentRunner.available():
             session_runner = SessionAgentRunner(
+                # Its own agent: discovery's (agents/discovery.json) only reads and searches.
+                agent_name=WATCHER_AGENT,
                 default_timeout_s=DEFAULT_NUDGE_TIMEOUT_S,
                 stop_check=stop_ev.is_set,
                 on_activity=_activity,

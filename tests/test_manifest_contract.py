@@ -106,6 +106,18 @@ _STATIC_IMPORT = re.compile(
 )
 
 
+#: What this tree declares beyond the built-in copy adoption compares it with, and nothing
+#: else: the two flags the unattended pooled turns need (``spine/turn_pool.py``), each held
+#: on the update that adds it until the owner approves it, and the PR watcher's own agent.
+#: Adoption refuses an unattended grant the built-in copy did not hold
+#: (``builtin_adoption_checks.widening_refusal``), so the adoption pin moves to a tree that
+#: declares it only once Kiro Crew's copy does (PORTING gap 15).
+AHEAD_OF_THE_BUILTIN: dict[str, object] = {
+    "permissions": {"agentTurns": True, "unattended": True},
+    "agents": ["agents/pr-fixer.json"],
+}
+
+
 def _manifest() -> dict:
     return json.loads((APP_ROOT / "app.json").read_text(encoding="utf-8"))
 
@@ -179,7 +191,24 @@ class TestTheManifest:
             "agents",
             "skills",
         ):
-            assert manifest.get(key) == builtin.get(key), key
+            expected = builtin.get(key)
+            ahead = AHEAD_OF_THE_BUILTIN.get(key)
+            if isinstance(ahead, dict):
+                expected = {**expected, **ahead}
+            elif isinstance(ahead, list):
+                expected = [*expected, *ahead]
+            assert manifest.get(key) == expected, key
+
+    def test_each_flag_ahead_of_the_builtin_waits_for_the_owner_on_an_update(self) -> None:
+        """Neither is in the built-in copy, so an update that adds one is held until the
+        owner approves it, and nothing runs on it before that."""
+        from kiro_crew.apps.update_consent import _BOOL_FIELDS
+
+        ahead = AHEAD_OF_THE_BUILTIN["permissions"]
+        assert isinstance(ahead, dict)
+        for flag in ahead:
+            assert flag not in _builtin()["permissions"], flag
+            assert flag in _BOOL_FIELDS, flag
 
     def test_the_version_is_never_below_the_builtins(self) -> None:
         """A patch release here moves ahead of the fixture; the pin release moves the
@@ -299,6 +328,7 @@ class TestTheManifest:
             "auto-improvement-pr-author",
             "auto-improvement-scout",
             "auto-improvement-engineer",
+            "auto-improvement-pr-fixer",
         }
         for rel in manifest["skills"]:
             assert (APP_ROOT / rel / "SKILL.md").is_file(), rel

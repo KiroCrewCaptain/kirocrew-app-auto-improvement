@@ -43,7 +43,8 @@
     "agents/discovery.json",
     "agents/pr-author.json",
     "agents/scout.json",
-    "agents/engineer.json"
+    "agents/engineer.json",
+    "agents/pr-fixer.json"
   ],
   "backend": {
     "hooks": {
@@ -82,7 +83,9 @@
     ],
     "network": true,
     "storage": true,
-    "members": true
+    "members": true,
+    "agentTurns": true,
+    "unattended": true
   },
   "dependencies": {
     "commands": [

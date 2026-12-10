@@ -30,9 +30,18 @@ Enabling the app also creates two Crew Members: **auto-improvement-scout** and
 talk to either member, or inspect its private memory. Each has its own memory;
 the Scout's candidate report is the handoff to the Engineer.
 
-The Run button coordinates their work. The Scout investigates; the Engineer
-implements candidates in isolated worktrees; the app's deterministic tests and
-measurements decide acceptance. Each assignment has a fresh conversation,
+The Run button coordinates their work. Discovery reads the repository copy for
+candidates; the Engineer implements them in isolated worktrees; the app's
+deterministic tests and measurements decide acceptance.
+
+Discovery is an unattended agent turn of the app's own: its agent may only read and
+search, and Kiro Crew approves each read or search only inside the repository copy and
+refuses everything else without asking. It needs the app's **agent turns** and
+**unattended tasks** permissions; an update that adds them waits for you, so approve
+them on the app's page, or discovery is refused. It runs on **KAS**, Kiro Crew's
+default engine. On Kiro CLI it is refused, because Kiro CLI reads files without asking,
+and on any other engine it is refused as not supported yet: set `agent.acp_backend` to
+`kas`, or remove the setting. Each assignment has a fresh conversation,
 listed in member activity and chat history. The run feed identifies its member;
 open that member's activity to inspect the assignment conversation.
 Member identity, rules and memory survive the next run.
