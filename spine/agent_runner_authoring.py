@@ -81,10 +81,9 @@ def _raise_on_failed_status(st: subprocess.CompletedProcess[str]) -> None:
 
 
 def author_bug_fix(
-    # ``Any``, not ``AgentRunner``: the runner is DUCK-TYPED — anything exposing
-    # ``run(prompt, ...) -> AgentResult`` qualifies, and the in-process
-    # ``SessionAgentRunner`` (the default path) is deliberately NOT a subclass. The
-    # narrower annotation was simply wrong about what the spine passes.
+    # ``Any``: the runner is DUCK-TYPED — anything exposing
+    # ``run(prompt, ...) -> AgentResult`` qualifies (the member team's ``CrewRunner``
+    # is not a ``SessionAgentRunner``).
     runner: Any,
     *,
     candidate,
@@ -205,8 +204,8 @@ def author_bug_fix(
     # MAX_TURNS cap is expected here (the agent often finishes the fix, then over-iterates
     # until the cap fires): the completed fix is already on disk, so we still harvest it and
     # let the deterministic RED→GREEN gate decide. Both are the runner's bounded "expected"
-    # exits — the session path returns ``max_turns (N) reached`` for the ACP turn cap, the
-    # subprocess path returns ``timeout after Ns`` — so they are treated identically. A turn
+    # exits — the runner returns ``max_turns (N) reached`` for the ACP turn cap and
+    # ``timeout after Ns`` for its wall clock — so they are treated identically. A turn
     # the backend ended unfinished (its own prompt timeout, a stale_recover, a stream that
     # ended first) is cut off the same way, so it is harvested too. Only a
     # genuine failure (provider died, agent binary missing, explicit stop) means there's

@@ -3,8 +3,7 @@
 The UI polls a feed of what the unattended agent is doing. ``_LineBuffer`` coalesces the
 provider's sub-word text chunks into whole lines; ``_tool_detail`` names the file or
 command a tool call targets, and ``_detail_is_richer`` decides when a refinement upgrades
-the line the feed already shows; ``_summarize_stream_event`` turns one ``stream-json``
-line of the subprocess runner into a feed event.
+the line the feed already shows.
 
 The facade ``spine.agent_runner`` serves every name here and is the import path callers
 use; a patch through it reaches this module (``kiro_crew._facade_mirror``).
@@ -118,43 +117,3 @@ def _detail_is_richer(refined: str, prior: str) -> bool:
     if "/" in refined and "/" not in prior:
         return True
     return len(refined) > len(prior) + 3
-
-
-def _summarize_stream_event(obj: dict) -> dict | None:
-    """Turn one ``stream-json`` line into a concise activity event for the UI feed, or
-    None to skip. We surface the human-meaningful turns: assistant text (truncated), a
-    tool invocation (which tool + a short target), and the final result line. We avoid
-    dumping raw tool *output* (can be huge / noisy) — the UI feed wants "what is the
-    agent doing", not full payloads."""
-    t = obj.get("type")
-    # Assistant turn: may carry text and/or tool_use blocks.
-    if t == "assistant":
-        msg = obj.get("message", {}) or {}
-        content = msg.get("content", []) or []
-        for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict):
-                continue
-            bt = block.get("type")
-            if bt == "tool_use":
-                name = block.get("name", "tool")
-                inp = block.get("input", {}) or {}
-                # a short, safe target hint per common tool
-                hint = (
-                    inp.get("file_path")
-                    or inp.get("path")
-                    or inp.get("pattern")
-                    or inp.get("command")
-                    or inp.get("description")
-                    or ""
-                )
-                if isinstance(hint, str) and len(hint) > 80:
-                    hint = hint[:77] + "…"
-                return {"kind": "tool", "tool": name, "detail": str(hint)}
-            if bt == "text":
-                txt = (block.get("text") or "").strip()
-                if txt:
-                    return {"kind": "text", "detail": txt[:200]}
-        return None
-    if t == "result":
-        return {"kind": "result", "detail": ("done" if not obj.get("is_error") else "error")}
-    return None

@@ -167,7 +167,7 @@ class Driver:
         # calibration shouldn't block the run — the keeper still gates every real win on
         # the band. The do-not-pollute gate stays HARD. Default False = strict (§7.1).
         self.canary_advisory = canary_advisory
-        # OPTIONAL headless agent runner (claude -p) for authoring bug fixes (the one
+        # OPTIONAL headless agent runner for authoring bug fixes (the one
         # intelligent step). Threaded into the Proposer. None = offline spine (no
         # fabricated fixes; bug candidates without a mechanical seed are skipped).
         self._agent_runner = agent_runner

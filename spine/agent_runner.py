@@ -1,24 +1,19 @@
-"""Headless ``claude -p`` agent runner — the *intelligent* step of the loop.
+"""The spine agent runner — the *intelligent* step of the loop.
 
-Ported from the original framework's ``autoloop/claude_runner.py`` (which produced
-17 perf + 18 bug draft CRs). The autonomous loop uses the model only for the steps
-that need judgement — author a bug fix (reproducing test + source edit) inside an
-isolated worktree, or refine a perf edit. Orchestration, gating (build + RED→GREEN /
-A-B noise band), verification, dedup, and CR drafting stay deterministic Python in the
-spine; THIS is the one place a model is invoked.
+The autonomous loop uses the model only for the steps that need judgement — author a bug
+fix (reproducing test + source edit) inside an isolated worktree, or refine a perf edit.
+Orchestration, gating (build + RED→GREEN / A-B noise band), verification, dedup, and CR
+drafting stay deterministic Python in the spine; THIS is the one place a model is invoked.
 
-The runner is a thin subprocess wrapper that:
-  - runs ``claude -p`` with a prompt (cwd'd into the candidate worktree),
-  - bypasses interactive permission prompts (the worktree is throwaway + isolated and
-    the clone is push-disabled — the blast radius is contained by gating + no-push),
-  - enforces a timeout, accumulates cost so the driver's ``--max-cost`` ceiling is live,
-  - NEVER raises on model-side failure (returns a result the caller inspects).
+:class:`SessionAgentRunner` drives a Kiro Crew provider session for a prompt (cwd'd into
+the candidate worktree). It answers the session's permission requests itself, enforces a
+timeout, accumulates cost so the driver's ``--max-cost`` ceiling is live, and NEVER
+raises on model-side failure (it returns a result the caller inspects).
 
 It is OPTIONAL and INJECTED: the spine works headless/offline without it (the offline
 profile's ``propose`` realizes mechanical perf seeds and the bug ``propose`` returns
 False = "awaiting the agent edit"). When a runner is wired (the backend app passes one),
-bug candidates get a real authored fix and the loop produces real draft CRs — matching
-the original framework end-to-end.
+bug candidates get a real authored fix and the loop produces real draft CRs.
 """
 
 from __future__ import annotations
@@ -31,15 +26,12 @@ import hashlib
 import importlib as _importlib
 import json
 import logging
-import os
 import shlex  # noqa: F401
 import shutil
-import signal
-import subprocess
+import subprocess  # noqa: F401
 import sys as _sys
 import threading
 import time
-from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace  # noqa: F401
@@ -50,7 +42,6 @@ from .agent_runner_authoring import _UNFINISHED_TURN_ERROR
 from .agent_runner_feed import (
     _detail_is_richer,
     _LineBuffer,
-    _summarize_stream_event,
     _tool_detail,
 )
 from .agent_runner_gate import (
@@ -78,16 +69,11 @@ TOOL_DENY = _host.need("hooks", "TOOL_DENY")
 HookManager = _host.need("hooks", "HookManager")
 hook_gate_kwargs = _host.need("hooks", "hook_gate_kwargs")
 hooks_config_from_config_dict = _host.need("hooks", "hooks_config_from_config_dict")
-parse_json_object_line = _host.need("json_line", "parse_json_object_line")
 _steer_host_deny = _host.need("llm_helpers", "_steer_host_deny")
 OUTCOME_PENDING_APPROVAL = _host.need("permission_floor", "OUTCOME_PENDING_APPROVAL")
 OUTCOME_REJECTED_TRANSPORT_FLOOR = _host.need(
     "permission_floor", "OUTCOME_REJECTED_TRANSPORT_FLOOR"
 )
-redact_via_context = _host.need("platform.context", "redact_via_context")
-SIGKILL = _host.need("platform_compat", "SIGKILL")
-kill_process_tree = _host.need("platform_compat", "kill_process_tree")
-popen_limited = _host.need("sandbox", "popen_limited")
 
 
 def _make_provider_factory(cfg):
@@ -98,7 +84,6 @@ def _make_provider_factory(cfg):
     return _host.require("config.loader", "build_provider_factory")(cfg)
 
 
-sandboxed_spawn_argv = _host.need("sandbox", "sandboxed_spawn_argv")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 logger = logging.getLogger(__name__)
@@ -112,9 +97,6 @@ _AUDIT_UNAVAILABLE_REASON = (
     "approval is on the Security Event Log, and that record could not be "
     "written, so the call was refused rather than run unaudited"
 )
-
-# The headless Claude Code binary. Overridable for tests / alternate installs.
-CLAUDE_BIN = os.environ.get("AUTO_IMPROVEMENT_CLAUDE_BIN", "claude")
 
 #: The stop reason on the ``EVENT_COMPLETE`` the ACP session handle yields when a prompt
 #: times out before the backend finished the turn (``acp/session_handle_dispatch.py``). It has no
@@ -130,10 +112,6 @@ class AgentResult:
     cost_usd: float = 0.0
     duration_s: float = 0.0
     raw: dict = field(default_factory=dict)
-
-
-# Shared with the gate — see ``push_policy.strip_credential_env``.
-from .push_policy import strip_credential_env  # noqa: E402
 
 
 def _same_bytes(path: Path, desired: bytes) -> bool:
@@ -169,535 +147,25 @@ def _install_agent_copy(src: Path, dest: Path, desired: bytes, agent_name: str) 
     return True
 
 
-def _unlink_quietly(path: object) -> None:
-    """Remove a sandbox launcher temp file. Never raises — losing the cleanup of a temp
-    file must not fail an otherwise-successful agent run."""
-    if not path:
-        return
-    try:
-        Path(str(path)).unlink(missing_ok=True)
-    except OSError:
-        logger.debug("could not remove sandbox launcher temp file", exc_info=True)
-
-
-def _audit_unattended_agent(*, cwd: str | None, model: str | None, max_turns: int) -> bool:
-    """Record the launch of a permissionless agent in the SEL. False = do not launch.
-
-    `--dangerously-skip-permissions` makes the whole subprocess a single unattended
-    approval covering every tool it will use, so this one event is the audit trail for
-    all of them. `critical=True` writes it synchronously and re-raises on a filesystem
-    failure, which is what lets the caller deny rather than run untraced — the same
-    audit-or-deny contract as the session path's per-tool approval.
-    """
-    try:
-        sel = _host.require("sel", "sel")
-
-        sel().log_tool_invocation(
-            session_key="auto-improvement-subprocess",
-            agent="auto-improvement",
-            source="auto_improvement_loop",
-            tool_name="claude-cli",
-            tool_kind="agent_subprocess",
-            outcome="auto_approved",
-            resources=str(cwd or ""),
-            metadata={
-                "unattended": True,
-                "skip_permissions": True,
-                "model": str(model or ""),
-                "max_turns": int(max_turns),
-                "containment": "worktree+push_disabled_clone",
-            },
-            critical=True,
-        )
-        return True
-    except Exception:  # noqa: BLE001 - audit failure must deny, not launch
-        logger.warning("SEL audit failed for the unattended agent launch — refusing to launch")
-        return False
-
-
-class AgentRunner:
-    """A cost-accumulating ``claude -p`` invoker. One instance per run so the driver's
-    cost meter can read cumulative spend (``--max-cost`` ceiling). Thread-safe cost add
-    so a future parallel fan-out stays correct."""
-
-    def __init__(
-        self,
-        *,
-        model: str | None = None,
-        default_timeout_s: float = 1800.0,
-        stop_check=None,
-        on_activity=None,
-    ) -> None:
-        self.model = model
-        self.default_timeout_s = default_timeout_s
-        self._cost_lock = threading.Lock()
-        self._total_cost_usd = 0.0
-        # Optional callable() -> bool polled while waiting on the agent subprocess so a
-        # clean-stop request terminates the in-flight ``claude -p`` instead of letting it
-        # run to ``--max-turns`` (each turn is real cost). Default: no stop check; the
-        # subprocess runs to its own timeout. The driver wires this to its ``_stop``
-        # flag so a UI Stop click actually aborts pending agent calls.
-        self._stop_check = stop_check
-        # Optional callable(dict) -> None invoked for each streamed agent turn (assistant
-        # text, a tool_use, a tool_result). This is what turns the dead "proposing
-        # fixes…" placeholder into a live feed of what the agent is actually doing — the
-        # backend wires it to a ring buffer the UI polls. When set, the runner uses
-        # ``--output-format stream-json`` and parses stdout line-by-line; when None it
-        # keeps the cheaper one-shot ``json`` path.
-        self._on_activity = on_activity if callable(on_activity) else None
-
-    def total_cost_usd(self) -> float:
-        with self._cost_lock:
-            return self._total_cost_usd
-
-    @staticmethod
-    def _terminate_group(popen: subprocess.Popen) -> None:
-        """Kill the agent subprocess AND any children it spawned. ``claude -p`` forks an
-        editor + helpers; a plain ``popen.kill()`` only signals the parent and leaves the
-        children running (the symptom we hit: agents kept costing money after Stop).
-        Using ``start_new_session=True`` made the child a process-group leader, so a
-        SIGTERM to the negative pid signals every descendant cleanly.
-
-        Uses platform_compat.kill_process_tree for cross-platform support (Windows
-        lacks os.killpg/os.getpgid)."""
-        try:
-            kill_process_tree(popen.pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, OSError, ValueError):
-            try:
-                popen.kill()
-            except Exception:  # noqa: BLE001
-                pass
-        try:
-            popen.wait(timeout=3.0)
-        except subprocess.TimeoutExpired:
-            try:
-                kill_process_tree(popen.pid, SIGKILL)
-            except Exception:  # noqa: BLE001
-                pass
-
-    @staticmethod
-    def available() -> bool:
-        """True iff the headless agent binary is on PATH — lets the backend decide
-        whether to wire a real runner or stay offline (no fabricated fixes)."""
-        return shutil.which(CLAUDE_BIN) is not None
-
-    def _spawn_sandboxed_agent(self, cmd: list[str], cwd: str | None):
-        """Launch the agent CLI inside the OS sandbox. Returns ``(popen, cleanup_path)``.
-
-        A separate, uniquely-named method rather than inline in ``run``: the spawn audit
-        keys findings by ``file::function``, and this module has TWO ``run`` methods
-        (``AgentRunner`` and ``SessionAgentRunner``). Inline, the sandboxed spawn was
-        attributed to the wrong one and read as unrouted — a real reporting gap, since the
-        audit is what guarantees every agent-influenced spawn is sandboxed.
-
-        This agent runs with ``--dangerously-skip-permissions``, so its Bash tool is
-        unattended: the worktree stays VISIBLE (there would be nothing to edit otherwise)
-        while the operator's credential directories are hidden and the environment is
-        scrubbed. Sandboxing is what makes keeping this fallback safe — a malicious
-        repository prompt cannot reach credentials outside the worktree — so the only
-        path that works when no in-process provider is configured stays available.
-        """
-        root = str(Path(cwd).resolve()) if cwd else None
-        # STRICT mode, not the default "standard": "standard" deliberately leaves ~/.aws
-        # visible so a test suite can use the AWS CLI, but the fix-AUTHORING agent has no
-        # such need and runs `--dangerously-skip-permissions`, so it should see no
-        # credential dir at all. Verified on this host that "standard" left ~/.aws
-        # readable to the child; "strict" hides it (+ .gnupg, gh, gcloud, kube, …).
-        # strip_python_env so the agent's own tooling can't inherit Kiro Crew's interpreter
-        # paths and import from this process's tree.
-        sandboxed, scrubbed_env, cleanup = sandboxed_spawn_argv(
-            list(cmd),
-            mode="strict",
-            strip_python_env=True,
-            extra_visible_dirs=((root,) if root else ()),
-        )
-        # Strip credential-shaped names the SHARED scrub list misses. Measured on this
-        # host: `GITHUB_TOKEN` survives `scrub_env` (its list covers AWS_SECRET/SLACK_*/
-        # TELEGRAM_* but not GITHUB_*), so an exported token reached this agent — which runs
-        # `--dangerously-skip-permissions`, meaning a repository instruction could use it.
-        # Review raised this repeatedly; the gate already defends this way
-        # (`profiles/github_repo/profile.py:strip_credential_env`) and the agent spawn is
-        # the other place untrusted content executes, so it gets the same treatment.
-        scrubbed_env = strip_credential_env(scrubbed_env)
-        popen = popen_limited(
-            # argv LIST, no shell=True, so there is no shell to inject into and
-            # shlex.quote() does not apply. Every element is either a literal or a value
-            # the app itself computed (prompt text, model name, worktree paths); an argv
-            # element can only ever be one argument to CLAUDE_BIN.
-            sandboxed,
-            cwd=root,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            bufsize=1,  # line-buffered so streamed lines arrive promptly
-            env=scrubbed_env,
-            # Make the child its own process group so we can kill it (and any children it
-            # spawned) cleanly on stop without taking the parent down.
-            start_new_session=True,
-        )
-        return popen, cleanup
-
-    def run(
-        self,
-        prompt: str,
-        *,
-        cwd: str | None = None,
-        allowed_tools: list[str] | None = None,
-        append_system: str | None = None,
-        max_turns: int = 40,
-        timeout_s: float | None = None,
-        add_dirs: list[str] | None = None,
-    ) -> AgentResult:
-        """Invoke ``claude -p``. Returns an :class:`AgentResult`; never raises on a
-        model-side failure (mirrors the original ``run_claude`` contract)."""
-        timeout_s = self.default_timeout_s if timeout_s is None else timeout_s
-        streaming = self._on_activity is not None
-        cmd = (
-            [
-                CLAUDE_BIN,
-                "-p",
-                prompt,
-                # stream-json emits one JSON object per line as the agent works (assistant
-                # turns, tool_use, tool_result), so the UI can show a live feed instead of a
-                # frozen "proposing fixes…". --verbose is required for stream-json with -p.
-                # Without an activity sink we keep the cheaper one-shot json envelope.
-                "--output-format",
-                "stream-json",
-                "--verbose",
-            ]
-            if streaming
-            else [
-                CLAUDE_BIN,
-                "-p",
-                prompt,
-                "--output-format",
-                "json",
-            ]
-        )
-        cmd += [
-            "--max-turns",
-            str(max_turns),
-            # Unattended loop; worktrees are throwaway + isolated and the clone is
-            # push-disabled, so bypass interactive prompts. Blast radius = the worktree.
-            "--dangerously-skip-permissions",
-            # NO MCP servers. The fix-authoring agent only needs file/shell tools
-            # (Bash/Read/Edit/Write/Grep/Glob); without this it inherits the user's full
-            # ~/.claude.json MCP config (15+ servers — aim, badger, node servers, …) and
-            # spends MINUTES booting that stack per candidate (the "stuck on write-a-fix"
-            # symptom). An empty strict config boots with zero servers → fast startup.
-            "--strict-mcp-config",
-            "--mcp-config",
-            '{"mcpServers":{}}',
-        ]
-        # `if allowed_tools:` is WRONG for an empty list: `[]` means "no tools at all"
-        # (agent_discovery's forced-answer pass), but falsy-empty omits the flag entirely
-        # and this path also passes `--dangerously-skip-permissions` — so the supposedly
-        # tool-free agent would get everything. The SESSION path's `_tool_permitted` makes
-        # the same decision; the subprocess path has its own copy of it. `None` still means
-        # "no restriction imposed".
-        if allowed_tools is not None:
-            if allowed_tools:
-                cmd += ["--allowed-tools", *allowed_tools]
-            else:
-                # Deny every tool. `--allowed-tools` with an empty value is not a reliable
-                # way to say that, so name a tool that does not exist: nothing can match it.
-                cmd += ["--allowed-tools", "__none__"]
-        if append_system:
-            cmd += ["--append-system-prompt", append_system]
-        if self.model:
-            cmd += ["--model", self.model]
-        for d in add_dirs or []:
-            cmd += ["--add-dir", d]
-
-        t0 = time.monotonic()
-        # AUDIT-OR-DENY, matching `SessionAgentRunner._approve`. This fallback passes
-        # `--dangerously-skip-permissions`, so the whole subprocess is one unattended
-        # blanket approval and the SEL entry is the only record it happened. Without it
-        # the two runner paths disagree: the session path refuses an unauditable tool
-        # while this one would run a permissionless agent silently, an asymmetry that
-        # amounts to a sandbox bypass.
-        #
-        # The containment argument for the spawn itself is unchanged and recorded in
-        # test_spawn_audit (argv[0] is a module constant, the agent edits only files
-        # inside a throwaway worktree of a push-disabled clone, and executing those files
-        # is routed separately through the sandbox). What was missing was the trail.
-        if not _audit_unattended_agent(cwd=cwd, model=self.model, max_turns=max_turns):
-            return AgentResult(
-                ok=False,
-                error="refusing to launch an unattended agent that cannot be audited",
-                duration_s=time.monotonic() - t0,
-            )
-        # Route the fallback agent through the OS sandbox, the same chokepoint the gate's
-        # test execution uses (`profiles/github_repo/profile.py::_run`). This agent runs
-        # with `--dangerously-skip-permissions`, so its Bash tool is unattended: the
-        # worktree must stay VISIBLE (there would be nothing to edit otherwise) while the
-        # operator's credential directories are hidden and the environment is scrubbed.
-        #
-        # Sandboxed rather than deleted: the sandbox keeps a malicious repository prompt
-        # from reaching credentials outside the worktree without removing the only path
-        # that works when no in-process provider is configured. Deleting it would turn
-        # "no provider" from "degraded but functional" into "silently does nothing".
-        try:
-            popen, cleanup = self._spawn_sandboxed_agent(cmd, cwd)
-        except FileNotFoundError:
-            _unlink_quietly(cleanup)
-            return AgentResult(
-                ok=False,
-                error=f"agent binary not found: {CLAUDE_BIN}",
-                duration_s=time.monotonic() - t0,
-            )
-        except Exception as e:  # noqa: BLE001
-            _unlink_quietly(cleanup)
-            return AgentResult(
-                ok=False, error=f"{type(e).__name__}: {e}", duration_s=time.monotonic() - t0
-            )
-
-        # `sandboxed_spawn_argv` may write a launcher script the caller owns; its contract
-        # is that the caller unlinks it once the child is done with it. The streaming
-        # path has many exits, so this is a finally rather than a call per return.
-        try:
-            if streaming:
-                return self._run_streaming(popen, t0, timeout_s, cwd=cwd)
-        finally:
-            _unlink_quietly(cleanup)
-
-        # ── one-shot json path (no activity sink) ──────────────────────────────
-        deadline = t0 + timeout_s
-        try:
-            while True:
-                try:
-                    stdout, stderr = popen.communicate(timeout=2.0)
-                    break  # process exited; stdout/stderr captured
-                except subprocess.TimeoutExpired:
-                    pass  # not done yet
-                if self._stop_check is not None and self._stop_check():
-                    self._terminate_group(popen)
-                    return AgentResult(
-                        ok=False, error="stopped by request", duration_s=time.monotonic() - t0
-                    )
-                if time.monotonic() > deadline:
-                    self._terminate_group(popen)
-                    return AgentResult(
-                        ok=False,
-                        error=f"timeout after {timeout_s}s",
-                        duration_s=time.monotonic() - t0,
-                    )
-        except Exception as e:  # noqa: BLE001
-            self._terminate_group(popen)
-            return AgentResult(
-                ok=False, error=f"{type(e).__name__}: {e}", duration_s=time.monotonic() - t0
-            )
-
-        proc = type("P", (), {"returncode": popen.returncode, "stdout": stdout, "stderr": stderr})()
-
-        dur = time.monotonic() - t0
-        if proc.returncode != 0:
-            # Redact BEFORE the tail cut: a credential straddling the bound keeps its
-            # right half otherwise, a fragment no downstream pass can match. Tail (not
-            # a head bound) because the END of stderr carries the
-            # actionable error; slicing redacted text can at worst split a marker.
-            return AgentResult(
-                ok=False,
-                error=f"exit {proc.returncode}: {redact_via_context(proc.stderr or '')[-400:]}",
-                duration_s=dur,
-            )
-        try:
-            envelope = json.loads(proc.stdout)
-        except json.JSONDecodeError:
-            return AgentResult(
-                ok=False,
-                error="unparseable claude json envelope",
-                duration_s=dur,
-                raw={"stdout": proc.stdout[-400:]},
-            )
-
-        result_text = envelope.get("result", "")
-        cost = float(envelope.get("total_cost_usd", 0.0) or 0.0)
-        with self._cost_lock:
-            self._total_cost_usd += cost
-        if envelope.get("is_error"):
-            return AgentResult(
-                ok=False,
-                text=str(result_text),
-                error="claude reported is_error",
-                cost_usd=cost,
-                duration_s=dur,
-                raw=envelope,
-            )
-        return AgentResult(
-            ok=True,
-            text=result_text if isinstance(result_text, str) else json.dumps(result_text),
-            cost_usd=cost,
-            duration_s=dur,
-            raw=envelope,
-        )
-
-    def _emit_activity(self, ev: dict) -> None:
-        try:
-            self._on_activity(ev)  # type: ignore[misc]
-        except Exception:  # noqa: BLE001 — a sink error must never break the run
-            pass
-
-    def _run_streaming(
-        self, popen, t0: float, timeout_s: float, *, cwd: str | None = None
-    ) -> AgentResult:
-        """Read ``stream-json`` stdout line-by-line, emit one activity event per turn,
-        and assemble the final result. Honors stop + timeout the same as the one-shot
-        path. The final ``type:"result"`` line carries the cost + result text."""
-        result_text = ""
-        cost = 0.0
-        is_error = False
-        deadline = t0 + timeout_s
-        # Drain stderr CONCURRENTLY on a daemon thread into a bounded tail. Reading only
-        # stdout below would let a chatty child fill the 64KB stderr pipe and BLOCK —
-        # a silent deadlock that only the timeout SIGTERM would break.
-        stderr_chunks: deque = deque(maxlen=16)
-
-        def _drain_stderr() -> None:
-            try:
-                if popen.stderr is None:
-                    return
-                for chunk in popen.stderr:
-                    stderr_chunks.append(chunk)
-            except Exception:  # noqa: BLE001 — draining must never raise into the run
-                pass
-
-        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
-        stderr_thread.start()
-        try:
-            for line in popen.stdout:  # iterates as lines arrive (line-buffered)
-                if self._stop_check is not None and self._stop_check():
-                    self._terminate_group(popen)
-                    return AgentResult(
-                        ok=False, error="stopped by request", duration_s=time.monotonic() - t0
-                    )
-                if time.monotonic() > deadline:
-                    self._terminate_group(popen)
-                    return AgentResult(
-                        ok=False,
-                        error=f"timeout after {timeout_s}s",
-                        duration_s=time.monotonic() - t0,
-                    )
-                obj = parse_json_object_line(line)
-                if obj is None:
-                    continue
-                act = _summarize_stream_event(obj)
-                if act:
-                    self._emit_activity(act)
-                    # AUDIT each tool the agent actually used, not just the one blanket
-                    # launch event. The launch is logged `critical=True` before spawn, but
-                    # that records "an unattended agent started" — it says nothing about
-                    # WHICH tools it then ran, so a forensic query could not answer "did
-                    # this run touch a shell?". The stream already carries `tool_use`
-                    # blocks (that is what drives the UI feed), so the information was
-                    # present and simply not persisted. This brings the subprocess
-                    # fallback to the same per-tool visibility the session path gets from
-                    # its approval hook.
-                    if act.get("kind") == "tool":
-                        _audit_fallback_tool(
-                            tool=str(act.get("tool") or "tool"),
-                            detail=str(act.get("detail") or ""),
-                            cwd=cwd,
-                        )
-                if obj.get("type") == "result":
-                    result_text = obj.get("result", "") or ""
-                    cost = float(obj.get("total_cost_usd", 0.0) or 0.0)
-                    is_error = bool(obj.get("is_error"))
-        except Exception as e:  # noqa: BLE001
-            self._terminate_group(popen)
-            return AgentResult(
-                ok=False, error=f"{type(e).__name__}: {e}", duration_s=time.monotonic() - t0
-            )
-        try:
-            popen.wait(timeout=10)
-        except Exception:  # noqa: BLE001
-            self._terminate_group(popen)
-        stderr_thread.join(timeout=2.0)  # let the drain finish; tail comes from its buffer
-        # Redact BEFORE the tail cut, same reason as the non-streaming path above.
-        stderr_tail = redact_via_context("".join(stderr_chunks))[-400:]
-
-        dur = time.monotonic() - t0
-        with self._cost_lock:
-            self._total_cost_usd += cost
-        if popen.returncode not in (0, None):
-            return AgentResult(
-                ok=False,
-                error=f"exit {popen.returncode}: {stderr_tail}",
-                cost_usd=cost,
-                duration_s=dur,
-            )
-        if is_error:
-            return AgentResult(
-                ok=False,
-                text=str(result_text),
-                error="claude reported is_error",
-                cost_usd=cost,
-                duration_s=dur,
-            )
-        return AgentResult(
-            ok=True,
-            text=result_text if isinstance(result_text, str) else "",
-            cost_usd=cost,
-            duration_s=dur,
-        )
-
-
-def _audit_fallback_tool(*, tool: str, detail: str, cwd: str | None) -> None:
-    """Record ONE tool the subprocess fallback's agent used.
-
-    NOT ``critical=True``, unlike the launch event: by the time this fires the tool has
-    already run inside the sandbox, so there is nothing left to deny and raising here would
-    only turn an audit-sink problem into a failed run. The audit-or-DENY decision for this
-    path is the launch event plus the pre-spawn governance gate
-    (:func:`_governance_denial`) and the shell denylist; this is the audit-or-RECORD half.
-
-    ``detail`` is the same short target hint the UI feed shows (a path, a pattern, a
-    command) — agent-influenced text, so it is redacted before it reaches a log that is
-    signed as-written, and truncated because a tool input can be arbitrarily long.
-    """
-    try:
-        redact = _host.require("security", "redact")
-
-        safe_detail = redact(detail)[:200]
-    except Exception:  # noqa: BLE001 — never let a redactor failure emit raw agent text
-        safe_detail = "[redaction unavailable]"
-    try:
-        sel = _host.require("sel", "sel")
-
-        sel().log_tool_invocation(
-            session_key="auto-improvement-subprocess",
-            agent="auto-improvement",
-            source="auto_improvement_loop",
-            tool_name=tool,
-            tool_kind=tool,
-            outcome="invoked",
-            resources=str(cwd or ""),
-            metadata={"unattended": True, "target": safe_detail},
-        )
-    except Exception:  # noqa: BLE001 — the tool already ran; a log failure must not fail it
-        logger.debug("SEL audit failed for fallback tool %r", tool, exc_info=True)
-
-
 class SessionAgentRunner:
     """A backend-AGNOSTIC agent runner that drives a Kiro Crew **provider/session** instead
     of shelling out to ``claude -p`` directly (task #23). The provider is whatever the
     Kiro Crew config selects (whichever LLM provider backend the user configured), so ANY
     backend can power the autonomous loop — not just a single CLI on PATH.
 
-    It matches :class:`AgentRunner`'s surface exactly (``run`` → :class:`AgentResult`,
-    ``available``, ``total_cost_usd``, ``stop_check``, ``on_activity``), so it is a drop-in
-    where the spine constructs a runner. Internally it bridges the spine's SYNC ``run`` to
-    the provider's ASYNC ``stream``: it spawns the provider cwd'd into the throwaway
-    worktree, streams the task, auto-approves ONLY the allowlisted tools, accumulates the
-    assistant text + cost, and honors stop/timeout — then tears the provider down.
+    Its surface (``run`` → :class:`AgentResult`, ``available``, ``total_cost_usd``,
+    ``stop_check``, ``on_activity``) is what the spine calls on a runner. Internally it
+    bridges the spine's SYNC ``run`` to the provider's ASYNC ``stream``: it spawns the
+    provider cwd'd into the throwaway worktree, streams the task, auto-approves ONLY the
+    allowlisted tools, accumulates the assistant text + cost, and honors stop/timeout —
+    then tears the provider down.
 
     SAFETY / PERMISSIONS: the subagent runs UNATTENDED, so it AUTO-APPROVES every tool/MCP
     the provider requests — blocking on a permission prompt would stall the loop (and there
     is no human to answer). This is safe because the blast radius is already contained: the
     agent works ONLY inside the throwaway, push-disabled worktree, and the spine's edit
     allowlist + RED→GREEN / A-B gate decide what actually ships. It is the session-layer
-    equivalent of the subprocess path's ``--dangerously-skip-permissions``."""
+    equivalent of ``claude -p --dangerously-skip-permissions``."""
 
     def __init__(
         self,
@@ -837,7 +305,7 @@ class SessionAgentRunner:
     ) -> AgentResult:
         """Drive the configured provider through the agentic tool-loop for ``prompt``,
         cwd'd into ``cwd``. Returns an :class:`AgentResult`; never raises on a provider-side
-        failure (mirrors :meth:`AgentRunner.run`)."""
+        failure."""
         timeout_s = self.default_timeout_s if timeout_s is None else timeout_s
         t0 = time.monotonic()
         # This thread runs its own event loop, which the gateway's kiro-cli floor
@@ -1024,8 +492,8 @@ class SessionAgentRunner:
                     # stall the whole loop). The blast radius is already contained: the
                     # agent works ONLY inside the throwaway, push-disabled worktree, and the
                     # spine's edit-allowlist + RED→GREEN/A-B gate decide what actually ships.
-                    # This is the session-layer equivalent of the old subprocess path's
-                    # ``--dangerously-skip-permissions``.
+                    # This is the session-layer equivalent of
+                    # ``claude -p --dangerously-skip-permissions``.
                     #
                     # Approve INLINE (await), exactly as the production task-executor /
                     # channel consumers do (``async for event in client.stream(): await
@@ -1160,9 +628,8 @@ class SessionAgentRunner:
                     self._emit_activity(
                         {"kind": "tool", "tool": getattr(ev, "tool_kind", "tool"), "detail": detail}
                     )
-                    # ENFORCE max_turns on the ACP/session path. Unlike the subprocess runner
-                    # (which passes --max-turns to claude), the streaming provider has no turn
-                    # limit of its own — so a thinking agent with no terminal commitment reads
+                    # ENFORCE max_turns on the ACP/session path. The streaming provider has no
+                    # turn limit of its own — so a thinking agent with no terminal commitment reads
                     # tools until the wall-clock (the discovered=0 over-investigation).
                     # Counting tool calls and stopping at the cap is the real
                     # convergence lever: it ends the stream and returns the accumulated text
@@ -1378,7 +845,7 @@ class SessionAgentRunner:
 
 
 # This module is the facade of the spine agent runner and the path every caller imports.
-# ``AgentRunner``, ``SessionAgentRunner`` and the helpers only they call stay here; the rest
+# ``SessionAgentRunner`` and the helpers only it calls stay here; the rest
 # lives in owner modules beside it, and new work goes to the owner of its responsibility:
 #
 #   ``agent_runner_gate`` -- whether a tool request is refused: the governance chokepoint,
