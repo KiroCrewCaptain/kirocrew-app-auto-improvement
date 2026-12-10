@@ -1031,7 +1031,7 @@ class TestNudgeLoop:
         self._drive(loop, runner, st=st, shared=str(tmp_path))
         call = runner.calls[0]
         assert call["cwd"] == str(tmp_path)
-        assert call["allowed_tools"] == ["Bash", "Read", "Edit", "Write", "Grep", "Glob"]
+        assert call["allowed_tools"] == ["fs_read", "grep", "fs_write"]
         assert call["timeout_s"] == W.DEFAULT_NUDGE_TIMEOUT_S
 
     def test_the_fixing_list_tracks_what_this_pass_is_working_on(
@@ -1632,89 +1632,50 @@ class TestMakeRunner:
         self._accept_egress()
         assert W._watcher_egress_accepted() is True
 
-    def test_no_provider_refuses_the_subprocess_fallback(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Nudging a PR through an unguarded subprocess agent exactly when the platform is
-        unhealthy is worse than not nudging it."""
+    def test_a_gateway_with_no_turn_pool_refuses_the_runner(self) -> None:
+        """No pool means nothing to run the agent on, and there is no other runner to fall
+        back to: the watcher refuses before a clone is made or a suite is run."""
         self._accept_egress()
-        from auto_improvement.spine import agent_runner
+        from auto_improvement.spine import turn_pool
 
-        class Unavailable:
-            @staticmethod
-            def available() -> bool:
-                return False
-
-        monkeypatch.setattr(agent_runner, "SessionAgentRunner", Unavailable)
+        assert turn_pool.turns_available() is False, "the test host's context gives no turns"
         reg = _reg()
         st = W.WatcherState(fp="fp1", pr="x")
-        with pytest.raises(RuntimeError, match="refusing the subprocess fallback"):
+        with pytest.raises(RuntimeError, match="watcher runner refused") as caught:
             reg._make_runner(st, threading.Event())
+        assert turn_pool.NO_TURNS_MESSAGE in str(caught.value)
 
-    def test_an_unregisterable_agent_refuses_rather_than_falling_back(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Falling through would bypass the provider's own permission gate."""
-        self._accept_egress()
-        from auto_improvement.spine import agent_runner
-
-        class Unregisterable:
-            def __init__(self, **kwargs: Any) -> None:
-                pass
-
-            @staticmethod
-            def available() -> bool:
-                return True
-
-            def ensure_agent_registered(self) -> bool:
-                return False
-
-        monkeypatch.setattr(agent_runner, "SessionAgentRunner", Unregisterable)
-        reg = _reg()
-        st = W.WatcherState(fp="fp1", pr="x")
-        with pytest.raises(RuntimeError, match="tool-restricted agent"):
-            reg._make_runner(st, threading.Event())
-
-    def test_a_registered_runner_is_wired_to_the_stop_flag_and_the_log(
-        self, monkeypatch: pytest.MonkeyPatch
+    def test_the_runner_is_a_pooled_turn_on_the_watchers_own_agent(
+        self, monkeypatch: pytest.MonkeyPatch, loop: Any
     ) -> None:
         self._accept_egress()
-        from auto_improvement.spine import agent_runner
+        from auto_improvement.spine import turn_pool
 
-        built: dict[str, Any] = {}
-
-        class Ready:
-            def __init__(self, **kwargs: Any) -> None:
-                built.update(kwargs)
-
-            @staticmethod
-            def available() -> bool:
-                return True
-
-            def ensure_agent_registered(self) -> bool:
-                return True
-
-        monkeypatch.setattr(agent_runner, "SessionAgentRunner", Ready)
+        monkeypatch.setattr(turn_pool, "_turns", lambda: object())
         reg = _reg()
         st = W.WatcherState(fp="fp1", pr="x")
         with reg._lock:
             reg._watchers["fp1"] = st
         stop_ev = threading.Event()
-        runner = reg._make_runner(st, stop_ev)
-        assert isinstance(runner, Ready)
-        assert built["default_timeout_s"] == W.DEFAULT_NUDGE_TIMEOUT_S
-        # Its own agent, never discovery's, which only reads and searches.
-        assert built["agent_name"] == W.WATCHER_AGENT == "auto-improvement-pr-fixer"
-        # The stop flag must abort an in-flight turn; otherwise a stop waits out 30 minutes.
-        assert built["stop_check"]() is False
+        runner = reg._make_runner(st, stop_ev, loop)
+        assert isinstance(runner, turn_pool.PoolTurnRunner)
+        # Its own agent, never discovery's, allowed exactly its read, search and write.
+        assert runner.agent == W.WATCHER_AGENT == "auto-improvement-pr-fixer"
+        assert runner.tools == ("fs_read", "grep", "fs_write")
+        assert runner.label == "watcher"
+        assert runner._loop is loop
+        assert runner.default_timeout_s == W.DEFAULT_NUDGE_TIMEOUT_S
+        # The stop flag must cancel an in-flight turn; otherwise a stop waits out 30 minutes.
+        assert runner._stop_check is not None and runner._stop_check() is False
         stop_ev.set()
-        assert built["stop_check"]() is True
-        activity = built["on_activity"]
-        activity({"kind": "tool", "tool": "Bash", "detail": "pytest -q"})
+        assert runner._stop_check() is True
+        activity = runner._on_activity
+        assert activity is not None
+        activity({"kind": "tool", "tool": "Read src/a.py", "detail": "approved"})
         activity({"kind": "text", "detail": "reading the failing check"})
         activity({"kind": "other", "detail": "ignored"})
         lines = [(line["kind"], line["text"]) for line in reg.get_log("fp1")["lines"]]
-        assert ("tool", "Bash pytest -q") in lines
+        assert ("tool", "Read src/a.py approved") in lines
         assert ("thought", "reading the failing check") in lines
         assert not any(text == "ignored" for _kind, text in lines)
 

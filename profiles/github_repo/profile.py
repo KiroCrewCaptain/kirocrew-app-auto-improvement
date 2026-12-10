@@ -1149,6 +1149,10 @@ class PytestBugRunner:
             return False
         return None
 
+    def has_suite(self, *, src: Path) -> bool:
+        """Whether the tree behind *src* (the spine's ``<tree>/src``) holds a pytest suite."""
+        return _has_tests(_repo_root(src))
+
     def run_suite(self, *, src: Path) -> tuple[bool, list[str]]:
         """STAYGREEN: the full suite. Returns ``(all_green, failing_nodeids)``.
 

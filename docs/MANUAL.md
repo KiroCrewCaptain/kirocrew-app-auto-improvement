@@ -396,6 +396,14 @@ promotion of a watcher for a filed PR or MR whose checks went red needs
 manually started watcher needs that consent too. Once enabled, watchers are bounded by a
 concurrency cap; over-cap findings are deferred, never dropped.
 
+Each watcher pass works in the watcher's own copy of the branch. The app runs the suite
+there in the gate's sandbox when a check fails, merges the base when the PR or MR has
+conflicts, and commits afterwards; in between, the watcher's agent may only read, search
+and edit files in that copy, and Kiro Crew refuses everything else without asking. Like
+discovery, it is an unattended agent turn: it needs the **agent turns** and **unattended
+tasks** permissions and runs on KAS only. A watcher refused for its engine stops after
+its first pass and says why.
+
 ---
 
 ## 9. What it will not do

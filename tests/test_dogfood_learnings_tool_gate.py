@@ -917,13 +917,15 @@ class TestTheDiscoveryAgentIsNotPreAuthorized:
 
     def test_the_watcher_agent_still_declares_the_tools_it_needs(self) -> None:
         """Removing the pre-approval must not leave the agent unable to ask. The PR watcher
-        runs its own agent (``pr-fixer.json``); discovery's reads and searches only."""
+        runs its own agent (``pr-fixer.json``), whose turn reads, searches and edits files and
+        asks for each; the app runs its shell steps, so the agent declares no shell."""
         spec = json.loads(
             (Path(__file__).resolve().parents[1] / "agents" / "pr-fixer.json").read_text(
                 encoding="utf-8"
             )
         )
-        assert {"fs_read", "execute_bash"} <= set(spec.get("tools") or [])
+        assert {"fs_read", "grep", "fs_write"} <= set(spec.get("tools") or [])
+        assert "execute_bash" not in (spec.get("tools") or [])
 
 
 class TestDiscoveryHasNoShell:
