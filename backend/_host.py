@@ -509,10 +509,12 @@ def lifecycle(ctx: Any) -> Any | None:
 def audit(ctx: Any) -> Any | None:
     """``ctx.audit``, the security event log writer, or ``None`` when it cannot record.
 
-    The gateway attributes every row it writes to this app (caller
-    ``app:auto-improvement``, source ``app``, operation ``auto-improvement.<op>``), so
-    the app cannot write a row under any other caller. ``record`` never raises and
-    blocks on the write: call it off the event loop.
+    The gateway attributes every row written through it to this app (caller
+    ``app:auto-improvement``, source ``app``, operation ``auto-improvement.<op>``):
+    no row written this way names another caller. That holds for this writer only;
+    the agent runner and the stdio MCP server still write through the private
+    ``sel.sel``. ``record`` never raises and queues the row rather than writing it,
+    but the first write of a process builds the log, so call it off the event loop.
     """
     writer = getattr(ctx, "audit", None) if ctx is not None else None
     return writer if callable(getattr(writer, "record", None)) else None

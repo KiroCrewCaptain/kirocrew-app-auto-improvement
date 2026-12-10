@@ -135,7 +135,7 @@ async def test_deps_install_audits_the_allowed_install(monkeypatch) -> None:
         ("allowed", "app:auto-improvement", "app")
     ]
     assert allowed[0]["resources"] == f"install_deps principal={OWNER}"
-    assert "_audit_deps_install_allowed_sync" in offloaded, "the audit must run off the event loop"
+    assert "_record_allowed" in offloaded, "the audit must run off the event loop"
 
 
 async def test_deps_install_still_runs_without_the_audit_seam(monkeypatch) -> None:

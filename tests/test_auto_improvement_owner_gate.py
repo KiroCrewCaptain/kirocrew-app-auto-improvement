@@ -125,8 +125,8 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
     monkeypatch.setattr(store, "read_json", _read_json)
     monkeypatch.setattr(
         routes,
-        "_audit_owner_route_allowed_sync",
-        lambda caller, operation: seen["audit"].append((caller, operation)),
+        "_record_allowed",
+        lambda _ctx, caller, operation, _resources: seen["audit"].append((caller, operation)),
     )
     return seen
 
@@ -177,9 +177,11 @@ def test_the_allowed_row_is_the_apps_own_under_the_gates_verb(
     """``ctx.audit`` attributes the row to the app; the owner travels in resources."""
     import kiro_crew.apps.audit_sdk as audit_sdk
 
+    from auto_improvement.backend import _host
+
     log = mock.MagicMock()
     monkeypatch.setattr(audit_sdk, "sel", lambda: log)
-    routes._audit_owner_route_allowed_sync(OWNER, operation)
+    routes._record_allowed(_host.bound(), OWNER, operation, "owner_route")
     assert [c.kwargs for c in log.log_api_access.call_args_list] == [
         {
             "caller": "app:auto-improvement",
@@ -190,3 +192,26 @@ def test_the_allowed_row_is_the_apps_own_under_the_gates_verb(
             "error": "",
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_the_allowed_row_goes_to_the_context_the_gate_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The row is written through the gate's own context, even if the binding moves."""
+    from auto_improvement.backend import _host
+
+    ctx = _host.bound()
+    real_gate = ctx.require_owner
+
+    async def _gate_then_unbind(request: web.Request, operation: str) -> Any:
+        answer = await real_gate(request, operation)
+        _host.unbind()
+        return answer
+
+    monkeypatch.setattr(ctx, "require_owner", _gate_then_unbind)
+    seen: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(routes, "_record_allowed", lambda *args: seen.append(args))
+    request = _request("POST", user=OWNER, app_claim="")
+    assert await routes._require_owner(request, "commit") is None
+    assert seen == [(ctx, OWNER, "commit", "owner_route")]

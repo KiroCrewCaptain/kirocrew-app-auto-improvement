@@ -186,8 +186,20 @@ class TestBackendSdkNames:
             assert issubclass(getattr(published, name), Exception), name
 
     def test_every_name_the_app_takes_is_published_at_the_required_level(self) -> None:
+        """Each name is a public export the SDK dates at or below ``REQUIRED_SDK_LEVEL``.
+
+        The pinned SDK is newer than the level the app requires, so finding the name
+        on it is not enough: a name published later, or a submodule reached as an
+        attribute, would resolve here and refuse on a gateway between the two levels.
+        """
+        import importlib
+
+        published = importlib.import_module(_host.SDK)
         for name in _host.SDK_NAMES:
             assert _host.sdk(name) is not None, name
+            assert name in published.__all__, name
+            level = published._EXPORT_LEVELS.get(name, published.BACKEND_SDK_LEVEL)
+            assert level <= _host.REQUIRED_SDK_LEVEL, (name, level)
 
 
 class TestBackendSdkAlone:
