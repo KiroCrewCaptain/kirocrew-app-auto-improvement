@@ -1713,10 +1713,11 @@ class GitHubRepoProfile(ProfileFieldAliases):
         There is no mechanical transformation to apply: a repo candidate is a
         hypothesis about code the agent must read and change. Returning False is the
         contract's way of saying "no mechanical seed" — the proposer then escalates to
-        the model, calling :func:`~...spine.agent_runner.author_bug_fix` for a bug
-        candidate and :func:`~...spine.agent_runner.author_perf_fix` for a perf one when
-        a runner is wired, and drops the candidate as an honest ``no_defect`` when one is
-        not. Fabricating an edit here would produce a diff the gate would have to reject.
+        the model, calling :func:`~...spine.agent_runner_authoring.author_bug_fix` for a
+        bug candidate and :func:`~...spine.agent_runner_authoring.author_perf_fix` for a
+        perf one when a runner is wired, and drops the candidate as an honest
+        ``no_defect`` when one is not. Fabricating an edit here would produce a diff the
+        gate would have to reject.
 
         Upstream shipped ~24 hand-written mechanical perf seeds PER TARGET (its two
         profiles optimized one specific service's own code). A target-agnostic profile

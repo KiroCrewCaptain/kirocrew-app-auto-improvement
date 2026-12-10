@@ -441,8 +441,8 @@ class TestAFailedExportDoesNotDeleteTheWork:
 
         `_run_agent_pass` returned early on `not result.ok` — BEFORE the durability check — so
         `unexported_work` stayed False and teardown's `_cleanup_clone` `rmtree`d the only copy.
-        `timeout after …` is the likeliest way in: `SessionAgentRunner._finish` itself calls it
-        an EXPECTED common outcome. The two doors D-100/D-101 close live INSIDE
+        `timeout after …` is the likeliest way in: a long turn's EXPECTED common outcome
+        (`pr_watchers._run_agent_pass` says so). The two doors D-100/D-101 close live INSIDE
         `_export_is_durable`, which the early return skipped entirely. Raised by the Opus
         review; verified RED against the pre-fix `return True`."""
         from types import SimpleNamespace

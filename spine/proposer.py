@@ -59,11 +59,11 @@ class DiffCaptureError(RuntimeError):
 _log = logging.getLogger("auto_improvement.spine.proposer")
 
 #: Trusted git config for host-side git over the agent-writable worktree — same as the sibling
-#: helpers (driver/gate/commit/pr_recipe/agent_runner/pr_watchers). The proposer runs `add -A`
-#: and `diff` on the HOST over the worktree the agent wrote to, and both consult (and can SPAWN)
-#: `core.fsmonitor`; any git also runs `core.hooksPath` hooks. `-c` overrides on OUR argv beat
-#: the repo config. Part of the D-120 hook-hardening class. `worktree`/`branch`
-#: subcommands take no untrusted tree but share the helper.
+#: helpers (driver/gate/commit/pr_recipe/agent_runner_authoring/pr_watchers). The proposer
+#: runs `add -A` and `diff` on the HOST over the worktree the agent wrote to, and both consult
+#: (and can SPAWN) `core.fsmonitor`; any git also runs `core.hooksPath` hooks. `-c` overrides
+#: on OUR argv beat the repo config. Part of the D-120 hook-hardening class.
+#: `worktree`/`branch` subcommands take no untrusted tree but share the helper.
 _GIT_SAFE_CONFIG = GIT_SAFE_CONFIG
 
 
@@ -284,7 +284,7 @@ class Proposer:
             # the agent's word — the gate decides). Offline (no runner) it stays False,
             # so the candidate is skipped with no fabricated fix.
             if not produced and self.agent_runner is not None:
-                from .agent_runner import author_bug_fix, author_perf_fix
+                from .agent_runner_authoring import author_bug_fix, author_perf_fix
 
                 # Hand the agent the gate's own known-good test command so it doesn't
                 # waste ~20 min rediscovering which interpreter has the deps. Optional:

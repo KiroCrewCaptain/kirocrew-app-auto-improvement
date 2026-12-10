@@ -29,7 +29,7 @@
   "redact_via_context",
   "require_pinned"
  ],
- "note": "The facade keeps binding every name it imported before the split; the git helpers that moved to driver_git are served through kiro_crew._facade_mirror.",
+ "note": "The facade keeps binding every name it imported before the split, and binds the git helpers that moved to driver_git.",
  "rebound": {
   "GIT_SAFE_CONFIG": "kiro_crew.apps.builtins.auto_improvement.spine.git_safety",
   "KEPT": "kiro_crew.apps.builtins.auto_improvement.spine.keeper",

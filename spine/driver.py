@@ -31,7 +31,6 @@ from __future__ import annotations
 from ..backend import _host
 
 import argparse
-import importlib as _importlib
 import logging
 import math
 import os
@@ -41,10 +40,10 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 
 from . import driver_commit as _driver_commit
+from . import driver_git as _driver_git
 from . import driver_publish as _driver_publish
 from . import ledger as L
 from . import pr_description as D  # noqa: F401
@@ -52,7 +51,17 @@ from . import preflight as PF
 from .archive import Archive
 from .candidate_admission import admit_candidate
 from .contracts import TRACK_BUG, TRACK_PERF, BugGateResult, Proposal, TargetProfile
-from .driver_git import _git
+from .driver_git import (  # noqa: F401 - the git helpers that moved there stay on this surface
+    _ATTRIBUTION_FORMAT,
+    _GIT_SAFE_CONFIG,
+    _commit_attribution,
+    _commit_tree,
+    _committer_identity,
+    _expected_replay_tree,
+    _fetched_tip_oid,
+    _full_head_id,
+    _git,
+)
 from .gate import Gate
 from .git_safety import GIT_SAFE_CONFIG, STAGE_CONFIG, hook_off_args, require_pinned  # noqa: F401
 from .keeper import KEPT, Keeper
@@ -62,7 +71,6 @@ from .preflight import PreflightResult
 from .proposer import Proposer
 from .push_policy import normalize_branch  # noqa: F401
 
-_facade_mirror = _host.need_module("_facade_mirror")
 redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
 redact_via_context = _host.need("platform.context", "redact_via_context")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
@@ -1563,48 +1571,16 @@ def _run_dry(args, caps: BudgetCaps, log: logging.Logger) -> int:
 #   ``driver_publish`` -- the F10 direct push, its gates and its one rebase-and-retry
 #   ``driver_commit`` -- the winner's provisional commit: stage, commit, amend, roll back
 #
-# A name this module binds is read here, and a git helper that moved to ``driver_git`` is
-# served from it. A write or delete through this module -- ``monkeypatch.setattr``,
-# ``mock.patch`` -- reaches every owner that binds the same object (``kiro_crew._facade_mirror``),
-# so a patch of ``driver._git`` or ``driver.subprocess`` reaches the moved code as it did when
-# this was one module. The imports at the top stay bound even where this module's own code
-# does not read them (``# noqa: F401``): they are its surface, which callers read and tests
-# patch. Owners never import this module at run time. ``test/test_driver_owner_bindings.py``
-# pins the bindings, the mirror and that direction.
-#: The owner modules, lowest layer first: the first holder of a name answers its reads.
-#: Named from this module's own package, so the family also loads under the app loader's name.
-_OWNERS = (
-    f"{__package__}.driver_git",
-    f"{__package__}.driver_publish",
-    f"{__package__}.driver_commit",
-)
-for _owner in _OWNERS:
-    _importlib.import_module(_owner)
-#: Name this module serves but does not bind -> the owner that answers a read of it. Its
-#: surface is what it bound before the split: its own names and the git helpers it defined.
-_EXPORTS: dict[str, str] = {}
-_EXPORTS.update(
-    _facade_mirror.install(
-        sys.modules[__name__],
-        _OWNERS,
-        excluded=(),
-        surface=frozenset(globals()) | frozenset(vars(sys.modules[_OWNERS[0]])),
-    ).served
-)
-sys.modules[__name__].__class__ = _facade_mirror.MirroredModule
-
-if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and IDEs
-    from ..spine.driver_git import (  # noqa: F401
-        _ATTRIBUTION_FORMAT,
-        _GIT_SAFE_CONFIG,
-        _commit_attribution,
-        _commit_tree,
-        _committer_identity,
-        _expected_replay_tree,
-        _fetched_tip_oid,
-        _full_head_id,
-    )
-
+# This module binds the git helpers that moved to ``driver_git``, so a read of one here still
+# answers. It is a plain module: a write through it changes its own binding only, so a test
+# that fakes a name the owners read (``_git``, ``subprocess``, ``require_pinned``) patches it on
+# every module of the family that binds it (``tests/driver_family.py``). The imports at the
+# top stay bound even where this module's own code does not read them (``# noqa: F401``):
+# they are its surface, which callers read. Owners never import this module at run time.
+# ``tests/test_driver_owner_bindings.py`` pins the bindings and that direction, and fails when
+# a test patches through this module a name an owner reads.
+#: The owner modules, lowest layer first.
+_OWNERS = (_driver_git.__name__, _driver_publish.__name__, _driver_commit.__name__)
 
 if __name__ == "__main__":
     raise SystemExit(main())

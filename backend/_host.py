@@ -19,14 +19,13 @@ needs two kinds of host surface:
    published it.
 
 2. **Gateway services with no App Kit seam yet.** The run spawns every
-   repository command inside the gateway's OS sandbox, the agent session runner
-   (``spine.agent_runner.SessionAgentRunner``) gates each tool call through the
-   gateway's own hook manager and transport floor, the run redacts through
-   the active platform context, and writes owner-only files the way the data
-   home requires. None of that has a public seam, so each name is resolved from
+   repository command inside the gateway's OS sandbox, redacts through the
+   active platform context, and writes owner-only files the way the data home
+   requires. None of that has a public seam, so each name is resolved from
    the running gateway here, by name, through :func:`_host_attr`
    (``importlib``). ``PORTING.md`` lists every one with its call sites and the
-   generic seam that would replace it.
+   generic seam that would replace it. The agent turns take none of these
+   names: they run on ``ctx.turns``, whose own gate judges each tool call.
 
    :func:`need` resolves a name when the importing module binds it, exactly
    where the built-in bound it with ``from kiro_crew.<module> import <name>``,
@@ -36,9 +35,9 @@ needs two kinds of host surface:
    entering it raises :class:`HostCapabilityMissing`, so the operation that
    needed it stops instead of running some other way (a missing sandbox never
    becomes an unsandboxed spawn, a missing redactor never becomes unredacted
-   text). A pure literal constant (an event name, a decision code, the UTF-8
-   subprocess keywords) falls back to the host's current literal, which carries
-   no policy. :func:`capability_issues` names every missing one, and
+   text). A pure literal constant (a signal number, a sandbox file-name affix,
+   the UTF-8 subprocess keywords) falls back to the host's current literal, which
+   carries no policy. :func:`capability_issues` names every missing one, and
    ``register_routes`` reports them through ``ctx.health``.
 
    A helper the gateway's public backend SDK (:data:`SDK`) publishes is taken
@@ -186,26 +185,11 @@ class Unavailable:
 
 
 #: Pure constants the app reads from the gateway, with the host's current literal
-#: as the fallback. Each is a name (an event kind, a decision code, a file-name
-#: affix, a platform fact), never a policy, so a gateway that moved one still
-#: runs with the value it had.
+#: as the fallback. Each is a name (a file-name affix, an exit-line prefix, a
+#: platform fact), never a policy, so a gateway that moved one still runs with the
+#: value it had. Each key is a name on ``tests/test_no_host_imports.py``'s
+#: allowlist, so the table shrinks with it.
 _LITERALS: dict[str, Any] = {
-    "acp.types.EVENT_COMPLETE": "complete",
-    "acp.types.EVENT_PERMISSION_REQUEST": "permission_request",
-    "acp.types.EVENT_TEXT_CHUNK": "text_chunk",
-    "acp.types.EVENT_TOOL_CALL": "tool_call",
-    "acp.types.EVENT_TOOL_CALL_UPDATE": "tool_call_update",
-    "acp.types.STOP_REASON_STALE_RECOVER": "stale_recover",
-    "config.resolution.DEGRADED_WHOLE_CONFIG": "*",
-    "constants.DENY_CAUSE_AUDIT_UNAVAILABLE": "audit_unavailable",
-    "constants.DENY_CAUSE_HOOK_ERROR": "hook_error",
-    "constants.DENY_CAUSE_POLICY": "policy",
-    "constants.DENY_CAUSE_SURFACE_POLICY": "surface_policy",
-    "hooks.HOOK_REPLY": "reply",
-    "hooks.TOOL_DENY": "deny",
-    "member_workspace.AUTO_WORKSPACE": "",
-    "permission_floor.OUTCOME_PENDING_APPROVAL": "approval_pending",
-    "permission_floor.OUTCOME_REJECTED_TRANSPORT_FLOOR": "rejected_transport_floor",
     "platform_compat.SIGKILL": getattr(signal, "SIGKILL", 9),
     "sandbox.LAUNCHER_EXIT_PREFIXES": (
         "sandbox: BLOCKED",

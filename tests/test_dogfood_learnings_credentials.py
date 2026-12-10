@@ -660,40 +660,6 @@ class TestAgentRegistrationFailsClosed:
             )
         assert runner.agent == spec["name"] and list(runner.tools) == spec["tools"]
 
-    def test_registration_never_writes_into_the_users_agents_folder(
-        self, tmp_path, monkeypatch
-    ) -> None:
-        """`~/.kiro/agents/<name>.json` is the USER's directory. Copying the app's agent JSON
-        there could destroy a file the user wrote under the same name, and a second file
-        declaring the app's agent name makes the gateway refuse that name as ambiguous. So
-        registration writes nothing: it asks the gateway whether it registered the app's
-        own spec, and a user's file under the bare name is neither read as that nor touched.
-        Raised by the GPT review of this branch."""
-        from types import SimpleNamespace
-
-        from auto_improvement.spine import agent_runner as ar
-
-        # Point kiro-cli's home at a tmp dir so we never touch the real ~/.kiro.
-        monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
-        from kiro_crew.config.paths import kiro_agents_dir
-
-        agents_dir = kiro_agents_dir()
-        agents_dir.mkdir(parents=True, exist_ok=True)
-        dest = agents_dir / "auto-improvement-pr-fixer.json"
-
-        # A pre-existing USER file under the same name, with THEIR content.
-        users_content = '{"name": "auto-improvement-pr-fixer", "tools": ["everything"]}'
-        dest.write_text(users_content, encoding="utf-8")
-        listed = [SimpleNamespace(name="auto-improvement-pr-fixer", filename=dest.name)]
-        monkeypatch.setattr("kiro_crew.agent_discovery.list_agents", lambda: listed)
-
-        runner = ar.SessionAgentRunner(agent_name="auto-improvement-pr-fixer")
-        ok = runner.ensure_agent_registered()
-
-        assert ok is False, "the user's file was taken for the app's registered agent"
-        assert dest.read_text(encoding="utf-8") == users_content, "the user's agent was overwritten"
-        assert sorted(p.name for p in agents_dir.iterdir()) == [dest.name], "a file was written"
-
 
 class TestCredentialShapedNamesAreStripped:
     """Review raised "exported GITHUB_TOKEN reaches the child" repeatedly, and it was TRUE
@@ -1140,10 +1106,9 @@ class TestWatcherSandboxConfinesCredentialsButNotEgress:
         GitHub hosts".
       * NETWORK EGRESS is NOT confined. The sandbox never enters a network namespace
         (`CLONE_NEWNET` appears nowhere in `sandbox.py`, and its own docstring explains that
-        agentic commands need reachable networking). `curl`/`wget`/`nc` are on
-        `_FORBIDDEN_BINARIES`, but `python helper.py` is ALLOWED and can open a socket, so a
-        prompt-injection in a PR comment can reach the network. The denylist cannot close
-        this — it gates the requested command, not what that command then does.
+        agentic commands need reachable networking). The watcher's turn has no shell, but
+        the suite the app runs executes code an agent wrote, and that code can open a
+        socket, so a prompt-injection in a PR comment can reach the network.
 
     So the honest posture is: the watcher may be pointed only at repositories whose PR
     comments you would be willing to execute. That is documented at the disclosure sink and
@@ -1184,16 +1149,6 @@ class TestWatcherSandboxConfinesCredentialsButNotEgress:
             f' (require-not (literal "{known_hosts}"))))'
         )
         assert rule in render_seatbelt_profile(macos), "the narrow known_hosts exposure changed"
-
-    def test_the_network_binaries_are_still_denied(self) -> None:
-        """Not sufficient (a nested interpreter bypasses it) but still the first barrier, so a
-        regression here would remove the only egress control that exists."""
-        from auto_improvement.spine.agent_runner import (
-            shell_command_refusal,
-        )
-
-        for cmd in ("curl http://x/", "wget http://x/", "nc x 80", "ssh h", "scp a b"):
-            assert shell_command_refusal(cmd), f"{cmd!r} is no longer denied"
 
     def test_the_egress_limit_is_disclosed(self) -> None:
         """The residual risk must be WRITTEN DOWN, because it is the operator's decision to

@@ -32,6 +32,7 @@ from auto_improvement.spine.driver import BudgetCaps
 from auto_improvement.tests.dogfood_learnings_helpers import (  # noqa: F401
     _cwd_is_the_scratch_dir,
 )
+from auto_improvement.tests.driver_family import patch_family
 from auto_improvement.tests.synthetic_credentials_helpers import synth
 
 #: A GitLab personal access token in its published form (``glpat-`` and 20 characters).
@@ -247,7 +248,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
         import logging
 
         d = self._driver(tmp_path, logging.getLogger("t"))
@@ -357,7 +358,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         d = TestPushRetriesOnRace._driver(tmp_path, logging.getLogger("t"))
         out = D.Driver._push_with_rebase(
@@ -414,7 +415,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         log = logging.getLogger("retry-unresolvable")
         d = TestPushRetriesOnRace._driver(tmp_path, log)
@@ -469,7 +470,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         d = TestPushRetriesOnRace._driver(tmp_path, logging.getLogger("t"))
 
@@ -527,7 +528,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         d = TestPushRetriesOnRace._driver(tmp_path, logging.getLogger("t"))
         out = D.Driver._push_with_rebase(d, "https://x/y.git", "b", "tgt", src="authorized00")
@@ -581,7 +582,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         d = TestPushRetriesOnRace._driver(tmp_path, logging.getLogger("t"))
         out = D.Driver._push_with_rebase(d, "https://x/y.git", "b", "tgt", src="rebasedsha00")
@@ -637,7 +638,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         d = TestPushRetriesOnRace._driver(tmp_path, logging.getLogger("t"))
         out = D.Driver._push_with_rebase(d, "https://x/y.git", "b", "tgt", src="rebasedsha00")
@@ -693,7 +694,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         d = TestPushRetriesOnRace._driver(tmp_path, logging.getLogger("t"))
 
@@ -763,7 +764,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         d = TestPushRetriesOnRace._driver(tmp_path, logging.getLogger("t"))
         # `src` matches what the double resolves HEAD to, so the pre-rebase tamper check passes
@@ -816,7 +817,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         d = TestPushRetriesOnRace._driver(tmp_path, logging.getLogger("t"))
         out = D.Driver._push_with_rebase(d, "https://x/y.git", "b", "tgt", src="rebasedsha00")
@@ -866,7 +867,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         d = TestPushRetriesOnRace._driver(tmp_path, logging.getLogger("t"))
         out = D.Driver._push_with_rebase(d, "https://x/y.git", "b", "tgt", src="rebasedsha00")
@@ -942,7 +943,7 @@ class TestPushRetriesOnRace:
             return subprocess.CompletedProcess(args=a, returncode=rc, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
         import logging
 
         d = self._driver(tmp_path, logging.getLogger("t"))
@@ -1010,7 +1011,7 @@ class TestARebasedTreeIsReVerifiedBeforePublishing:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         d = TestPushRetriesOnRace._driver(tmp_path, logging.getLogger("t"))
         verified: list[str] = []
@@ -1072,7 +1073,7 @@ class TestARebasedTreeIsReVerifiedBeforePublishing:
             return subprocess.CompletedProcess(args=args, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
         d = TestPushRetriesOnRace._driver(tmp_path / "clone", logging.getLogger("t"))
         d._stop = False
         d._repository_retired = False
@@ -1109,8 +1110,8 @@ class TestARebasedTreeIsReVerifiedBeforePublishing:
             return subprocess.CompletedProcess(argv, 1, "", "(fetch first)")
 
         monkeypatch.setattr(D.subprocess, "run", _failed_push)
-        monkeypatch.setattr(
-            D,
+        patch_family(
+            monkeypatch,
             "_git",
             # Answers the pre-fetch tamper read, plus the replay-identity and attribution
             # reads, so the re-verification failure is still what this test measures
@@ -1161,7 +1162,7 @@ class TestARebasedTreeIsReVerifiedBeforePublishing:
             return subprocess.CompletedProcess(args=a, returncode=0, stdout=out, stderr="")
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(D, "_git", _fake_git)
+        patch_family(monkeypatch, "_git", _fake_git)
 
         d = TestPushRetriesOnRace._driver(tmp_path, logging.getLogger("t"), reverify=False)
         out = D.Driver._push_with_rebase(d, "https://x/y.git", "b", "tgt", src="authorizedsrc00")
@@ -1184,8 +1185,8 @@ class TestARebasedTreeIsReVerifiedBeforePublishing:
             )
 
         monkeypatch.setattr(D.subprocess, "run", _fake_run)
-        monkeypatch.setattr(
-            D,
+        patch_family(
+            monkeypatch,
             "_git",
             # Answers the pre-fetch tamper read so the RAISING gate is still what this
             # test measures (`src` is required now).

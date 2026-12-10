@@ -20,7 +20,7 @@ import pytest
 
 from ai_spine_driver_coverage_helpers import _isolate_env  # noqa: F401
 from ai_spine_driver_coverage_helpers import _make
-from auto_improvement.spine import driver as drv
+from driver_family import patch_family
 from auto_improvement.spine import proposer as P
 
 
@@ -75,7 +75,7 @@ def _cand_branches(repo: Path) -> list[str]:
 def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo = _repo(tmp_path / "clone")
     monkeypatch.setattr(P, "require_pinned", lambda *_a, **_k: None)
-    monkeypatch.setattr(drv, "require_pinned", lambda *_a, **_k: None)
+    patch_family(monkeypatch, "require_pinned", lambda *_a, **_k: None)
     return repo
 
 
@@ -143,7 +143,7 @@ def test_a_scratch_folder_with_a_non_ascii_name_is_still_swept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(P, "require_pinned", lambda *_a, **_k: None)
-    monkeypatch.setattr(drv, "require_pinned", lambda *_a, **_k: None)
+    patch_family(monkeypatch, "require_pinned", lambda *_a, **_k: None)
     scratch = tmp_path / "scratch \u00e9"
     clone = _repo(scratch / "clone")
     orphan = _kill_mid_cycle(clone, scratch / "worktrees", "src/a.py::f")

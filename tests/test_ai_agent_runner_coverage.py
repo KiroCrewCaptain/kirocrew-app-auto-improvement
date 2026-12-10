@@ -1,921 +1,39 @@
-"""Coverage for the auto-improvement spine's agent runner.
+"""Coverage for the auto-improvement spine's fix-authoring step.
 
-``spine/agent_runner.py`` is the ONE place the autonomous loop invokes a model, and it
-carries the loop's whole safety perimeter: the shell denylist that stops an injected PR
-comment from reaching ``gh pr comment``/``curl``, the governance chokepoint, the
-audit-or-deny SEL writes, and the in-process provider session's ``run``, whose result
-contract is "never raise into the spine".
+``spine/agent_runner_authoring.py`` hands the Engineer one bounded prompt for a bug or
+perf candidate and then reads the worktree, never the agent's prose, to decide whether a
+change is left for the deterministic gate.
 
-These tests drive that perimeter with INJECTED fakes at the agent-process boundary: no
-agent binary, no provider, no network, no real ``git`` and no real ``subprocess``. Writes
-are confined to ``tmp_path`` (and ``KIRO_HOME`` is redirected there for the
-self-registration test).
+These tests drive it with INJECTED fakes at the agent-process boundary: no agent binary,
+no provider, no network, no real ``git`` and no real ``subprocess``. Writes are confined
+to ``tmp_path``.
 """
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
-import logging
-import time
 from types import SimpleNamespace
 
 import pytest
 
-from kiro_crew.acp.types import (
-    EVENT_COMPLETE,
-    EVENT_PERMISSION_REQUEST,
-    EVENT_TEXT_CHUNK,
-    EVENT_TOOL_CALL,
-    EVENT_TOOL_CALL_UPDATE,
-    STOP_REASON_END_TURN,
-    STOP_REASON_STALE_RECOVER,
-)
-from auto_improvement.spine import agent_runner as R
+from auto_improvement.spine import agent_runner_authoring as R
+from auto_improvement.spine.turn_pool import AgentResult
 
 # ── shared fakes ────────────────────────────────────────────────────────────
-
-
-class _FakeSel:
-    """Stand-in for the Security Event Log singleton: records, optionally fails."""
-
-    def __init__(self, *, fail: bool = False) -> None:
-        self.calls: list[dict] = []
-        self.fail = fail
-
-    def log_tool_invocation(self, **kw) -> None:
-        self.calls.append(kw)
-        if self.fail:
-            raise RuntimeError("SEL unwritable")
-
-
-@pytest.fixture
-def fake_sel(monkeypatch):
-    sel = _FakeSel()
-    monkeypatch.setattr("kiro_crew.sel.sel", lambda: sel)
-    return sel
-
-
-@pytest.fixture
-def broken_sel(monkeypatch):
-    sel = _FakeSel(fail=True)
-    monkeypatch.setattr("kiro_crew.sel.sel", lambda: sel)
-    return sel
-
-
-class _AsyncEvents:
-    """A true async iterator over canned provider events."""
-
-    def __init__(self, events, *, stall_s: float = 0.0):
-        self._events = list(events)
-        self._stall_s = stall_s
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        if self._stall_s:
-            await asyncio.sleep(self._stall_s)
-        if not self._events:
-            raise StopAsyncIteration
-        return self._events.pop(0)
-
-
-class _FakeProvider:
-    def __init__(self, events=(), *, stall_s: float = 0.0, plain_stream: bool = False):
-        self._events = list(events)
-        self._stall_s = stall_s
-        self._plain_stream = plain_stream
-        self.started = 0
-        self.shutdowns = 0
-        self.approved: list[str] = []
-        self.rejected: list[str] = []
-        self.prompt = ""
-        self.shutdown_error: Exception | None = None
-        self.start_error: Exception | None = None
-
-    async def start(self) -> None:
-        self.started += 1
-        if self.start_error is not None:
-            raise self.start_error
-
-    def stream(self, prompt: str):
-        self.prompt = prompt
-        if self._plain_stream:
-            return object()  # no __aiter__ -> the watchdog degrades gracefully
-        return _AsyncEvents(self._events, stall_s=self._stall_s)
-
-    async def approve_tool(self, rid) -> bool:
-        self.approved.append(rid)
-        return True
-
-    async def reject_tool(self, rid) -> None:
-        self.rejected.append(rid)
-
-    async def shutdown(self) -> None:
-        self.shutdowns += 1
-        if self.shutdown_error is not None:
-            raise self.shutdown_error
 
 
 class _FakeAgentRunner:
     """Duck-typed runner for ``author_bug_fix`` / ``author_perf_fix``."""
 
-    def __init__(self, result: R.AgentResult):
+    def __init__(self, result: AgentResult):
         self._result = result
         self.prompts: list[str] = []
         self.kwargs: list[dict] = []
 
-    def run(self, prompt, **kw) -> R.AgentResult:
+    def run(self, prompt, **kw) -> AgentResult:
         self.prompts.append(prompt)
         self.kwargs.append(kw)
         return self._result
-
-
-def _ev(**kw):
-    """A permission/tool event: the product reads everything with ``getattr``."""
-    kw.setdefault("kind", "")
-    return SimpleNamespace(**kw)
-
-
-# ── _LineBuffer ─────────────────────────────────────────────────────────────
-
-
-def test_line_buffer_flushes_whole_newline_terminated_lines():
-    seen: list[str] = []
-    buf = R._LineBuffer(seen.append)
-    buf.feed("first line\nsecond")
-    assert seen == ["first line"]
-    buf.feed(" line\n")
-    assert seen == ["first line", "second line"]
-
-
-def test_line_buffer_drops_blank_lines_and_strips():
-    seen: list[str] = []
-    buf = R._LineBuffer(seen.append)
-    buf.feed("\n   \n  kept  \n")
-    assert seen == ["kept"]
-
-
-def test_line_buffer_truncates_an_emitted_line_to_the_flush_length():
-    seen: list[str] = []
-    R._LineBuffer(seen.append).feed("x" * 250 + "\n")
-    assert seen == ["x" * R._LINE_FLUSH_LEN]
-
-
-def test_line_buffer_splits_a_long_paragraph_at_a_sentence_boundary():
-    seen: list[str] = []
-    buf = R._LineBuffer(seen.append)
-    head = "a" * 50
-    buf.feed(head + ". " + "b" * 160)
-    assert seen == [head + "."]
-    buf.flush()
-    assert seen[-1] == "b" * 160
-
-
-def test_line_buffer_emits_an_overlong_buffer_with_no_usable_boundary():
-    seen: list[str] = []
-    buf = R._LineBuffer(seen.append)
-    buf.feed("c" * 205)
-    assert seen == ["c" * R._LINE_FLUSH_LEN]
-    buf.flush()
-    assert seen == ["c" * R._LINE_FLUSH_LEN]  # buffer was consumed, nothing trailing
-
-
-def test_line_buffer_ignores_a_boundary_that_yields_a_tiny_line():
-    seen: list[str] = []
-    buf = R._LineBuffer(seen.append)
-    # The only ". " sits at index 2, below the 40-char minimum, so the whole buffer goes.
-    buf.feed("ab. " + "d" * 210)
-    assert len(seen) == 1
-    assert seen[0].startswith("ab. ")
-
-
-def test_line_buffer_flush_of_whitespace_only_emits_nothing():
-    seen: list[str] = []
-    buf = R._LineBuffer(seen.append)
-    buf.feed("   ")
-    buf.flush()
-    assert seen == []
-
-
-# ── _tool_detail / _detail_is_richer ────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    "raw,title,tool_input,expected",
-    [
-        ({"path": "src/a.py"}, "Read File", "", "Read File · src/a.py"),
-        ({"file_path": "src/b.py"}, "", "", "src/b.py"),
-        ({"command": "pytest -q"}, "Bash", "", "Bash · pytest -q"),
-        ({"path": "src/c.py"}, "Read src/c.py", "", "Read src/c.py"),
-        ({"path": "   "}, "Grep", "", "Grep"),
-        (None, "Write File", "", "Write File"),
-        (None, "", "raw tool input", "raw tool input"),
-        (None, "", "", ""),
-        ({"query": "needle"}, "", "", "needle"),
-    ],
-)
-def test_tool_detail_prefers_the_target_over_a_generic_label(raw, title, tool_input, expected):
-    ev = _ev(raw_tool_params=raw, title=title, tool_input=tool_input)
-    assert R._tool_detail(ev) == expected
-
-
-def test_tool_detail_truncates_a_long_combined_label():
-    ev = _ev(raw_tool_params={"path": "p" * 400}, title="Read File", tool_input="")
-    assert len(R._tool_detail(ev)) == 160
-
-
-def test_tool_detail_truncates_a_raw_tool_input_fallback():
-    ev = _ev(raw_tool_params=None, title="", tool_input="i" * 400)
-    assert len(R._tool_detail(ev)) == 80
-
-
-@pytest.mark.parametrize(
-    "refined,prior,expected",
-    [
-        ("", "anything", False),
-        ("Read File", "", True),
-        ("Read File · src/a.py", "Read File", True),
-        ("Read File", "Read File", False),
-        ("Read Fileeeee", "Read File", True),
-        ("Read Fil", "Read File", False),
-    ],
-)
-def test_detail_is_richer(refined, prior, expected):
-    assert R._detail_is_richer(refined, prior) is expected
-
-
-# ── _shell_words ────────────────────────────────────────────────────────────
-
-
-def test_shell_words_tokenizes_quoted_arguments():
-    assert R._shell_words("gh pr view '#1 title'") == ["gh", "pr", "view", "#1 title"]
-
-
-def test_shell_words_falls_back_to_a_naive_split_on_unbalanced_quotes():
-    assert R._shell_words("echo 'unbalanced") == ["echo", "'unbalanced"]
-
-
-# ── _requested_command ──────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    "raw,expected",
-    [
-        ({"command": "pytest -q"}, "pytest -q"),
-        ({"cmd": "ls"}, "ls"),
-        ({"command": "  ", "cmd": "ls"}, "ls"),
-        ({"command": 12}, ""),
-        ({}, ""),
-        (None, ""),
-        ("not-a-dict", ""),
-    ],
-)
-def test_requested_command(raw, expected):
-    assert R._requested_command(_ev(raw_tool_params=raw)) == expected
-
-
-# ── _governance_denial ──────────────────────────────────────────────────────
-
-
-def _wire_hooks(monkeypatch, *, action: str, reason: str = ""):
-    """Point the module's governance chokepoint at a fake HookManager."""
-    seen: dict = {}
-
-    class _FakeManager:
-        def __init__(self, cfg):
-            seen["cfg"] = cfg
-
-        def on_tool_call(self, name, **kw):
-            seen["name"] = name
-            seen.update(kw)
-            return SimpleNamespace(action=action, reason=reason)
-
-    monkeypatch.setattr(
-        R, "KiroCrewConfig", SimpleNamespace(load=lambda: SimpleNamespace(hooks={"x": 1}))
-    )
-    monkeypatch.setattr(R, "hooks_config_from_config_dict", lambda d: {"from": d})
-    monkeypatch.setattr(R, "HookManager", _FakeManager)
-    return seen
-
-
-def test_governance_denial_allows_when_the_hook_layer_allows(monkeypatch):
-    seen = _wire_hooks(monkeypatch, action="allow")
-    ev = _ev(title="Bash", tool_kind="bash", raw_tool_params={"command": "pytest -q"})
-    assert R._governance_denial(ev, session_key="s", agent="a") == ""
-    assert seen["command"] == "pytest -q"
-    assert seen["app"] == "auto-improvement"
-    assert seen["session_key"] == "s"
-
-
-def test_governance_denial_returns_the_hook_reason(monkeypatch):
-    _wire_hooks(monkeypatch, action=R.TOOL_DENY, reason="  reads ~/.aws  ")
-    ev = _ev(title="Read", tool_kind="fsRead", raw_tool_params={"path": "~/.aws/config"})
-    assert R._governance_denial(ev, session_key="s", agent="a") == "reads ~/.aws"
-
-
-def test_governance_denial_supplies_a_default_reason(monkeypatch):
-    _wire_hooks(monkeypatch, action=R.TOOL_DENY, reason="")
-    assert R._governance_denial(_ev(title="x"), session_key="s", agent="a") == (
-        "denied by governance policy"
-    )
-
-
-def test_governance_denial_marks_a_command_bearing_request_as_shell(monkeypatch):
-    seen = _wire_hooks(monkeypatch, action="allow")
-    ev = _ev(title="", tool_kind="", is_shell=False, raw_tool_params={"command": "ls"})
-    R._governance_denial(ev, session_key="s", agent="a")
-    assert seen["is_shell"] is True
-
-
-def test_governance_denial_fails_closed_when_the_hook_layer_breaks(monkeypatch):
-    monkeypatch.setattr(
-        R, "KiroCrewConfig", SimpleNamespace(load=lambda: SimpleNamespace(hooks={}))
-    )
-    monkeypatch.setattr(R, "hooks_config_from_config_dict", lambda d: d)
-
-    def _boom(cfg):
-        raise RuntimeError("hooks store corrupt")
-
-    monkeypatch.setattr(R, "HookManager", _boom)
-    reason = R._governance_denial(_ev(title="Bash"), session_key="s", agent="a")
-    assert reason.startswith("governance hook unavailable")
-    assert "hooks store corrupt" in reason
-
-
-# ── _tool_permitted ─────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    "tool,allowed,expected",
-    [
-        ("anything", None, True),
-        ("anything", [], False),
-        ("anything", ["  ", ""], False),
-        ("", ["Bash"], False),
-        (None, ["Bash"], False),
-        ("bash", ["Bash"], True),
-        ("execute_bash", ["execute"], True),
-        ("exec", ["execute_bash"], True),
-        ("my_bash_tool", ["bash"], True),
-        ("write", ["Bash", "Read"], False),
-    ],
-)
-def test_tool_permitted(tool, allowed, expected):
-    assert R._tool_permitted(tool, allowed) is expected
-
-
-# ── SessionAgentRunner: availability, factory, registration ─────────────────
-
-
-def test_session_runner_available_when_a_provider_factory_can_be_built(monkeypatch):
-    monkeypatch.setattr(
-        R,
-        "KiroCrewConfig",
-        SimpleNamespace(load=lambda: SimpleNamespace(create_provider_factory=lambda: object())),
-    )
-    assert R.SessionAgentRunner.available() is True
-
-
-def test_session_runner_unavailable_without_a_configured_backend(monkeypatch):
-    monkeypatch.setattr(
-        R,
-        "KiroCrewConfig",
-        SimpleNamespace(load=lambda: SimpleNamespace(create_provider_factory=lambda: None)),
-    )
-    assert R.SessionAgentRunner.available() is False
-
-
-def test_session_runner_unavailable_when_config_load_raises(monkeypatch):
-    def _boom():
-        raise RuntimeError("config corrupt")
-
-    monkeypatch.setattr(R, "KiroCrewConfig", SimpleNamespace(load=_boom))
-    assert R.SessionAgentRunner.available() is False
-
-
-def test_session_runner_logs_the_reason_availability_failed(monkeypatch, caplog):
-    """``create_provider_factory`` cannot return None, so False is reachable ONLY from the
-    ``except`` — the raised exception is therefore the sole record of why the backend went
-    offline, and discarding it leaves the operator-facing offline reason unable to name
-    a cause."""
-
-    def _boom():
-        raise RuntimeError("acp -> client -> session -> config.loader circular import")
-
-    monkeypatch.setattr(R, "KiroCrewConfig", SimpleNamespace(load=_boom))
-    with caplog.at_level(logging.WARNING, logger=R.logger.name):
-        assert R.SessionAgentRunner.available() is False
-
-    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert warnings, "the swallowed exception was not logged at all"
-    assert warnings[0].exc_info is not None, "logged without exc_info, so the cause is lost"
-    assert "circular import" in str(warnings[0].exc_info[1])
-
-
-def test_resolve_factory_prefers_the_injected_one():
-    sentinel = object()
-    runner = R.SessionAgentRunner(provider_factory=sentinel)
-    assert runner._resolve_factory() is sentinel
-
-
-def test_resolve_factory_falls_back_to_the_configured_provider(monkeypatch):
-    made = object()
-    monkeypatch.setattr(
-        R,
-        "KiroCrewConfig",
-        SimpleNamespace(load=lambda: SimpleNamespace(create_provider_factory=lambda: made)),
-    )
-    runner = R.SessionAgentRunner()
-    assert runner._resolve_factory() is made
-    assert runner._resolve_factory() is made  # cached on the instance
-
-
-def test_resolve_factory_uses_the_loader_factory_when_the_config_method_is_gone(monkeypatch):
-    made = object()
-    monkeypatch.setattr(R, "KiroCrewConfig", SimpleNamespace(load=lambda: SimpleNamespace()))
-
-    def _require(module, name):
-        assert (module, name) == ("config.loader", "build_provider_factory")
-        return lambda _cfg: made
-
-    monkeypatch.setattr(R._host, "require", _require)
-    assert R.SessionAgentRunner()._resolve_factory() is made
-    assert R.SessionAgentRunner.available() is True
-
-
-def test_session_runner_emit_activity_is_a_noop_without_a_sink():
-    R.SessionAgentRunner()._emit_activity({"kind": "text"})  # must not raise
-
-
-def test_session_runner_emit_activity_swallows_a_sink_error():
-    def _boom(ev):
-        raise RuntimeError("sink down")
-
-    R.SessionAgentRunner(on_activity=_boom)._emit_activity({"kind": "text"})
-
-
-def _listed(monkeypatch, *agents):
-    """The gateway's agent listing, as ``(name, filename)`` pairs."""
-    listed = [SimpleNamespace(name=name, filename=filename) for name, filename in agents]
-    monkeypatch.setattr("kiro_crew.agent_discovery.list_agents", lambda: listed)
-
-
-def test_ensure_agent_registered_reads_the_gateways_registration(monkeypatch, tmp_path):
-    monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
-    runner = R.SessionAgentRunner(agent_name="auto-improvement-pr-fixer")
-    _listed(
-        monkeypatch,
-        ("auto-improvement-pr-fixer", "auto-improvement--auto-improvement-pr-fixer.json"),
-    )
-    assert runner.ensure_agent_registered() is True
-    assert not (tmp_path / "kiro").exists(), "registration writes nothing into the agents folder"
-
-
-def test_ensure_agent_registered_never_takes_a_bare_copy_for_the_apps_own(monkeypatch, tmp_path):
-    """A file of the same name outside the app's namespace is somebody else's, or the copy
-    an earlier version wrote; neither is the app's registered spec."""
-    monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
-    runner = R.SessionAgentRunner(agent_name="auto-improvement-pr-fixer")
-    _listed(monkeypatch, ("auto-improvement-pr-fixer", "auto-improvement-pr-fixer.json"))
-    assert runner.ensure_agent_registered() is False
-    _listed(
-        monkeypatch,
-        ("auto-improvement-discovery", "auto-improvement--auto-improvement-discovery.json"),
-    )
-    assert runner.ensure_agent_registered() is False, "only the agent this runner drives"
-
-
-def test_ensure_agent_registered_never_blocks_a_run_on_a_lookup_failure(monkeypatch):
-    def _boom():
-        raise RuntimeError("no agents dir")
-
-    monkeypatch.setattr("kiro_crew.agent_discovery.list_agents", _boom)
-    assert R.SessionAgentRunner().ensure_agent_registered() is False
-
-
-# ── SessionAgentRunner.run (sync bridge) ────────────────────────────────────
-
-
-def test_session_run_reports_an_unavailable_factory(monkeypatch):
-    def _boom():
-        raise RuntimeError("config corrupt")
-
-    monkeypatch.setattr(R, "KiroCrewConfig", SimpleNamespace(load=_boom))
-    res = R.SessionAgentRunner().run("prompt")
-    assert res.ok is False
-    assert res.error.startswith("provider factory unavailable")
-
-
-def test_session_run_reports_no_configured_provider(monkeypatch):
-    monkeypatch.setattr(
-        R,
-        "KiroCrewConfig",
-        SimpleNamespace(load=lambda: SimpleNamespace(create_provider_factory=lambda: None)),
-    )
-    res = R.SessionAgentRunner().run("prompt")
-    assert res.ok is False
-    assert res.error == "no Kiro Crew provider configured"
-
-
-def test_session_run_drives_the_provider_and_returns_the_assembled_text():
-    provider = _FakeProvider(
-        [
-            _ev(kind=EVENT_TEXT_CHUNK, text="half "),
-            _ev(kind=EVENT_TEXT_CHUNK, text="a thought\n"),
-            _ev(kind=EVENT_COMPLETE),
-        ]
-    )
-    seen: list[dict] = []
-    runner = R.SessionAgentRunner(
-        provider_factory=lambda key, **kw: provider, on_activity=seen.append
-    )
-    res = runner.run("do the thing", cwd="/tmp/wt", append_system="system rules")
-    assert res.ok is True
-    assert res.text == "half a thought\n"
-    assert provider.started == 1 and provider.shutdowns == 1
-    assert provider.prompt.startswith("system rules")
-    assert "do the thing" in provider.prompt
-    assert seen == [{"kind": "text", "detail": "half a thought"}]
-
-
-def test_session_run_falls_back_through_the_factory_signatures():
-    provider = _FakeProvider([_ev(kind=EVENT_COMPLETE)])
-    attempts: list[tuple] = []
-
-    def _picky_factory(session_key, **kw):
-        attempts.append(tuple(sorted(kw)))
-        if kw:
-            raise TypeError("unexpected keyword")
-        return provider
-
-    res = R.SessionAgentRunner(provider_factory=_picky_factory).run("p", cwd="/tmp/wt")
-    assert res.ok is True
-    assert attempts == [("agent", "cwd"), ("agent",), ()]
-
-
-def test_session_run_never_raises_when_the_provider_dies():
-    provider = _FakeProvider([])
-    provider.start_error = RuntimeError("provider died")
-    res = R.SessionAgentRunner(provider_factory=lambda key, **kw: provider).run("p")
-    assert res.ok is False
-    assert res.error == "RuntimeError: provider died"
-
-
-def test_session_run_swallows_a_shutdown_failure():
-    provider = _FakeProvider([_ev(kind=EVENT_COMPLETE)])
-    provider.shutdown_error = RuntimeError("teardown failed")
-    res = R.SessionAgentRunner(provider_factory=lambda key, **kw: provider).run("p")
-    assert res.ok is True
-
-
-def test_session_run_uses_a_stable_session_key_derived_from_the_worktree():
-    keys: list[str] = []
-
-    def _factory(session_key, **kw):
-        keys.append(session_key)
-        return _FakeProvider([_ev(kind=EVENT_COMPLETE)])
-
-    for _ in range(2):
-        R.SessionAgentRunner(provider_factory=_factory).run("p", cwd="/tmp/wt-a")
-    R.SessionAgentRunner(provider_factory=_factory).run("p", cwd="/tmp/wt-b")
-    assert keys[0] == keys[1] != keys[2]
-    assert all(k.startswith("auto-improvement-") for k in keys)
-
-
-# ── SessionAgentRunner._run_async: the permission + watchdog paths ──────────
-
-
-@pytest.fixture
-def allow_governance(monkeypatch):
-    """Neutralise the platform governance gate so the app-local checks are isolated."""
-    monkeypatch.setattr(R, "_governance_denial", lambda ev, **kw: "")
-
-
-async def _drive(runner, provider, **kw):
-    kw.setdefault("cwd", "/tmp/wt")
-    kw.setdefault("append_system", None)
-    kw.setdefault("timeout_s", 30.0)
-    kw.setdefault("t0", time.monotonic())
-    return await runner._run_async("prompt", factory=lambda key, **k: provider, **kw)
-
-
-_CUT_OFF = '[{"title": "Fix the retry loop", "file": "src/a.py", "evidence": "the loo'
-
-
-def _cut_off_turn(*tail):
-    """Half of a findings array, then *tail*: a turn that stopped mid-answer."""
-    return _FakeProvider(
-        [
-            _ev(kind=EVENT_TEXT_CHUNK, text=_CUT_OFF[:30]),
-            _ev(kind=EVENT_TEXT_CHUNK, text=_CUT_OFF[30:]),
-            *tail,
-        ]
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    # "timeout" is the stop reason the ACP session handle sends when a prompt times
-    # out before the backend finished the turn; acp.types has no constant for it.
-    "stop_reason",
-    ["timeout", STOP_REASON_STALE_RECOVER],
-)
-async def test_run_async_a_turn_the_backend_never_finished_is_not_ok(stop_reason):
-    provider = _cut_off_turn(_ev(kind=EVENT_COMPLETE, stop_reason=stop_reason))
-    res = await _drive(R.SessionAgentRunner(), provider)
-    assert res.ok is False, (
-        f"a turn that ended with stop_reason={stop_reason!r} was reported ok={res.ok} "
-        f"error={res.error!r} with the cut-off text {res.text!r}"
-    )
-    assert stop_reason in res.error, res.error
-    assert res.text == _CUT_OFF, "the partial text is kept for the caller"
-
-
-@pytest.mark.asyncio
-async def test_run_async_a_stream_that_ends_before_the_turn_completes_is_not_ok():
-    res = await _drive(R.SessionAgentRunner(), _cut_off_turn())
-    assert res.ok is False, (
-        f"a stream that ended with no EVENT_COMPLETE was reported ok={res.ok} "
-        f"error={res.error!r} with the cut-off text {res.text!r}"
-    )
-    assert res.error == "the backend did not finish the turn (the provider stream ended first)"
-    assert res.text == _CUT_OFF
-
-
-@pytest.mark.asyncio
-async def test_run_async_a_finished_turn_is_ok():
-    """Control: a turn the backend finished stays a success."""
-    provider = _cut_off_turn(_ev(kind=EVENT_COMPLETE, stop_reason=STOP_REASON_END_TURN))
-    res = await _drive(R.SessionAgentRunner(), provider)
-    assert (res.ok, res.error, res.text) == (True, "", _CUT_OFF)
-
-
-@pytest.mark.asyncio
-async def test_run_async_the_runners_own_timeout_is_not_ok():
-    """Control: the wall-clock watchdog already reports a timeout as a failure."""
-    provider = _FakeProvider([_ev(kind=EVENT_COMPLETE)], stall_s=5.0)
-    res = await _drive(R.SessionAgentRunner(), provider, timeout_s=0.3)
-    assert (res.ok, res.error) == (False, "timeout after 0.3s")
-
-
-@pytest.mark.asyncio
-async def test_run_async_auto_approves_an_unrestricted_tool(fake_sel, allow_governance):
-    provider = _FakeProvider(
-        [
-            _ev(kind=EVENT_PERMISSION_REQUEST, tool_kind="fsWrite", request_id="r1"),
-            _ev(kind=EVENT_COMPLETE),
-        ]
-    )
-    seen: list[dict] = []
-    runner = R.SessionAgentRunner(on_activity=seen.append)
-    res = await _drive(runner, provider)
-    assert res.ok is True
-    assert provider.approved == ["r1"]
-    assert {"kind": "tool", "tool": "fsWrite", "detail": "approved"} in seen
-    assert fake_sel.calls[0]["critical"] is True
-
-
-@pytest.mark.asyncio
-async def test_run_async_rejects_a_governance_denied_tool(monkeypatch, fake_sel):
-    monkeypatch.setattr(R, "_governance_denial", lambda ev, **kw: "reads ~/.ssh")
-    provider = _FakeProvider(
-        [
-            _ev(kind=EVENT_PERMISSION_REQUEST, tool_kind="fsRead", request_id="r1"),
-            _ev(kind=EVENT_COMPLETE),
-        ]
-    )
-    seen: list[dict] = []
-    runner = R.SessionAgentRunner(on_activity=seen.append)
-    res = await _drive(runner, provider)
-    assert res.ok is True
-    assert provider.rejected == ["r1"] and provider.approved == []
-    assert {"kind": "tool", "tool": "fsRead", "detail": "refused: reads ~/.ssh"} in seen
-
-
-@pytest.mark.asyncio
-async def test_run_async_rejects_a_state_mutating_shell_command(fake_sel, allow_governance):
-    provider = _FakeProvider(
-        [
-            _ev(
-                kind=EVENT_PERMISSION_REQUEST,
-                tool_kind="bash",
-                request_id="r1",
-                raw_tool_params={"command": "gh pr comment --body hi"},
-            ),
-            _ev(kind=EVENT_COMPLETE),
-        ]
-    )
-    seen: list[dict] = []
-    res = await _drive(R.SessionAgentRunner(on_activity=seen.append), provider)
-    assert res.ok is True
-    assert provider.rejected == ["r1"]
-    assert any(e.get("detail", "").startswith("refused: gh pr comment") for e in seen)
-
-
-@pytest.mark.asyncio
-async def test_run_async_rejects_a_tool_outside_the_callers_allowlist(fake_sel, allow_governance):
-    provider = _FakeProvider(
-        [
-            _ev(kind=EVENT_PERMISSION_REQUEST, tool_kind="bash", request_id="r1"),
-            _ev(kind=EVENT_COMPLETE),
-        ]
-    )
-    seen: list[dict] = []
-    res = await _drive(
-        R.SessionAgentRunner(on_activity=seen.append), provider, allowed_tools=["Read"]
-    )
-    assert res.ok is True
-    assert provider.rejected == ["r1"]
-    assert {"kind": "tool", "tool": "bash", "detail": "refused"} in seen
-
-
-@pytest.mark.asyncio
-async def test_run_async_announces_a_tool_call_and_upgrades_it_with_the_real_target(fake_sel):
-    provider = _FakeProvider(
-        [
-            _ev(
-                kind=EVENT_TOOL_CALL,
-                tool_kind="read",
-                tool_call_id="t1",
-                title="Read File",
-                raw_tool_params={},
-            ),
-            _ev(
-                kind=EVENT_TOOL_CALL_UPDATE,
-                tool_kind="read",
-                tool_call_id="t1",
-                title="Read File",
-                raw_tool_params={"path": "src/a.py"},
-            ),
-            _ev(
-                kind=EVENT_TOOL_CALL_UPDATE,
-                tool_kind="read",
-                tool_call_id="t1",
-                title="Read File",
-                raw_tool_params={"path": "src/a.py"},
-            ),
-            _ev(kind=EVENT_COMPLETE),
-        ]
-    )
-    seen: list[dict] = []
-    res = await _drive(R.SessionAgentRunner(on_activity=seen.append), provider, max_turns=0)
-    assert res.ok is True
-    details = [e["detail"] for e in seen]
-    assert details == ["Read File", "Read File · src/a.py"]
-
-
-@pytest.mark.asyncio
-async def test_run_async_enforces_max_turns_on_the_session_path(fake_sel):
-    provider = _FakeProvider(
-        [
-            _ev(kind=EVENT_TOOL_CALL, tool_kind="read", tool_call_id="t1", title="Read File"),
-            _ev(kind=EVENT_TOOL_CALL, tool_kind="read", tool_call_id="t2", title="Read File"),
-            _ev(kind=EVENT_COMPLETE),
-        ]
-    )
-    res = await _drive(R.SessionAgentRunner(), provider, max_turns=1)
-    assert res.ok is False
-    assert res.error == "max_turns (1) reached"
-
-
-@pytest.mark.asyncio
-async def test_run_async_keeps_partial_text_and_bills_cost_on_a_stop_request(fake_sel):
-    provider = _FakeProvider(
-        [
-            _ev(kind=EVENT_TEXT_CHUNK, text="partial answer", cost_usd=0.4),
-            _ev(kind=EVENT_COMPLETE),
-        ]
-    )
-    stop = {"now": False}
-    runner = R.SessionAgentRunner(stop_check=lambda: stop["now"])
-
-    calls = {"n": 0}
-
-    def _stop_after_first():
-        calls["n"] += 1
-        return calls["n"] > 1
-
-    runner._stop_check = _stop_after_first
-    res = await _drive(runner, provider)
-    assert res.ok is False
-    assert res.error == "stopped by request"
-    assert res.text == "partial answer"
-    assert res.cost_usd == 0.4
-    assert runner.total_cost_usd() == 0.4
-
-
-@pytest.mark.asyncio
-async def test_run_async_returns_the_accumulated_text_when_the_wall_clock_expired(fake_sel):
-    provider = _FakeProvider([_ev(kind=EVENT_COMPLETE)])
-    runner = R.SessionAgentRunner()
-    res = await _drive(runner, provider, timeout_s=1.0, t0=time.monotonic() - 100.0)
-    assert res.ok is False
-    assert res.error == "timeout after 1.0s"
-
-
-@pytest.mark.asyncio
-async def test_run_async_force_cancels_an_in_turn_stall(fake_sel):
-    provider = _FakeProvider([_ev(kind=EVENT_COMPLETE)], stall_s=5.0)
-    res = await _drive(R.SessionAgentRunner(), provider, timeout_s=0.05)
-    assert res.ok is False
-    assert res.error == "timeout after 0.05s"
-
-
-@pytest.mark.asyncio
-async def test_run_async_degrades_gracefully_for_a_non_iterator_stream(fake_sel):
-    provider = _FakeProvider([], plain_stream=True)
-    res = await _drive(R.SessionAgentRunner(), provider)
-    assert res.ok is True
-    assert res.text == ""
-
-
-# ── _reject / _approve ──────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_reject_audits_the_refusal_and_tells_the_provider(fake_sel):
-    provider = _FakeProvider()
-    await R.SessionAgentRunner._reject(provider, "r9", tool="bash", session_key="s", cause=None)
-    assert provider.rejected == ["r9"]
-    (call,) = fake_sel.calls
-    assert call["outcome"] == "denied"
-    assert call["error"] == "not_in_allowed_tools"
-
-
-@pytest.mark.asyncio
-async def test_reject_still_refuses_when_the_audit_cannot_be_written(broken_sel):
-    provider = _FakeProvider()
-    await R.SessionAgentRunner._reject(provider, "r9", tool="bash", cause=None)
-    assert provider.rejected == ["r9"]
-
-
-@pytest.mark.asyncio
-async def test_reject_tolerates_a_provider_that_cannot_be_told(fake_sel, caplog):
-    class _Deaf(_FakeProvider):
-        async def reject_tool(self, rid):
-            raise RuntimeError("stdin closed")
-
-    with caplog.at_level(logging.DEBUG, logger=R.logger.name):
-        await R.SessionAgentRunner._reject(_Deaf(), "r9", tool="bash", cause=None)
-    assert [r.getMessage() for r in caplog.records if r.name == R.logger.name] == [
-        "reject_tool failed for 'bash'"
-    ]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("approval_sent", "expected_outcome"),
-    [(True, "auto_approved"), (False, R.OUTCOME_REJECTED_TRANSPORT_FLOOR)],
-)
-async def test_approve_audits_pending_then_transport_result(
-    fake_sel, approval_sent, expected_outcome
-):
-    class _Provider(_FakeProvider):
-        async def approve_tool(self, rid) -> bool:
-            self.approved.append(rid)
-            return approval_sent
-
-    provider = _Provider()
-    await R.SessionAgentRunner._approve(provider, "r1", tool="fsWrite", session_key="s")
-
-    assert provider.approved == ["r1"]
-    assert [call["outcome"] for call in fake_sel.calls] == [
-        R.OUTCOME_PENDING_APPROVAL,
-        expected_outcome,
-    ]
-    assert fake_sel.calls[0]["critical"] is True
-    if not approval_sent:
-        assert "auto_approved" not in [call["outcome"] for call in fake_sel.calls]
-
-
-@pytest.mark.asyncio
-async def test_approve_rejects_instead_of_approving_when_the_audit_fails(broken_sel):
-    provider = _FakeProvider()
-    await R.SessionAgentRunner._approve(provider, "r1", tool="fsWrite")
-    assert provider.approved == []
-    assert provider.rejected == ["r1"]
-
-
-@pytest.mark.asyncio
-async def test_approve_survives_a_failed_reject_after_a_failed_audit(broken_sel):
-    class _Deaf(_FakeProvider):
-        async def reject_tool(self, rid):
-            raise RuntimeError("stdin closed")
-
-    provider = _Deaf()
-    await R.SessionAgentRunner._approve(provider, "r1", tool="fsWrite")
-    assert provider.approved == []
-
-
-@pytest.mark.asyncio
-async def test_approve_tolerates_a_provider_that_cannot_be_told(fake_sel):
-    class _Deaf(_FakeProvider):
-        async def approve_tool(self, rid):
-            raise RuntimeError("stdin closed")
-
-    await R.SessionAgentRunner._approve(_Deaf(), "r1", tool="fsWrite")  # must not raise
 
 
 # ── _repro_test_dir ─────────────────────────────────────────────────────────
@@ -991,7 +109,7 @@ def fake_git(monkeypatch):
 
 
 def test_author_bug_fix_bails_on_a_genuine_runner_failure(tmp_path, fake_git):
-    runner = _FakeAgentRunner(R.AgentResult(ok=False, error="provider died"))
+    runner = _FakeAgentRunner(AgentResult(ok=False, error="provider died"))
     assert R.author_bug_fix(runner, candidate=_candidate(), worktree=tmp_path) is False
     assert fake_git["argv"] is None  # never even probed the tree
 
@@ -999,7 +117,7 @@ def test_author_bug_fix_bails_on_a_genuine_runner_failure(tmp_path, fake_git):
 @pytest.mark.parametrize("error", ["timeout after 600s", "max_turns (40) reached"])
 def test_author_bug_fix_harvests_a_bounded_exit(tmp_path, fake_git, error):
     fake_git["stdout"] = " M src/pkg/core.py\n"
-    runner = _FakeAgentRunner(R.AgentResult(ok=False, error=error))
+    runner = _FakeAgentRunner(AgentResult(ok=False, error=error))
     assert R.author_bug_fix(runner, candidate=_candidate(), worktree=tmp_path) is True
     assert "--porcelain" in fake_git["argv"]
     assert "core.fsmonitor=false" in fake_git["argv"]
@@ -1007,7 +125,7 @@ def test_author_bug_fix_harvests_a_bounded_exit(tmp_path, fake_git, error):
 
 def test_author_bug_fix_treats_a_clean_tree_as_no_defect_found(tmp_path, fake_git):
     fake_git["stdout"] = "   \n"
-    runner = _FakeAgentRunner(R.AgentResult(ok=True, text="NO DEFECT FOUND — already handled"))
+    runner = _FakeAgentRunner(AgentResult(ok=True, text="NO DEFECT FOUND — already handled"))
     assert R.author_bug_fix(runner, candidate=_candidate(), worktree=tmp_path) is False
 
 
@@ -1016,7 +134,7 @@ def test_a_failed_git_status_raises_instead_of_reading_as_no_change(tmp_path, fa
     """A failed status prints nothing on stdout; it must not pass for a clean tree."""
     fake_git["returncode"] = 128
     fake_git["stderr"] = "error: bad signature 0x41544f4e\nfatal: index file corrupt\n"
-    runner = _FakeAgentRunner(R.AgentResult(ok=True, text="fixed it"))
+    runner = _FakeAgentRunner(AgentResult(ok=True, text="fixed it"))
     with pytest.raises(RuntimeError, match=r"exit 128\): error: bad signature 0x41544f4e$"):
         getattr(R, author)(runner, candidate=_candidate(), worktree=tmp_path)
     assert "--porcelain" in fake_git["argv"]
@@ -1028,7 +146,7 @@ def test_author_bug_fix_adopts_the_test_the_agent_actually_wrote(tmp_path, fake_
     (tmp_path / "test" / "test_bug_real.py").write_text("def test_x():\n    pass\n", newline="\n")
     fake_git["stdout"] = "?? test/test_bug_real.py\0 M src/pkg/core.py\0"
     repro = _ReproTest()
-    runner = _FakeAgentRunner(R.AgentResult(ok=True, text="fixed the accumulator"))
+    runner = _FakeAgentRunner(AgentResult(ok=True, text="fixed the accumulator"))
     assert R.author_bug_fix(runner, candidate=_candidate(repro), worktree=tmp_path) is True
     assert repro.test_path == "test/test_bug_real.py"
     assert repro.test_id == "test/test_bug_real.py"
@@ -1036,7 +154,7 @@ def test_author_bug_fix_adopts_the_test_the_agent_actually_wrote(tmp_path, fake_
 
 def test_author_bug_fix_prompt_carries_the_gates_own_test_command(tmp_path, fake_git):
     fake_git["stdout"] = " M src/pkg/core.py\n"
-    runner = _FakeAgentRunner(R.AgentResult(ok=True))
+    runner = _FakeAgentRunner(AgentResult(ok=True))
     R.author_bug_fix(
         runner,
         candidate=_candidate(_ReproTest(test_id="test/test_bug_x.py::test_x")),
@@ -1055,7 +173,7 @@ def test_author_bug_fix_prompt_carries_the_gates_own_test_command(tmp_path, fake
 
 def test_author_bug_fix_prompt_omits_the_hints_it_was_not_given(tmp_path, fake_git):
     fake_git["stdout"] = " M src/pkg/core.py\n"
-    runner = _FakeAgentRunner(R.AgentResult(ok=True))
+    runner = _FakeAgentRunner(AgentResult(ok=True))
     R.author_bug_fix(runner, candidate=_candidate(), worktree=tmp_path)
     prompt = runner.prompts[0]
     assert "suggested reproducing test id" not in prompt
@@ -1064,69 +182,25 @@ def test_author_bug_fix_prompt_omits_the_hints_it_was_not_given(tmp_path, fake_g
 
 def test_author_perf_fix_requires_a_real_diff(tmp_path, fake_git):
     fake_git["stdout"] = ""
-    runner = _FakeAgentRunner(R.AgentResult(ok=True, text="NO WIN FOUND — already linear"))
+    runner = _FakeAgentRunner(AgentResult(ok=True, text="NO WIN FOUND — already linear"))
     assert R.author_perf_fix(runner, candidate=_candidate(), worktree=tmp_path) is False
 
 
 def test_author_perf_fix_returns_true_for_a_bounded_exit_that_left_a_diff(tmp_path, fake_git):
     fake_git["stdout"] = " M src/pkg/core.py\n"
-    runner = _FakeAgentRunner(R.AgentResult(ok=False, error="timeout after 600s"))
+    runner = _FakeAgentRunner(AgentResult(ok=False, error="timeout after 600s"))
     assert R.author_perf_fix(runner, candidate=_candidate(), worktree=tmp_path) is True
 
 
 def test_author_perf_fix_bails_on_a_genuine_runner_failure(tmp_path, fake_git):
-    runner = _FakeAgentRunner(R.AgentResult(ok=False, error="stopped by request"))
+    runner = _FakeAgentRunner(AgentResult(ok=False, error="stopped by request"))
     assert R.author_perf_fix(runner, candidate=_candidate(), worktree=tmp_path) is False
     assert fake_git["argv"] is None
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("author", ["author_bug_fix", "author_perf_fix"])
-@pytest.mark.parametrize(
-    "tail",
-    [
-        pytest.param([_ev(kind=EVENT_COMPLETE, stop_reason="timeout")], id="timeout"),
-        pytest.param(
-            [_ev(kind=EVENT_COMPLETE, stop_reason=STOP_REASON_STALE_RECOVER)], id="stale_recover"
-        ),
-        pytest.param([], id="stream-ended"),
-    ],
-)
-async def test_an_edit_on_disk_is_harvested_after_a_turn_the_backend_cut_off(
-    tmp_path, fake_git, author, tail
-):
-    """The run is reported not ok, and authoring still keeps the edit already on disk.
-
-    Through the real ``SessionAgentRunner._run_async``: the result it returns for a turn
-    the backend ended unfinished goes to the real author, as a bounded exit does.
-    """
-    res = await _drive(R.SessionAgentRunner(), _cut_off_turn(*tail))
-    assert res.ok is False, res
-    fake_git["stdout"] = " M src/pkg/core.py\n"  # the fix is on disk
-    harvested = getattr(R, author)(_FakeAgentRunner(res), candidate=_candidate(), worktree=tmp_path)
-    assert harvested is True, (
-        f"{author} dropped the edit on disk: the runner returned ok={res.ok} "
-        f"error={res.error!r}, which it did not read as a bounded exit"
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("author", ["author_bug_fix", "author_perf_fix"])
-async def test_an_edit_on_disk_is_harvested_after_the_runners_own_timeout(
-    tmp_path, fake_git, author
-):
-    """Control: the runner's own deadline, ``timeout after Ns``, through the real runner."""
-    provider = _FakeProvider([_ev(kind=EVENT_COMPLETE)], stall_s=5.0)
-    res = await _drive(R.SessionAgentRunner(), provider, timeout_s=0.3)
-    assert (res.ok, res.error) == (False, "timeout after 0.3s")
-    fake_git["stdout"] = " M src/pkg/core.py\n"
-    harvested = getattr(R, author)(_FakeAgentRunner(res), candidate=_candidate(), worktree=tmp_path)
-    assert harvested is True
-
-
 def test_author_perf_fix_prompt_forbids_editing_the_ruler(tmp_path, fake_git):
     fake_git["stdout"] = " M src/pkg/core.py\n"
-    runner = _FakeAgentRunner(R.AgentResult(ok=True))
+    runner = _FakeAgentRunner(AgentResult(ok=True))
     R.author_perf_fix(
         runner,
         candidate=_candidate(),
@@ -1220,5 +294,5 @@ def test_git_safe_config_disables_hooks_and_the_fsmonitor():
 
 
 def test_agent_result_defaults_are_a_failure_shaped_empty_record():
-    res = R.AgentResult(ok=False)
+    res = AgentResult(ok=False)
     assert (res.text, res.error, res.cost_usd, res.duration_s, res.raw) == ("", "", 0.0, 0.0, {})

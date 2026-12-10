@@ -13,14 +13,14 @@ state stays on the instance, so ``object.__new__(Driver)`` builds, instance over
   attribute, which only work inside a class body;
 * no owner imports the facade at run time, and an owner imports only owners below it;
 * each owner's docstring names the instance fields its members write and read;
-* a write through ``spine.driver`` reaches every owner that binds the name, for every name
-  the test trees patch there (the facade's mirror, ``kiro_crew._facade_mirror``).
+* the facade is a plain module that binds the git helpers moved to ``driver_git``, and no
+  test patches through it a name an owner reads and binds: such a patch would change the
+  facade's binding only, so those tests patch the whole family (``tests/driver_family.py``).
 """
 
 from __future__ import annotations
 
 import ast
-import dataclasses
 import hashlib
 import inspect
 import json
@@ -35,6 +35,7 @@ from typing import Any
 import app_corpus
 import facade_mirror_scan
 import pytest
+from driver_family import family, patch_family
 
 import kiro_crew
 from auto_improvement.spine import driver as facade
@@ -96,7 +97,7 @@ _MEMBERS: dict[str, tuple[str, str, str]] = {
 #: declared in the class so type checkers know it. An annotation creates no attribute.
 _DECLARED = frozenset({"_pushed_object"})
 
-#: The git helpers that moved from this module to ``driver_git``: the facade serves them.
+#: The git helpers that moved from this module to ``driver_git``: the facade binds them.
 _SERVED_GIT_HELPERS = frozenset(
     {
         "_ATTRIBUTION_FORMAT",
@@ -386,26 +387,15 @@ def test_each_owner_names_the_fields_it_writes_and_reads(owner: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# The mirror: a write through the facade reaches every owner that binds the name.
+# A plain facade: it binds the moved helpers, and no test patches it for an owner.
 # --------------------------------------------------------------------------- #
 
 
-def _index() -> Any:
-    from kiro_crew import _facade_mirror
-
-    return vars(facade)[_facade_mirror.INDEX_ATTRIBUTE]
-
-
-def test_the_mirror_serves_the_moved_git_helpers_and_excludes_nothing() -> None:
-    index = _index()
-    assert index.excluded == ()
-    assert index.divergent() == ()
-    assert set(facade._EXPORTS) == _SERVED_GIT_HELPERS
-    assert set(facade._EXPORTS.values()) == {f"{_PACKAGE}.driver_git"}
+def test_the_facade_binds_the_moved_git_helpers() -> None:
+    assert type(facade) is ModuleType, "the facade is no plain module"
     git_owner = sys.modules[f"{_PACKAGE}.driver_git"]
     for name in sorted(_SERVED_GIT_HELPERS):
-        assert getattr(facade, name) is vars(git_owner)[name], name
-        assert name not in vars(facade), f"{name} is bound on the facade and would shadow"
+        assert vars(facade)[name] is vars(git_owner)[name], name
 
 
 def test_no_owner_member_is_served_through_the_facade() -> None:
@@ -421,12 +411,16 @@ def _test_tree_texts() -> list[tuple[str, str]]:
     return app_corpus.test_tree_texts(f"{_PACKAGE}.driver", f"{_PACKAGE} import driver")
 
 
-def _patched_through_the_facade() -> set[str]:
+def _patched_names(text: str) -> set[str]:
     spellings = {facade.__name__: facade.__name__}
+    return facade_mirror_scan.patched_names(text, spellings).get(facade.__name__, set())
+
+
+def _patched_through_the_facade() -> set[str]:
     names: set[str] = set()
     for _rel, text in _test_tree_texts():
         try:
-            names |= facade_mirror_scan.patched_names(text, spellings).get(facade.__name__, set())
+            names |= _patched_names(text)
         except SyntaxError:
             continue
     return names
@@ -449,53 +443,64 @@ def _reads(module: ModuleType) -> set[str]:
     }
 
 
-def _reach_gaps(patched: set[str], index: Any) -> list[str]:
+def _reach_gaps(patched: set[str]) -> list[str]:
+    """``<owner>.<name>`` for each name in *patched* that an owner reads and binds itself: a
+    patch of the facade changes the facade's binding only, so that owner's code would still
+    run the real object."""
     gaps = []
     for module in _owners():
         for name in sorted(patched & _reads(module)):
-            if name in vars(module) and module.__name__ not in index.holders.get(name, ()):
+            if name in vars(module):
                 gaps.append(f"{module.__name__}.{name}")
     return gaps
 
 
 def test_every_name_patched_through_the_facade_reaches_the_owners_reading_it() -> None:
     patched = _patched_through_the_facade()
-    # The scan sees the patches the moved code depends on: the git chokepoint the push
-    # retries fake, and the coverage fixture's subprocess and pinning doubles.
-    assert {"_git", "subprocess", "require_pinned", "time", "_run_dry"} <= patched
-    assert _reach_gaps(patched, _index()) == []
+    # The scan sees the patches still made on the facade alone: the clock and the dry run.
+    assert {"time", "_run_dry"} <= patched
+    assert _reach_gaps(patched) == [], (
+        "a test patches through spine.driver a name an owner reads: "
+        "patch the whole family with driver_family.patch_family instead"
+    )
 
 
 def test_the_reach_scan_can_fail() -> None:
-    index = _index()
-    owner = f"{_PACKAGE}.driver_publish"
-    holders = dict(index.holders)
-    holders["_git"] = tuple(h for h in holders["_git"] if h != owner)
-    blind = dataclasses.replace(index, holders=holders)
-    assert _reach_gaps({"_git"}, index) == []
-    assert _reach_gaps({"_git"}, blind) == [f"{owner}._git"]
+    """A direct ``D._git`` patch is the gap: the owners read and bind ``_git`` themselves."""
+    source = (
+        f"from {_PACKAGE} import driver as D\n"
+        "\n"
+        "def test_x(monkeypatch):\n"
+        "    monkeypatch.setattr(D, '_git', None)\n"
+    )
+    patched = _patched_names(source)
+    assert patched == {"_git"}
+    assert f"{_PACKAGE}.driver_publish._git" in _reach_gaps(patched)
+    assert _reach_gaps({"time"}) == []
 
 
 @pytest.mark.parametrize("name", ["_git", "subprocess", "require_pinned", "_fetched_tip_oid"])
-def test_a_patch_through_the_facade_lands_on_every_owner_and_is_undone(
+def test_patch_family_lands_on_every_module_that_binds_the_name_and_is_undone(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    holders = [m for m in _owners() if name in vars(m)]
-    assert holders, f"no owner binds {name}"
+    holders = [m for m in family() if name in vars(m)]
+    assert facade in holders and len(holders) > 1, f"{name} is bound by {holders}"
     before = {m.__name__: vars(m)[name] for m in holders}
     sentinel = object()
     with monkeypatch.context() as patch:
-        patch.setattr(facade, name, sentinel)
-        assert {m.__name__: vars(m)[name] for m in holders} == {
-            m.__name__: sentinel for m in holders
-        }
-        assert getattr(facade, name) is sentinel
+        assert patch_family(patch, name, sentinel) == tuple(before)
+        assert {m.__name__: vars(m)[name] for m in holders} == dict.fromkeys(before, sentinel)
     assert {m.__name__: vars(m)[name] for m in holders} == before
-    assert getattr(facade, name) is before[holders[0].__name__]
+
+
+def test_patch_family_refuses_a_name_no_module_binds(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(AttributeError, match="binds 'no_such_name'"):
+        patch_family(monkeypatch, "no_such_name", object())
+    assert all("no_such_name" not in vars(m) for m in family())
 
 
 #: Loads the driver the way the gateway loads an app hook, under the app loader's own module
-#: name, and reports what the facade's mirror indexed.
+#: name, and reports the facade's owners and the names it binds.
 _APP_LOADER_PROBE = """
 import json, sys
 from pathlib import Path
@@ -508,7 +513,7 @@ module_loader.app_execution_denied = lambda *args, **kwargs: None
 main = load_app_module("auto-improvement", root, "spine.driver:main")
 facade = sys.modules[main.__module__]
 print(json.dumps({"module": main.__module__, "owners": list(facade._OWNERS),
-                  "served": sorted(facade._EXPORTS)}))
+                  "names": sorted(vars(facade))}))
 """
 
 
@@ -532,4 +537,4 @@ def test_the_driver_loads_under_the_app_loader_name(tmp_path: Path) -> None:
     package = result["module"].rpartition(".")[0]
     assert package != facade.__package__
     assert result["owners"] == [f"{package}.{name.rpartition('.')[2]}" for name in facade._OWNERS]
-    assert result["served"] == sorted(_SERVED_GIT_HELPERS)
+    assert _SERVED_GIT_HELPERS <= set(result["names"])

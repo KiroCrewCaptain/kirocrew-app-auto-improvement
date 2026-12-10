@@ -26,12 +26,26 @@ import asyncio
 import concurrent.futures
 import logging
 import time
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ..backend import _host
-from .agent_runner import AgentResult
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class AgentResult:
+    """What one agent turn gave the spine: whether it finished, its text or the reason it
+    did not, and what it cost."""
+
+    ok: bool
+    text: str = ""
+    error: str = ""
+    cost_usd: float = 0.0
+    duration_s: float = 0.0
+    raw: dict = field(default_factory=dict)
+
 
 #: Discovery's agent (``agents/discovery.json``) and its allowlist, in the spec's own
 #: vocabulary: read and search, the two built-ins that spec declares. KAS asks before

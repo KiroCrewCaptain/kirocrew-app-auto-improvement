@@ -51,6 +51,7 @@ from ai_spine_driver_coverage_helpers import (
     _stub_preflight,
 )
 
+from driver_family import patch_family
 from auto_improvement.spine import driver as drv
 from auto_improvement.spine import driver_publish
 from auto_improvement.spine import ledger as L
@@ -158,9 +159,9 @@ def test_head_sha_reads_the_branch_tip(tmp_path, git):
 
 def test_git_helper_pins_then_delegates(tmp_path, monkeypatch):
     seen: list = []
-    monkeypatch.setattr(drv, "require_pinned", lambda cwd: seen.append(Path(cwd)))
-    monkeypatch.setattr(
-        drv,
+    patch_family(monkeypatch, "require_pinned", lambda cwd: seen.append(Path(cwd)))
+    patch_family(
+        monkeypatch,
         "subprocess",
         types.SimpleNamespace(
             run=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "out", "")

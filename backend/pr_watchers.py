@@ -205,14 +205,14 @@ def _names_a_pr_or_mr(segments: list[str]) -> bool:
 
 
 #: Trusted git config for host-side git over the agent-writable clone — identical to the
-#: driver/gate/commit/pr_recipe/agent_runner `_GIT_SAFE_CONFIG`. The watcher's own git calls
-#: (`_verify_isolation`'s `remote get-url`, `_export_is_durable`'s `status`/`diff`, and the
-#: merge and commit of `pr_watcher_steps`) run on the HOST as the gateway user in the clone the
-#: watcher agent edited. `git status`/`diff` consult and can SPAWN `core.fsmonitor`, and any
-#: command runs `core.hooksPath` hooks — so an agent that sets either (its turn can write the
-#: clone's git config) would get host-side, out-of-sandbox execution with the operator's full
-#: credentials. `-c` overrides on OUR argv, in global-option position ahead of `-C`, beat the
-#: repo config. Part of the D-120/D-121 hardening.
+#: driver/gate/commit/pr_recipe/agent_runner_authoring `_GIT_SAFE_CONFIG`. The watcher's own
+#: git calls (`_verify_isolation`'s `remote get-url`, `_export_is_durable`'s `status`/`diff`,
+#: and the merge and commit of `pr_watcher_steps`) run on the HOST as the gateway user in the
+#: clone the watcher agent edited. `git status`/`diff` consult and can SPAWN `core.fsmonitor`,
+#: and any command runs `core.hooksPath` hooks — so an agent that sets either (its turn can
+#: write the clone's git config) would get host-side, out-of-sandbox execution with the
+#: operator's full credentials. `-c` overrides on OUR argv, in global-option position ahead of
+#: `-C`, beat the repo config. Part of the D-120/D-121 hardening.
 _GIT_SAFE_CONFIG = GIT_SAFE_CONFIG
 
 
@@ -1114,8 +1114,8 @@ class PRWatcherRegistry:
             elif kind == "text":
                 self._log(st, "thought", str(event.get("detail") or ""))
 
-        # In the function, as the session runner's import was: `spine.turn_pool` loads the
-        # agent runner family, which stays off the gateway's boot path.
+        # In the function: `spine.turn_pool` loads the spine, which stays off the gateway's
+        # boot path.
         from ..spine import turn_pool
 
         # A gateway that gives this app no turns has nothing to run the agent on: refuse here,

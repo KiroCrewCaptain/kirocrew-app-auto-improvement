@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from auto_improvement.spine.agent_runner import _adopt_authored_test
+from auto_improvement.spine.agent_runner_authoring import _adopt_authored_test
 from auto_improvement.spine.contracts import (
     BugReproducingTest,
     Candidate,

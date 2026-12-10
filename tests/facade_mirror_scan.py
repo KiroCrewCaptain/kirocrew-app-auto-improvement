@@ -1,10 +1,11 @@
-"""Read the patches a test file makes out of its syntax tree, for the mirrored-facade guards.
+"""Read the patches a test file makes out of its syntax tree, for the facade guards.
 
 ``patch_events`` lists every ``mock.patch`` (in every form), every ``setattr`` /
 ``delattr`` on an object or a dotted string, every plain ``alias.name = value`` and every
 namespace-dict write a source makes, with its target resolved through a table of a
-facade's spellings; the create=True census, the reach proof, the namespace-write scan and
-the direct-owner scan in ``test_facade_mirror_guards.py`` all read it.
+facade's spellings. Kiro Crew's ``test_facade_mirror_guards.py`` reads it for its mirrored
+facades; here ``test_driver_owner_bindings.py`` reads it to find a test that patches
+through ``spine.driver`` a name an owner reads.
 ``text_patched_names`` is the fast regular expression reader of the same names, and
 ``needs_syntax_tree`` routes to the syntax tree only the files holding a patch shape the
 regular expressions cannot read, so the corpus is parsed where parsing adds something.

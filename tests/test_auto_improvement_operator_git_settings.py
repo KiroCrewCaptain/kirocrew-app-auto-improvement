@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 from git_maintenance_helpers import git_maintenance_off_entries
+from driver_family import patch_family
 
 from auto_improvement.backend import commit as commit_mod
 from auto_improvement.spine import agent_discovery, agent_runner_authoring, driver_commit, gate
@@ -255,7 +256,7 @@ def test_the_direct_push_retry_replays_byte_for_byte_under_the_apply_backend(
         return done
 
     monkeypatch.setattr(D.subprocess, "run", _run)
-    monkeypatch.setattr(D, "_git", _git)
+    patch_family(monkeypatch, "_git", _git)
     d = object.__new__(D.Driver)
     d.clone = repo  # type: ignore[attr-defined]
     d.log = logging.getLogger("test.operator_git_settings")  # type: ignore[attr-defined]
@@ -332,7 +333,7 @@ def test_the_direct_push_retry_refuses_a_clone_with_uncommitted_changes_under_au
         return SimpleNamespace(passed=True, detail="")
 
     monkeypatch.setattr(D.subprocess, "run", _run)
-    monkeypatch.setattr(D, "_git", _git)
+    patch_family(monkeypatch, "_git", _git)
     d = object.__new__(D.Driver)
     d.clone = repo  # type: ignore[attr-defined]
     d.log = logging.getLogger("test.operator_git_settings")  # type: ignore[attr-defined]

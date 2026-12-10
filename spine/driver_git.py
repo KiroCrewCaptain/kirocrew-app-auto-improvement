@@ -8,8 +8,9 @@ immutable object id -- the tip a fetch reported, the tree a replay must produce,
 attribution, committer and tree, and the full id at ``HEAD`` -- so the publish path never
 resolves a name something else could repoint.
 
-The facade ``spine.driver`` serves every name here and is the import path callers use; a
-patch through it reaches this module (``kiro_crew._facade_mirror``).
+The facade ``spine.driver`` binds these helpers and is the import path callers use. A
+patch of the facade changes its own binding only, so a test that fakes ``_git`` patches it
+on every module of the driver's family that binds it (``tests/driver_family.py``).
 """
 
 from __future__ import annotations

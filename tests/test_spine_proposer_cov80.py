@@ -203,7 +203,7 @@ class TestAgentAuthoringEscalation:
             lambda self, cand_id, base_sha: (self.worktree_root / cand_id, f"cand/{cand_id}"),
         )
         monkeypatch.setattr(P.Proposer, "_capture_diff", lambda self, wt, base: "diff --git\n+x\n")
-        from auto_improvement.spine import agent_runner as AR
+        from auto_improvement.spine import agent_runner_authoring as AR
 
         def _bug(runner, *, candidate, worktree, test_cmd_hint=None):
             authored["bug"] = {"runner": runner, "hint": test_cmd_hint}

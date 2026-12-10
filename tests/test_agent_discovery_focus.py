@@ -79,9 +79,7 @@ class TestUnscopedFocusActivation:
             def run(self, prompt, *, cwd, **_kw):
                 captured["prompt"] = prompt
                 captured["cwd"] = cwd
-                from auto_improvement.spine.agent_runner import (
-                    AgentResult,
-                )
+                from auto_improvement.spine.turn_pool import AgentResult
 
                 return AgentResult(ok=True, text="[]")
 
