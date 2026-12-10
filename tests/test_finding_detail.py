@@ -437,7 +437,7 @@ class TestCommitButton:
         monkeypatch.setattr(
             clone_setup,
             "setup_safe_clone",
-            lambda _url, _scratch: (
+            lambda _url, _scratch, **_kw: (
                 {
                     "clone": str(clone_dir),
                     "display": "o/r",

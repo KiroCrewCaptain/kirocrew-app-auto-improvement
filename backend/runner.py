@@ -832,6 +832,20 @@ class RunSupervisor:
         # repo. Checking out first makes the scope reflect the branch actually under
         # test.
         clone_dir = str(config.get("clone") or "").strip()
+        if clone_dir:
+            # A run reuses the configured clone, so the clones an earlier version made are
+            # set aside once before anything reads it (`retire_legacy_clones`). A clone set
+            # aside then fails the metadata check below, and the person connects again.
+            refusal = clone_setup.retire_legacy_clones(store.scratch_path(), Path(clone_dir))
+            if refusal:
+                raise PermissionError(f"refusing to start: {refusal}")
+            # A clone a failed rollback left in place carries the refused commit, and every
+            # check below attests its metadata, never its history, so the marker decides.
+            if clone_setup._clone_is_quarantined(Path(clone_dir)):
+                raise PermissionError(
+                    "refusing to start: the clone is quarantined after a failed rollback and"
+                    " must not be reused. Remove it, then re-run repository setup."
+                )
         branch = clone_setup.configured_base(config)
         if clone_dir:
             clone_path = Path(clone_dir)
@@ -1161,6 +1175,19 @@ class RunSupervisor:
                 # against current HEAD, as before) because calibration writes a ruler the
                 # operator can inspect and re-run, rather than starting an edit loop.
                 clone_dir = str(config.get("clone") or "").strip()
+                if clone_dir:
+                    # Calibration reuses the configured clone too (see `_build_driver_locked`).
+                    refusal = clone_setup.retire_legacy_clones(
+                        store_mod.scratch_path(), Path(clone_dir)
+                    )
+                    if refusal:
+                        raise RuntimeError(f"refusing to calibrate: {refusal}")
+                    if clone_setup._clone_is_quarantined(Path(clone_dir)):
+                        raise RuntimeError(
+                            "refusing to calibrate: the clone is quarantined after a failed"
+                            " rollback and must not be reused. Remove it, then re-run"
+                            " repository setup."
+                        )
                 branch = clone_setup.configured_base(config)
                 if clone_dir:
                     ok, note = clone_setup.checkout_branch(Path(clone_dir), branch)
