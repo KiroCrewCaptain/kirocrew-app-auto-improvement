@@ -1231,12 +1231,21 @@ def test_isolation_do_not_pollute_tolerates_unavailable_roots(tmp_path, monkeypa
         raise RuntimeError("no data dir")
 
     monkeypatch.setattr(store, "data_dir", _boom)
-    from kiro_crew.config import loader as cfg_loader
+    # ``ctx.data_home`` resolves the home through the gateway's own resolver at each read.
+    from kiro_crew.config import paths as cfg_paths
 
-    monkeypatch.setattr(cfg_loader, "config_dir", _boom)
+    monkeypatch.setattr(cfg_paths, "config_dir", _boom)
     iso = gh.RepoIsolation(clone_path=tmp_path / "c")
     assert iso.do_not_pollute_paths() == []
     assert iso.do_not_pollute_excludes() == []
+
+
+def test_isolation_do_not_pollute_leaves_the_home_out_without_a_context(tmp_path):
+    from auto_improvement.backend import _host
+
+    _host.unbind()
+    iso = gh.RepoIsolation(clone_path=tmp_path / "c")
+    assert iso.do_not_pollute_paths() == [store.data_dir()]
 
 
 def test_isolation_measurement_boot_is_a_documented_no_op(tmp_path):

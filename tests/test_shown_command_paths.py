@@ -42,18 +42,18 @@ def _assert_one_word(command: str, path: str) -> None:
 
 @pytest.mark.parametrize("path", [_AWKWARD, f"/x/{_AWKWARD}/y", "/plain/path"])
 def test_a_quoted_path_reads_back_as_one_word_on_posix(monkeypatch, path: str) -> None:
-    monkeypatch.setattr(gp.platform_compat, "IS_WINDOWS", False)
+    monkeypatch.setattr(gp, "IS_WINDOWS", False)
     assert shlex.split(gp._shell_quoted(path)) == [path]
 
 
 def test_a_plain_path_is_left_bare_whether_it_is_a_str_or_a_path(monkeypatch) -> None:
-    monkeypatch.setattr(gp.platform_compat, "IS_WINDOWS", False)
+    monkeypatch.setattr(gp, "IS_WINDOWS", False)
     plain = "/plain/path"
     assert gp._shell_quoted(plain) == gp._shell_quoted(PurePosixPath(plain)) == plain
 
 
 def test_a_quoted_path_takes_windows_quoting_on_windows(monkeypatch) -> None:
-    monkeypatch.setattr(gp.platform_compat, "IS_WINDOWS", True)
+    monkeypatch.setattr(gp, "IS_WINDOWS", True)
     assert gp._shell_quoted("C:\\Program Files\\python.exe") == '"C:\\Program Files\\python.exe"'
     assert gp._shell_quoted("C:\\tools\\python.exe") == "C:\\tools\\python.exe"
 
@@ -71,7 +71,7 @@ def test_a_windows_path_holding_a_non_ascii_space_is_quoted_too(
     monkeypatch, path: str, expected: str
 ) -> None:
     """PowerShell ends a bare word at any Unicode space, not only the two list2cmdline sees."""
-    monkeypatch.setattr(gp.platform_compat, "IS_WINDOWS", True)
+    monkeypatch.setattr(gp, "IS_WINDOWS", True)
     assert gp._shell_quoted(path) == expected
 
 

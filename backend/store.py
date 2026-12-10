@@ -31,8 +31,8 @@ from pathlib import Path
 from typing import Any
 
 app_data_dir = _host.need("apps.manager", "app_data_dir")
-read_json_or = _host.need_sdk("atomic_write", "read_json_or")
-replace_with_retry = _host.need_sdk("atomic_write", "replace_with_retry")
+read_json_or = _host.need_sdk("read_json_or")
+replace_with_retry = _host.need_sdk("replace_with_retry")
 
 logger = logging.getLogger(__name__)
 
@@ -64,9 +64,7 @@ def data_dir() -> Path:
         return Path(app_data_dir(APP_NAME))  # creates it, owner-only, as the built-in did
     # The gateway created ``ctx.data_dir`` already; a missing level is re-created the
     # way the gateway creates it, 0700 inside the data home.
-    ensure_directory = _host.require_sdk(
-        "owner_only_files", "ensure_directory", sdk="ensure_owner_only_dir"
-    )
+    ensure_directory = _host.require_sdk("ensure_owner_only_dir")
     ensure_directory(bound)
     return bound
 
@@ -131,9 +129,7 @@ def workspace_dir() -> Path:
     ruler, results, PR queue, profiles, and ledger move here so a repo/branch
     switch swaps the whole set atomically.
     """
-    ensure_directory = _host.require_sdk(
-        "owner_only_files", "ensure_directory", sdk="ensure_owner_only_dir"
-    )
+    ensure_directory = _host.require_sdk("ensure_owner_only_dir")
 
     path = data_dir() / "repos" / workspace_key()
     ensure_directory(path)  # 0700 levels in the data home
@@ -141,9 +137,7 @@ def workspace_dir() -> Path:
 
 
 def _sub(name: str) -> Path:
-    ensure_directory = _host.require_sdk(
-        "owner_only_files", "ensure_directory", sdk="ensure_owner_only_dir"
-    )
+    ensure_directory = _host.require_sdk("ensure_owner_only_dir")
 
     path = workspace_dir() / name
     ensure_directory(path)  # 0700 levels in the data home
@@ -174,9 +168,7 @@ def sessions_dir() -> Path:
     its own subject id and may reference any repo, so it is not scoped to the
     active one.
     """
-    ensure_directory = _host.require_sdk(
-        "owner_only_files", "ensure_directory", sdk="ensure_owner_only_dir"
-    )
+    ensure_directory = _host.require_sdk("ensure_owner_only_dir")
 
     path = data_dir() / "sessions"
     ensure_directory(path)  # 0700 in the data home

@@ -66,10 +66,8 @@ from .git_safety import (
 )
 
 _extract_json_of_type = _host.need("llm_helpers", "_extract_json_of_type")
-ensure_directory = _host.need_sdk(
-    "owner_only_files", "ensure_directory", sdk="ensure_owner_only_dir"
-)
-owner_only_opener_for = _host.need_sdk("owner_only_files", "owner_only_opener_for")
+ensure_directory = _host.need_sdk("ensure_owner_only_dir")
+owner_only_opener_for = _host.need_sdk("owner_only_opener_for")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 # How many agent-discovered surfaces to keep per cycle. The agent is asked for a small,

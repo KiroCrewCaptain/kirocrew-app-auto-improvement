@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 from ...backend import _host
 
-gitlab_ambient_token_allowed = _host.need_sdk("github_runner", "gitlab_ambient_token_allowed")
+gitlab_ambient_token_allowed = _host.need_sdk("gitlab_ambient_token_allowed")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 #: GitLab SaaS. ``www.gitlab.com`` is folded to ``gitlab.com``.

@@ -39,13 +39,13 @@ from ..profiles.gitlab_repo.glab_cli import host_pinned_env as _glab_host_pinned
 from ..spine.git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
 
 data_home = _host.need("config.paths", "data_home")
-reap_stale_tmp_packs = _host.need_sdk("git_tmp_packs", "reap_stale_tmp_packs")
-mkdirs_owner_only = _host.need_sdk("owner_only_files", "mkdirs_owner_only")
+reap_stale_tmp_packs = _host.need_sdk("reap_stale_tmp_packs")
+mkdirs_owner_only = _host.need_sdk("mkdirs_owner_only")
 redact_via_context = _host.need("platform.context", "redact_via_context")
-IS_WINDOWS = _host.need("platform_compat", "IS_WINDOWS")
-first_linked_ancestor = _host.need_sdk("platform_compat", "first_linked_ancestor")
-is_link_or_junction = _host.need_sdk("platform_compat", "is_link_or_junction")
-rmtree_force = _host.need_sdk("platform_compat", "rmtree_force")
+IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
+first_linked_ancestor = _host.need_sdk("first_linked_ancestor")
+is_link_or_junction = _host.need_sdk("is_link_or_junction")
+rmtree_force = _host.need_sdk("rmtree_force")
 _LAUNCHER_SCRIPT_SUFFIX = _host.need("sandbox", "_LAUNCHER_SCRIPT_SUFFIX")
 _SANDBOX_ARTIFACT_PREFIX = _host.need("sandbox", "_SANDBOX_ARTIFACT_PREFIX")
 LAUNCHER_EXIT_PREFIXES = _host.need("sandbox", "LAUNCHER_EXIT_PREFIXES")
@@ -778,7 +778,7 @@ class CloneSpec:
 def _gitlab_hosts() -> frozenset[str]:
     """The operator's self-managed GitLab allowlist (``dashboard.gitlab_hosts``).
 
-    Reuses the gateway's allowlist (``dashboard.source_providers.hosts``) rather than
+    Reuses the gateway's allowlist (the backend SDK's ``gitlab_hosts``) rather than
     growing a second list here: the cached snapshot while it is fresh, else one
     blocking config read (this validator already blocks on DNS). Resolved at call
     time because this module is also imported by the MCP server. Callers check the
@@ -787,10 +787,8 @@ def _gitlab_hosts() -> frozenset[str]:
     not provide the reader, so only the SaaS hosts are accepted there.
     """
     try:
-        gitlab_hosts_blocking = _host.require_sdk(
-            "dashboard.source_providers.hosts", "gitlab_hosts_blocking", sdk="gitlab_hosts"
-        )
-        return frozenset(gitlab_hosts_blocking())
+        gitlab_hosts = _host.require_sdk("gitlab_hosts")
+        return frozenset(gitlab_hosts())
     except Exception:
         logger.debug("self-managed GitLab allowlist unavailable", exc_info=True)
         return frozenset()

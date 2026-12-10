@@ -49,11 +49,13 @@ def payload(**overrides: Any) -> dict[str, Any]:
         "real_gid": os.getgid(),
         "sensitive_dirs": [],
         "seal_windowless_masks": [],
+        "seal_windowed_masks": [],
         "sensitive_dir_ids": {},
         "private_dirs": [],
         "private_dir_ids": {},
         "readonly_dirs": [],
         "parent_pins": [],
+        "mask_parent_pins": [],
         "writable_dirs": [],
         "sensitive_files": [],
         "fail_closed_file_masks": [],
@@ -72,7 +74,9 @@ def payload(**overrides: Any) -> dict[str, Any]:
         "strict_host_key_opt": "",
         "stand_in_roots": [],
     }
-    unknown = set(overrides) - set(base)
+    # Emitted only when the operator configured the read-only layer.
+    optional = {"operator_readonly_dirs", "operator_writable_dirs"}
+    unknown = set(overrides) - set(base) - optional
     assert not unknown, f"not a payload key: {sorted(unknown)}"
     base.update(overrides)
     return base

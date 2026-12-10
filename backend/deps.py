@@ -32,7 +32,7 @@ from ..spine.push_policy import strip_credential_env
 from .clone_setup import PROVIDER_GITHUB, PROVIDER_GITLAB
 from .store import config_path, read_json
 
-platform_compat = _host.need_module("platform_compat")
+isolated_python_argv = _host.need_sdk("isolated_python_argv")
 scrub_env = _host.need("sandbox_spawn", "scrub_env")
 redact_and_truncate = _host.need("security", "redact_and_truncate")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
@@ -223,7 +223,7 @@ def install_deps() -> dict[str, Any]:
     """
     if _which("ruff"):
         return {"ok": True, "installed": [], "detail": "ruff already present"}
-    cmd = platform_compat.isolated_python_argv("-m", "pip", "install", "--quiet", "ruff")
+    cmd = isolated_python_argv("-m", "pip", "install", "--quiet", "ruff")
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=300.0)
     except (OSError, subprocess.SubprocessError) as exc:

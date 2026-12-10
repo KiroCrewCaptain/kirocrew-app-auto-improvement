@@ -400,7 +400,7 @@ def _quarantine_unrolled_clone(self: Driver, pre_sha: str) -> None:
     either, and that makes the guard fail closed for every clone. All three halves raised
     by the GPT review of this branch.
     """
-    rmtree_force = _host.require_sdk("platform_compat", "rmtree_force")
+    rmtree_force = _host.require_sdk("rmtree_force")
 
     from ..backend.clone_setup import _mark_clone_quarantined, _retire_unsafe_clone
 
