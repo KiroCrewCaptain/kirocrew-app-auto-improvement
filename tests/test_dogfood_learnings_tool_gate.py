@@ -774,35 +774,16 @@ class TestSecurityDecisionsAreNotDuplicated:
             "decision is how the empty-allowlist inversion survived in one copy"
         )
 
-    def test_both_untrusted_execution_paths_use_the_same_object(self) -> None:
-        """Importing it is not enough — they must resolve to ONE function."""
+    def test_the_gate_uses_the_same_object(self) -> None:
+        """Importing it is not enough — it must resolve to ONE function."""
         from auto_improvement.profiles.github_repo.profile import (
             strip_credential_env as gate,
-        )
-        from auto_improvement.spine.agent_runner import (
-            strip_credential_env as agent,
         )
         from auto_improvement.spine.push_policy import (
             strip_credential_env as canonical,
         )
 
-        assert gate is canonical and agent is canonical
-
-    def test_the_empty_allowlist_decision_is_consistent_across_both_paths(self) -> None:
-        """The bug that started this: `[]` must deny in BOTH the session path (via
-        `_tool_permitted`) and the subprocess path (via the `--allowed-tools` argv)."""
-        import inspect
-
-        from auto_improvement.spine.agent_runner import (
-            AgentRunner,
-            _tool_permitted,
-        )
-
-        assert _tool_permitted("bash", []) is False  # session path
-        src = inspect.getsource(AgentRunner.run)
-        assert (
-            "allowed_tools is not None" in src
-        ), "the subprocess path uses a falsy check again — `[]` would omit the flag"
+        assert gate is canonical
 
 
 class TestProtectedBranchDenylistResistsRespelling:

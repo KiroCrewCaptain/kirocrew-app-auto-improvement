@@ -93,7 +93,7 @@ def _tiny_repo(root: Path, *, push_disabled: bool = True) -> Path:
 
 
 class FakeAgentRunner:
-    """A stand-in for :class:`~..spine.agent_runner.AgentRunner`.
+    """A stand-in for the run's agent runner (:class:`~..spine.agent_runner.SessionAgentRunner`).
 
     Mirrors the duck-typed surface the spine uses — ``available``, ``run``,
     ``total_cost_usd`` — and returns a canned :class:`AgentResult`. Discovery replies
@@ -1535,11 +1535,11 @@ class TestBoundedRunWithFakeAgent:
         monkeypatch.setattr(supervisor, "_build_runner", lambda *, stop_check: fake)
 
         def _boom(*_a: Any, **_kw: Any) -> Any:
-            raise AssertionError("a real agent binary was spawned")
+            raise AssertionError("a real agent session was started")
 
         from auto_improvement.spine import agent_runner as ar
 
-        monkeypatch.setattr(ar.AgentRunner, "run", _boom)
+        monkeypatch.setattr(ar.SessionAgentRunner, "run", _boom)
 
         supervisor.start(
             {"clone": str(clone), "branch": "main", "track": "bug", "maxCycles": 1, "maxHours": 0.2}

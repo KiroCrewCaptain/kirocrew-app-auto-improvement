@@ -804,17 +804,3 @@ class TestGateRunsInStrictSandboxMode:
         assert seen["mode"] == "strict", "agent-authored tests must not see credential dirs"
         # The worktree must stay visible or there is nothing to test.
         assert str(tmp_path.resolve()) in seen["kw"]["extra_visible_dirs"]
-
-    def test_both_untrusted_execution_paths_agree_on_strict(self) -> None:
-        """The gate and the agent spawn are the two places untrusted code runs. Fixing one
-        and not the other is exactly what happened here, so assert on both."""
-        import inspect
-
-        from auto_improvement.profiles.github_repo import profile as prof
-        from auto_improvement.spine.agent_runner import AgentRunner
-
-        for src in (
-            inspect.getsource(prof._run),
-            inspect.getsource(AgentRunner._spawn_sandboxed_agent),
-        ):
-            assert 'mode="strict"' in src

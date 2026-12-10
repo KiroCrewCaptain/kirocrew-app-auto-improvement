@@ -1,11 +1,10 @@
 """Auto-improvement regressions: credentials stay out of the agent's reach and out of what
 the app serves.
 
-The fallback agent and the watchers run confined, inherit no credentials and are
-audited tool by tool; a failed registration or a missing confinement refuses the run;
-and the activity feed, terminal errors, MCP errors, watcher snapshots, commit messages
-and commit errors are redacted, failing closed, before they reach a browser, a log or
-git history.
+The watchers run confined and inherit no credentials; a failed registration or a missing
+confinement refuses the run; and the activity feed, terminal errors, MCP errors, watcher
+snapshots, commit messages and commit errors are redacted, failing closed, before they
+reach a browser, a log or git history.
 """
 
 from __future__ import annotations
@@ -22,61 +21,6 @@ from auto_improvement.tests.synthetic_credentials_helpers import synth
 
 #: A GitLab personal access token in its published form (``glpat-`` and 20 characters).
 _GLPAT = "glpat-" + synth(20, seed=7)
-
-
-class TestSubprocessFallbackIsAudited:
-    """The `claude -p` fallback passes `--dangerously-skip-permissions`, so the whole
-    subprocess is one unattended blanket approval covering every tool it will use.
-
-    Raised by review of this branch, which read the asymmetry as a sandbox bypass: the
-    SESSION path refused an unauditable tool while this path ran a permissionless agent
-    with no trail at all. The spawn's containment was already argued in test_spawn_audit
-    (fixed argv[0], throwaway worktree of a push-disabled clone, test execution routed
-    through the sandbox separately) — what was missing was the audit.
-    """
-
-    def test_launch_is_logged_before_the_spawn(self, monkeypatch) -> None:
-        import kiro_crew.sel as sel_mod
-        from auto_improvement.spine import agent_runner as ar
-
-        logged: list[dict] = []
-
-        class _Sel:
-            def log_tool_invocation(self, **kw):
-                logged.append(kw)
-
-        monkeypatch.setattr(sel_mod, "sel", lambda: _Sel())
-        assert ar._audit_unattended_agent(cwd="/w", model="m", max_turns=3) is True
-        assert logged and logged[0]["critical"] is True
-        assert logged[0]["metadata"]["skip_permissions"] is True
-
-    def test_audit_failure_refuses_to_launch(self, monkeypatch) -> None:
-        """No trail, no permissionless agent."""
-        import kiro_crew.sel as sel_mod
-        from auto_improvement.spine import agent_runner as ar
-
-        class _Sel:
-            def log_tool_invocation(self, **kw):
-                raise OSError("audit sink is unwritable")
-
-        monkeypatch.setattr(sel_mod, "sel", lambda: _Sel())
-        assert ar._audit_unattended_agent(cwd="/w", model="m", max_turns=3) is False
-
-    def test_run_returns_an_error_instead_of_spawning_when_unauditable(
-        self, monkeypatch, tmp_path
-    ) -> None:
-        """End-to-end: `run` must not reach Popen when the audit fails."""
-        from auto_improvement.spine import agent_runner as ar
-
-        monkeypatch.setattr(ar, "_audit_unattended_agent", lambda **kw: False)
-
-        def _no_spawn(*a, **kw):  # pragma: no cover - reaching this IS the failure
-            raise AssertionError("spawned a permissionless agent without an audit trail")
-
-        monkeypatch.setattr(ar, "popen_limited", _no_spawn)
-        result = ar.AgentRunner().run("do a thing", cwd=str(tmp_path))
-        assert result.ok is False
-        assert "audited" in result.error
 
 
 class TestActivityFeedIsRedacted:
@@ -122,109 +66,6 @@ class TestActivityFeedIsRedacted:
         sup = RunSupervisor()
         sup._on_agent_activity({"detail": "aws_access_" f"key_id={_GLPAT}"})
         assert _GLPAT not in str(list(sup._state.activity))
-
-
-class TestFallbackAuditsEveryToolItUses:
-    """The subprocess fallback logged ONE blanket launch event, not the tools it then ran.
-
-    The launch is audited ``critical=True`` before spawn, but that records only "an
-    unattended agent started" — a forensic query could not answer "did this run touch a
-    shell?". The session path gets per-tool events from its approval hook; the fallback
-    parsed `tool_use` blocks already (that is what drives the UI activity feed) and simply
-    never persisted them, so the information was present and thrown away.
-
-    Raised repeatedly by the GPT review of this branch — its "remove the fallback" remedy
-    was declined (it is the only path that authors fixes with no in-process provider), but
-    the audit gap it named was real and is closed here.
-    """
-
-    def test_each_tool_use_is_logged_to_sel(self, monkeypatch) -> None:
-        from auto_improvement.spine import agent_runner as ar
-
-        logged: list[dict] = []
-
-        class _Sel:
-            def log_tool_invocation(self, **kw):
-                logged.append(kw)
-
-        import kiro_crew.sel as sel_mod
-
-        monkeypatch.setattr(sel_mod, "sel", lambda: _Sel())
-        ar._audit_fallback_tool(tool="Bash", detail="pytest -q tests/", cwd="/w")
-
-        assert len(logged) == 1, "the tool was not audited"
-        ev = logged[0]
-        assert ev["tool_name"] == "Bash" and ev["outcome"] == "invoked"
-        assert ev["metadata"]["unattended"] is True
-        assert ev["metadata"]["target"] == "pytest -q tests/"
-        # NOT critical: the tool has already run, so raising cannot prevent anything and
-        # would only turn an audit-sink problem into a failed run.
-        assert not ev.get("critical")
-
-    def test_the_target_hint_is_redacted(self, monkeypatch) -> None:
-        """`detail` is agent-influenced text landing in a log signed as-written.
-
-        Uses an AWS access-key id, which `kiro_crew.security.redact` matches by SHAPE.
-        Note the scanner is not exhaustive — measured while writing this: the lowercase
-        `aws_secret_access_key=<v>` form is caught but the UPPERCASE
-        `AWS_SECRET_ACCESS_KEY=<v>` env-assignment form is not. Widening the shared
-        redactor is out of scope for this PR; this test pins that the hint goes THROUGH
-        the redactor, which is the part this module controls.
-        """
-        from auto_improvement.spine import agent_runner as ar
-
-        logged: list[dict] = []
-
-        class _Sel:
-            def log_tool_invocation(self, **kw):
-                logged.append(kw)
-
-        import kiro_crew.sel as sel_mod
-
-        monkeypatch.setattr(sel_mod, "sel", lambda: _Sel())
-        ar._audit_fallback_tool(tool="Bash", detail=f"aws s3 cp {_GLPAT}", cwd=None)
-        assert _GLPAT not in logged[0]["metadata"]["target"]
-        assert "REDACTED" in logged[0]["metadata"]["target"]
-
-    def test_a_broken_redactor_never_emits_raw_agent_text(self, monkeypatch) -> None:
-        from auto_improvement.spine import agent_runner as ar
-
-        logged: list[dict] = []
-
-        class _Sel:
-            def log_tool_invocation(self, **kw):
-                logged.append(kw)
-
-        import kiro_crew.security as security_mod
-        import kiro_crew.sel as sel_mod
-
-        def _boom(_t):
-            raise RuntimeError("scanner down")
-
-        monkeypatch.setattr(sel_mod, "sel", lambda: _Sel())
-        monkeypatch.setattr(security_mod, "redact", _boom)
-        ar._audit_fallback_tool(tool="Bash", detail="secret-ish text", cwd=None)
-        assert logged[0]["metadata"]["target"] == "[redaction unavailable]"
-
-    def test_a_broken_audit_sink_does_not_fail_the_run(self, monkeypatch) -> None:
-        """The tool already ran — a log failure must not raise into the stream loop."""
-        import kiro_crew.sel as sel_mod
-        from auto_improvement.spine import agent_runner as ar
-
-        def _boom():
-            raise OSError("sink down")
-
-        monkeypatch.setattr(sel_mod, "sel", _boom)
-        ar._audit_fallback_tool(tool="Bash", detail="x", cwd=None)  # must not raise
-
-    def test_the_stream_loop_audits_tool_events(self) -> None:
-        """Structural: the parsed `tool` event must reach the auditor, not just the UI."""
-        import inspect
-
-        from auto_improvement.spine.agent_runner import AgentRunner
-
-        src = inspect.getsource(AgentRunner)
-        assert "_audit_fallback_tool(" in src, "tool_use blocks are still unaudited"
 
 
 class TestBrowserServedFeedsFailClosed:
@@ -373,54 +214,19 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
         assert P.write_protected_targets() == ()
 
 
-class TestFallbackAgentCannotSeeCredentials:
-    """The `claude -p` fallback runs with `--dangerously-skip-permissions`, so its Bash
-    tool is unattended. It must therefore run in the sandbox's STRICT mode, not the
-    default "standard" — which deliberately leaves ``~/.aws`` readable so a test suite can
-    use the AWS CLI. A fix-AUTHORING agent has no such need.
-
-    Measured on the dev host while fixing this: standard exposed all 7 ``~/.aws`` entries
-    to the child, strict exposed 0. This test pins the MODE rather than re-measuring the
-    filesystem, so it is meaningful on a host where namespaces are unavailable too.
-    """
-
-    def test_the_spawn_requests_strict_mode(self, monkeypatch, tmp_path) -> None:
-        from auto_improvement.spine import agent_runner as ar
-
-        seen: dict = {}
-
-        def _fake_spawn(argv, mode="standard", **kw):
-            seen["mode"] = mode
-            seen["kw"] = kw
-            return list(argv), {}, None
-
-        # Patch the name in THIS module's namespace: `sandboxed_spawn_argv` is imported at
-        # module scope, so it is bound here at import time and patching
-        # `kiro_crew.sandbox` would not affect the already-bound reference.
-        monkeypatch.setattr(ar, "sandboxed_spawn_argv", _fake_spawn)
-        monkeypatch.setattr(ar, "popen_limited", lambda *a, **k: object())
-        ar.AgentRunner()._spawn_sandboxed_agent(["/bin/true"], str(tmp_path))
-
-        assert seen["mode"] == "strict", "the unattended agent must not see credential dirs"
-        # The worktree must stay VISIBLE or there is nothing for the agent to edit.
-        assert str(tmp_path.resolve()) in seen["kw"]["extra_visible_dirs"]
-        # And the agent's tooling must not inherit Kiro Crew's interpreter paths.
-        assert seen["kw"]["strip_python_env"] is True
-
-
 class TestTheFallbackNeverBypassesAConfiguredProvider:
     """A configured provider whose agent registration fails must go OFFLINE, not subprocess.
 
     `_build_runner` must not fall through when `SessionAgentRunner.available()` is True but
-    `ensure_agent_registered()` is False: landing on `AgentRunner`, i.e. `claude -p`, bypasses
-    the provider's own permission gate even though a provider EXISTS. "The fallback only runs
+    `ensure_agent_registered()` is False: landing on a `claude -p` subprocess bypasses the
+    provider's own permission gate even though a provider EXISTS. "The fallback only runs
     when no provider is configured" holds for the `available()` branch and NOT for the
     registration-failure branch, which is the hole this closes — the fallback is only
     defensible when there is genuinely no provider to route through.
     """
 
     @staticmethod
-    def _choose(*, provider_available: bool, registered: bool, claude_present: bool):
+    def _choose(*, provider_available: bool, registered: bool):
         from unittest.mock import patch
 
         from auto_improvement.backend import crew
@@ -434,7 +240,6 @@ class TestTheFallbackNeverBypassesAConfiguredProvider:
             ),
             patch.object(crew, "build_runner", lambda **kwargs: CrewRunner(None, {})),
             patch.object(CrewRunner, "ensure_agent_registered", lambda self: registered),
-            patch.object(ar.AgentRunner, "available", staticmethod(lambda: claude_present)),
             # This class is about the SELECTION (provider vs subprocess vs offline), not the
             # sandbox, so the credential-confinement precondition is satisfied here; the gate
             # has its own class (TestTheLoopRunnerRefusesWithoutCredentialConfinement).
@@ -443,7 +248,7 @@ class TestTheFallbackNeverBypassesAConfiguredProvider:
             return R.RunSupervisor()._build_runner(stop_check=lambda: False)
 
     def test_a_registration_failure_goes_offline_not_subprocess(self) -> None:
-        chosen = self._choose(provider_available=True, registered=False, claude_present=True)
+        chosen = self._choose(provider_available=True, registered=False)
         assert chosen is None, (
             f"chose {type(chosen).__name__} — a configured provider's permission gate was "
             "bypassed by falling back to the subprocess agent"
@@ -473,13 +278,12 @@ class TestTheFallbackNeverBypassesAConfiguredProvider:
             patch.object(W, "_watcher_egress_accepted", lambda: True),
             patch.object(ar.SessionAgentRunner, "available", staticmethod(lambda: True)),
             patch.object(ar.SessionAgentRunner, "ensure_agent_registered", lambda self: False),
-            patch.object(ar.AgentRunner, "available", staticmethod(lambda: True)),
         ):
             with pytest.raises(RuntimeError, match="refusing the subprocess fallback"):
                 registry._make_runner(st, threading.Event())
 
     def test_the_watcher_never_selects_the_subprocess_fallback(self) -> None:
-        """Even with `claude` on PATH, an unavailable provider must NOT shell out.
+        """An unavailable provider must NOT shell out.
 
         REPLACES a test that asserted the opposite. `create_provider_factory` has two
         returns (`AcpProvider(...)` and `_acp`) and never returns None, so
@@ -499,7 +303,6 @@ class TestTheFallbackNeverBypassesAConfiguredProvider:
         with (
             patch.object(W, "_watcher_egress_accepted", lambda: True),
             patch.object(ar.SessionAgentRunner, "available", staticmethod(lambda: False)),
-            patch.object(ar.AgentRunner, "available", staticmethod(lambda: True)),
         ):
             with pytest.raises(RuntimeError, match="refusing the subprocess fallback"):
                 registry._make_runner(st, threading.Event())
@@ -512,17 +315,14 @@ class TestTheFallbackNeverBypassesAConfiguredProvider:
         `SessionAgentRunner.available()` is False only when loading RAISES. The review asked
         for this removal on every head and was right on the facts; running OFFLINE (no
         fabricated fixes) is the honest outcome when the platform cannot provide a governed
-        agent. `AgentRunner` the class remains for a future caller that can route it properly.
+        agent.
         """
-        chosen = self._choose(provider_available=False, registered=True, claude_present=True)
+        chosen = self._choose(provider_available=False, registered=True)
         assert chosen is None, f"chose {type(chosen).__name__} — the fallback was selected"
 
     def test_a_registered_provider_is_preferred(self) -> None:
-        chosen = self._choose(provider_available=True, registered=True, claude_present=True)
+        chosen = self._choose(provider_available=True, registered=True)
         assert type(chosen).__name__ == "CrewRunner"
-
-    def test_nothing_available_is_offline(self) -> None:
-        assert self._choose(provider_available=False, registered=True, claude_present=False) is None
 
 
 class TestTheWatcherRefusesToRunWithoutEgressAcknowledgement:
@@ -743,10 +543,8 @@ class TestAgentRegistrationFailsClosed:
         monkeypatch.setattr(crew, "build_runner", lambda **kwargs: CrewRunner(None, {}))
         monkeypatch.setattr(CrewRunner, "ensure_agent_registered", lambda self: False)
         monkeypatch.setattr(R, "_credentials_are_unconfined", lambda: "")
-        # No subprocess fallback either, so the result must be "offline", never a runner
-        # with an unscoped agent.
-        monkeypatch.setattr(ar.AgentRunner, "available", staticmethod(lambda: False))
 
+        # "Offline", never a runner with an unscoped agent.
         got = RunSupervisor()._build_runner(stop_check=lambda: False)
         assert got is None, "an unregistered agent must not be used for unattended work"
 
@@ -834,21 +632,18 @@ class TestAgentRegistrationFailsClosed:
         assert (kiro_agents_dir() / "auto-improvement-discovery.json").is_file()
 
 
-class TestFallbackAgentInheritsNoCredentials:
-    """Review raised "exported GITHUB_TOKEN reaches the fallback agent" repeatedly, and it
-    was TRUE even after the spawn was sandboxed: `kiro_crew.sandbox.scrub_env` covers
+class TestCredentialShapedNamesAreStripped:
+    """Review raised "exported GITHUB_TOKEN reaches the child" repeatedly, and it was TRUE
+    even after the spawn was sandboxed: `kiro_crew.sandbox.scrub_env` covers
     AWS_SECRET/SLACK_*/TELEGRAM_* but not GITHUB_*.
 
-    Measured before fixing: the child printed the real token value. This agent runs with
-    `--dangerously-skip-permissions`, so a repository instruction could have used it. The
-    gate already stripped by shape; the agent spawn now does too — the two places untrusted
-    content executes.
+    Measured before fixing: the child printed the real token value. The gate's test run,
+    the admission checker and the dependency install strip by shape with the one
+    `push_policy.strip_credential_env`.
     """
 
     def test_credential_shaped_names_are_dropped(self) -> None:
-        from auto_improvement.spine.agent_runner import (
-            strip_credential_env,
-        )
+        from auto_improvement.spine.push_policy import strip_credential_env
 
         out = strip_credential_env(
             {
@@ -863,22 +658,9 @@ class TestFallbackAgentInheritsNoCredentials:
         )
         assert sorted(out) == ["HOME", "PATH"], out
 
-    def test_the_spawn_applies_the_strip(self) -> None:
-        """Structural: the sandboxed spawn must run the strip, not just define it."""
-        import inspect
-
-        from auto_improvement.spine.agent_runner import AgentRunner
-
-        src = inspect.getsource(AgentRunner._spawn_sandboxed_agent)
-        assert "strip_credential_env(scrubbed_env)" in src
-        # And it must happen AFTER the sandbox builds the env, or it would be undone.
-        assert src.index("sandboxed_spawn_argv(") < src.index("strip_credential_env(")
-
     def test_functional_variables_survive(self) -> None:
-        """An agent that cannot find python is not a fix."""
-        from auto_improvement.spine.agent_runner import (
-            strip_credential_env,
-        )
+        """A test run that cannot find python measures nothing."""
+        from auto_improvement.spine.push_policy import strip_credential_env
 
         out = strip_credential_env({"PATH": "/usr/bin", "LANG": "C", "TMPDIR": "/tmp"})
         assert sorted(out) == ["LANG", "PATH", "TMPDIR"]
@@ -1009,6 +791,12 @@ class TestANestedProcessCannotAuthenticateToGitHub:
     `gh auth status` reports "You are not logged into any GitHub hosts" (rc=1). So the
     escalation this finding describes ends at an unauthenticated `gh`. The denylist remains
     valuable as defence in depth for the DIRECT command; it was never the only control.
+
+    The watcher's agent runs through the provider session, under the gateway's sandbox and
+    the `watcherAcceptEgressRisk` consent (`backend/pr_watchers.py` `_make_runner`), not
+    through a spawn of the app's own. These tests pin the two controls themselves, which
+    the app's own sandboxed children (the repository test run and the admission check)
+    apply.
     """
 
     def test_the_env_route_is_closed(self) -> None:
@@ -1036,16 +824,6 @@ class TestANestedProcessCannotAuthenticateToGitHub:
             "strict mode no longer hides gh's credential store, so a nested process can "
             "authenticate and mutate GitHub state"
         )
-
-    def test_the_watcher_spawns_in_strict_mode(self) -> None:
-        """Both controls above only apply if the agent actually goes through them."""
-        import inspect
-
-        from auto_improvement.spine import agent_runner as ar
-
-        src = inspect.getsource(ar)
-        assert 'mode="strict"' in src, "the agent spawn left strict mode"
-        assert "strip_credential_env(" in src, "the spawn no longer strips credentials"
 
 
 class TestMcpErrorsAreRedacted:
