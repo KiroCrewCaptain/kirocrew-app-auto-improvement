@@ -9,8 +9,9 @@ in the sibling modules it imports, which load once and are shared.
   (:mod:`.routes`).
 * :func:`on_startup` runs on gateway start and on enable. It gives the run
   supervisor and the watcher registry the gateway's event loop, which their agent
-  turns are put on, and builds the run supervisor off the loop, whose first read
-  saves a run an in-place restart cut off as interrupted.
+  turns are put on, starts retiring the Scout and Engineer Bots an earlier version
+  made (:mod:`.legacy_bots`), and builds the run supervisor off the loop, whose
+  first read saves a run an in-place restart cut off as interrupted.
 * :func:`on_shutdown` runs on disable (inside the disable request, before the
   enabled flag is written), on uninstall, on reload and at gateway exit. It asks
   every PR watcher and the run to stand down. The built-in reached the same
@@ -23,7 +24,7 @@ import asyncio
 import logging
 from typing import Any
 
-from . import _host, pr_watchers, routes, runner, store
+from . import _host, legacy_bots, pr_watchers, routes, runner, store
 
 logger = logging.getLogger("kirocrew.app.auto-improvement")
 
@@ -40,6 +41,10 @@ async def on_startup(ctx: Any) -> None:
         pr_watchers.attach_loop(loop)
     except Exception:  # pragma: no cover - never break gateway startup
         logger.warning("%s: could not bind the watcher loop", store.APP_NAME, exc_info=True)
+    try:
+        await legacy_bots.start(ctx)
+    except Exception:  # pragma: no cover - never break gateway startup
+        logger.warning("%s: could not retire the earlier Bots", store.APP_NAME, exc_info=True)
     # Built here, off the loop, rather than at the first run request: building it reads the
     # run record back, and after an in-place restart that read is what saves the run the
     # restart cut off as interrupted, which a stdio MCP server cannot tell on its own.

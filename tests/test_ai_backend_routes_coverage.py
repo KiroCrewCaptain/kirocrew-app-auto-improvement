@@ -1961,14 +1961,21 @@ class TestRegisterRoutes:
     async def test_the_startup_hook_binds_the_run_and_the_watchers_to_the_loop(
         self, monkeypatch: pytest.MonkeyPatch, bound_ctx: Any
     ) -> None:
-        from auto_improvement.backend import hooks
+        from auto_improvement.backend import hooks, legacy_bots
 
         bound: list[Any] = []
+        started: list[Any] = []
         monkeypatch.setattr(pr_watchers, "attach_loop", lambda loop: bound.append(loop))
+
+        async def _start(ctx: Any) -> None:
+            started.append(ctx)
+
+        monkeypatch.setattr(legacy_bots, "start", _start)
         await hooks.on_startup(bound_ctx)
         loop = asyncio.get_running_loop()
         assert bound == [loop]
         assert runner._gateway_loop() is loop
+        assert started == [bound_ctx]
 
     @pytest.mark.asyncio
     async def test_a_failing_startup_hook_is_swallowed(
@@ -1977,17 +1984,45 @@ class TestRegisterRoutes:
         caplog: pytest.LogCaptureFixture,
         bound_ctx: Any,
     ) -> None:
-        from auto_improvement.backend import hooks
+        from auto_improvement.backend import hooks, legacy_bots
 
         def _boom(_loop: Any) -> None:
             raise RuntimeError("no loop")
 
+        async def _no_record(_ctx: Any) -> None:
+            return None
+
         monkeypatch.setattr(pr_watchers, "attach_loop", _boom)
+        monkeypatch.setattr(legacy_bots, "start", _no_record)
         with caplog.at_level(logging.WARNING, logger=hooks.logger.name):
             await hooks.on_startup(bound_ctx)
         assert [r.getMessage() for r in caplog.records if r.name == hooks.logger.name] == [
             f"{store.APP_NAME}: could not bind the watcher loop"
         ]
+
+    @pytest.mark.asyncio
+    async def test_a_failing_bot_retire_never_breaks_startup(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        bound_ctx: Any,
+    ) -> None:
+        from auto_improvement.backend import hooks, legacy_bots
+
+        built: list[bool] = []
+
+        async def _boom(_ctx: Any) -> None:
+            raise OSError("unreadable data folder")
+
+        monkeypatch.setattr(pr_watchers, "attach_loop", lambda loop: None)
+        monkeypatch.setattr(legacy_bots, "start", _boom)
+        monkeypatch.setattr(runner, "get_supervisor", lambda: built.append(True))
+        with caplog.at_level(logging.WARNING, logger=hooks.logger.name):
+            await hooks.on_startup(bound_ctx)
+        assert [r.getMessage() for r in caplog.records if r.name == hooks.logger.name] == [
+            f"{store.APP_NAME}: could not retire the earlier Bots"
+        ]
+        assert built == [True], "the supervisor is still built after a failed retire"
 
     @pytest.mark.asyncio
     async def test_the_shutdown_hook_stops_every_watcher(

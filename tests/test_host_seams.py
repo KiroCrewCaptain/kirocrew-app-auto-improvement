@@ -15,7 +15,7 @@
 * ``ctx.turns`` is where the run's and the watchers' agent turns run; a current gateway
   without it is named through ``ctx.health``.
 * The hooks the manifest names bind the context, give both workers the gateway's loop,
-  and stand both workers down.
+  start retiring the earlier Bots, and stand both workers down.
 * The stdio MCP server starts from ``backend/mcp_launch.py`` in a fresh interpreter.
 """
 
@@ -33,7 +33,7 @@ from typing import Any
 import pytest
 from aiohttp.test_utils import make_mocked_request
 
-from auto_improvement.backend import _host, hooks, pr_watchers, routes, runner, store
+from auto_improvement.backend import _host, hooks, legacy_bots, pr_watchers, routes, runner, store
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 
@@ -417,12 +417,19 @@ class TestHooks:
     ) -> None:
         import asyncio
 
+        started: list[Any] = []
+
+        async def _start(ctx: Any) -> None:
+            started.append(ctx)
+
+        monkeypatch.setattr(legacy_bots, "start", _start)
         monkeypatch.setattr(runner, "get_supervisor", lambda: None)
         monkeypatch.setattr(pr_watchers, "attach_loop", lambda loop: None)
         _host.unbind()
         await hooks.on_startup(bound_ctx)
         assert _host.bound() is bound_ctx
         assert runner._gateway_loop() is asyncio.get_running_loop()
+        assert started == [bound_ctx]
 
     @pytest.mark.asyncio
     async def test_shutdown_stops_both_workers(self, monkeypatch: pytest.MonkeyPatch) -> None:

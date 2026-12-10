@@ -354,15 +354,17 @@ def _no_folder_made_in_the_machines_home(
 
 @pytest.fixture(autouse=True)
 def _no_gateway_loop_left_attached(_floor_monkeypatch: pytest.MonkeyPatch) -> None:
-    """Start every test with no gateway loop attached to the run.
+    """Start every test with no gateway loop attached to the run and no Bot retire in flight.
 
-    The startup hook attaches the running loop to ``runner._LOOP``, process-wide. A test
-    that served the hooks would leave its own, closed loop there for the next test on the
-    worker, whose run would then read as "no gateway event loop" far from the cause.
+    The startup hook attaches the running loop to ``runner._LOOP`` and keeps the retire task
+    in ``legacy_bots._task``, both process-wide. A test that served the hooks would leave its
+    own, closed loop there for the next test on the worker, whose run would then read as
+    "no gateway event loop" far from the cause.
     """
-    from auto_improvement.backend import runner
+    from auto_improvement.backend import legacy_bots, runner
 
     _floor_monkeypatch.setattr(runner, "_LOOP", None)
+    _floor_monkeypatch.setattr(legacy_bots, "_task", None)
 
 
 @pytest.fixture(autouse=True)

@@ -10,8 +10,9 @@ needs two kinds of host surface:
    security event log writer (``ctx.audit``), the app's own lifecycle
    (``ctx.lifecycle``, App Kit level 2), the app's sealed record, which holds the
    clone quarantine markers (``ctx.sealed_record``, level 54), the gateway's turn
-   pool the agent turns run on (``ctx.turns``, levels 38, 43 and 44). These are
-   public seams. Each is read off the
+   pool the agent turns run on (``ctx.turns``, levels 38, 43 and 44) and the app's
+   own Bots (``ctx.members``, level 36), through which the Bots an earlier version
+   made are retired. These are public seams. Each is read off the
    context with ``getattr`` and has a fallback that is never MORE permissive
    than the host: no owner gate refuses every caller, the owner included.
    :func:`seam` is that read for a seam held to the App Kit level that
