@@ -928,11 +928,13 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
         prose telling it what to do, so removing the instruction while keeping `Edit` leaves a
         reviewer that may still edit with no sanctioned reason to -- a grant with no consumer.
 
-        This is least privilege, not the boundary: `Bash` stays, because the review has to run
-        git to read the diff, and a shell can write files and commit. The boundary is the
-        identity check that compares the published object against the verified one -- which is
-        why this test asserts the grant is gone AND that the check is still what refuses a moved
-        HEAD. Raised by the first-principles review of this branch."""
+        The reviewer is the Scout, read and search only: the driver reads the
+        diff with its own pinned git and hands it over, so the review needs no shell, and the
+        gate is not vacuous for it (``test_the_reviewer_is_handed_the_committed_change``).
+        The boundary is still the identity check that compares the published object against
+        the verified one, which is why the tests below keep a reviewer that amends and assert
+        that the check is what refuses a moved HEAD. Raised by the first-principles review of
+        this branch."""
         import inspect
 
         from auto_improvement.spine.driver import Driver
@@ -940,10 +942,30 @@ class TestOnlyTheCommitThePipelineMadeIsPublished:
         src = inspect.getsource(Driver._prepush_review_clean)
         assert '"Edit"' not in src, "the report-only reviewer may still edit the clone"
         assert '"Write"' not in src, "an edit-capable grant came back under another name"
-        assert '"Bash"' in src, (
-            "the review needs a shell to read the diff; removing it would make the gate "
-            "vacuous rather than safer"
-        )
+        assert '"Bash"' not in src, "the reviewer has a shell again"
+        assert 'allowed_tools=["Read", "Grep"]' in src
+        assert '"diff-tree", "-p"' in src, "the driver no longer reads the diff it hands over"
+
+    def test_the_reviewer_is_handed_the_committed_change(self, tmp_path: Path) -> None:
+        """With the branch named locally (``work``, which HEAD sits on), ``work...HEAD`` is
+        empty, so a review of that range would read nothing and say clean. The diff handed
+        over is the committed object's own, the change the push publishes."""
+        from auto_improvement.spine import driver as D
+
+        clone, verified = self._repo(tmp_path)
+        prompts: list[str] = []
+
+        class _RecordingReviewer:
+            def run(self, prompt: str, **_kw: object):  # type: ignore[no-untyped-def]
+                prompts.append(prompt)
+                return SimpleNamespace(text="REVIEW: clean")
+
+        d, recorded, publishes = self._driver(clone, _RecordingReviewer())
+        out = D.Driver._direct_push(d, fp="fp", kind="bug", target="tgt", sha=verified)
+        assert out is True, [getattr(e, "note", "") for e in recorded]
+        (prompt,) = prompts
+        assert "+    return 2" in prompt, "the reviewer was not handed the committed change"
+        assert "b/f.py" in prompt
 
     @staticmethod
     def _repo(tmp_path: Path) -> tuple[Path, str]:

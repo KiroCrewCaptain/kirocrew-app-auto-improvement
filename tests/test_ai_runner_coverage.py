@@ -44,6 +44,7 @@ from auto_improvement.backend import store
 from auto_improvement.spine import agent_discovery as discovery_mod
 from auto_improvement.spine import agent_runner as agent_runner_mod
 from auto_improvement.spine import driver as driver_mod
+from auto_improvement.spine import driver_publish as driver_publish_mod
 from auto_improvement.spine.crew_runner import CrewRunner
 from kiro_crew.testing.wait import await_until, wait_until
 
@@ -613,10 +614,13 @@ class TestBuildRunner:
         assert made.kwargs["on_activity"] == sup._on_agent_activity
 
 
+_DIFF = "diff --git a/m.py b/m.py\n+    return 2\n"
+
+
 class TestScoutShellCapability:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("stage", ["prepush", "discovery"])
-    async def test_git_request_is_available_but_only_review_can_approve_it(
+    async def test_neither_the_review_nor_discovery_approves_the_scouts_git_request(
         self,
         tmp_path: Path,
         caplog: pytest.LogCaptureFixture,
@@ -657,9 +661,8 @@ class TestScoutShellCapability:
             )
             text = "[]"
             if stage == "prepush":
-                text = (
-                    "REVIEW: clean" if provider.approve_tool.await_count else "REVIEW: unavailable"
-                )
+                # The driver hands the review the diff, so it needs no shell to answer.
+                text = "REVIEW: clean" if _DIFF in prompt else "REVIEW: unavailable"
             yield SimpleNamespace(kind=EVENT_TEXT_CHUNK, text=text)
             yield SimpleNamespace(kind=EVENT_COMPLETE)
 
@@ -678,6 +681,12 @@ class TestScoutShellCapability:
         runner = CrewRunner(runtime, identities)
 
         if stage == "prepush":
+            # The driver reads the fix commit's diff with its own pinned git, not the Scout.
+            monkeypatch.setattr(
+                driver_publish_mod,
+                "_git",
+                lambda args, cwd, **kw: subprocess.CompletedProcess(args, 0, _DIFF, ""),
+            )
             driver = object.__new__(driver_mod.Driver)
             driver.prepush_review = True
             driver._agent_runner = runner
@@ -694,8 +703,10 @@ class TestScoutShellCapability:
             )
             assert verdict == (True, "prepush_review clean")
             driver._build_test_pre_push_clean.assert_not_called()
-            provider.approve_tool.assert_awaited_once_with("git-diff")
-            provider.reject_tool.assert_not_awaited()
+            # The review allows read and search only, so the Scout's shell is refused.
+            provider.reject_tool.assert_awaited_once_with("git-diff")
+            provider.approve_tool.assert_not_awaited()
+            assert "not in the caller's allowed_tools" in caplog.text
             sessions.get_or_create.assert_awaited_once()
             allocation = sessions.get_or_create.await_args
             assert allocation.kwargs["agent"] == template["name"]

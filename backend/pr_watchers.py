@@ -579,7 +579,9 @@ def build_nudge_prompt(
     return (
         "You are fixing a DRAFT pull request opened by an automated improvement run.\n"
         f"Working directory: {clone}\n"
-        f"Change under review: {st.title or st.target or st.fp}\n\n"
+        # Above the fence, so it must not open a line of its own or carry a fence marker:
+        # the title is built from a discovery candidate, which the repository's text shaped.
+        f"Change under review: {one_line(st.title or st.target or st.fp, 200)}\n\n"
         + "\n".join(facts)
         + "\n\nYour job is to ACT, not to report. You can read, search and edit files in the\n"
         "working directory, and nothing else: there is no shell, no network and no other\n"

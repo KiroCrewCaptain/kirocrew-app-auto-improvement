@@ -49,7 +49,8 @@ _UNPARSED = "<unparsed-suite-failure>"
 #: keeps a host with no git identity from failing every commit.
 _IDENTITY = ("-c", "user.name=Auto-Improvement", "-c", "user.email=auto-improvement@localhost")
 COMMIT_MESSAGE = "fix: address the pull request's failing checks and review threads"
-#: How much of a conflicted file is read to look for a marker the turn left.
+#: How much of a conflicted file is read to look for a marker the turn left. A larger file
+#: is never committed: it reads as not checked, and the merge is undone.
 _MARKER_SCAN_BYTES = 8 * 1024 * 1024
 
 Git = Callable[..., subprocess.CompletedProcess[str]]
@@ -93,12 +94,17 @@ class WatcherSteps:
 
     *git* is the watcher's pinned git (``pr_watchers._git``). Every method returns what it
     found as data, and raises only ``GitSafetyError`` (a pin could not be established, so
-    git must not run there again), ``OSError`` or ``SubprocessError``.
+    git must not run there again), ``OSError`` or ``SubprocessError``. One instance serves
+    one pass: a base merge that :meth:`prepare` began and did not see through (it raised
+    after the merge started) is remembered here, so :meth:`finish` undoes it instead of
+    committing a tree whose conflicts nobody listed.
     """
 
     def __init__(self, clone: str, *, git: Git, bug_runner: Any = None) -> None:
         self.clone = clone
         self._git = git
+        #: A base merge began and was neither concluded nor undone.
+        self._merge_unsettled = False
         if bug_runner is None:
             # In the function: `github_repo.profile` drags the spine in behind it, and this
             # module is on the gateway's boot path (see
@@ -149,31 +155,46 @@ class WatcherSteps:
             # An earlier pass's uncommitted edits: undoing a failed merge would lose them.
             return [], "the clone holds uncommitted work, so the base was not merged"
         # `--no-ff` overrides an operator's `merge.ff=only`, which would refuse every merge
-        # that is not a fast-forward, and a base that moved on is never one.
+        # that is not a fast-forward, and a base that moved on is never one. Unsettled from
+        # here: if anything below raises, `finish` undoes the merge rather than commit it.
+        self._merge_unsettled = True
         merge = self._git(
             "-C", self.clone, *_IDENTITY, "merge", "--no-edit", "--no-ff", base_rev, timeout=120
         )
         if merge.returncode == 0:
+            self._merge_unsettled = False
             return [], f"merged {base_rev} into the clone"
         conflicts = self._conflicted()
         if conflicts:
             return conflicts, f"merging {base_rev} left {len(conflicts)} conflicted file(s)"
-        self._abort_merge()
+        if self._abort_merge():
+            self._merge_unsettled = False
         return [], f"could not merge {base_rev}: {_stderr(merge)}"
 
     # ── after the turn ───────────────────────────────────────────────────────
 
     def finish(self, prep: PassPrep) -> str:
-        """Conclude the merge, or commit the turn's edits; a note for the log ("" for none)."""
+        """Conclude the merge, or commit the turn's edits; a note for the log ("" for none).
+
+        A conflicted file is committed only once it was read whole and holds no marker: one
+        that still holds a marker, or that could not be read whole, undoes the merge and the
+        pass's edits. So does a merge :meth:`prepare` began and did not see through, whose
+        conflicts were never listed.
+        """
         if prep.conflicts:
-            left = [path for path in prep.conflicts if self._has_markers(path)]
-            if left:
+            found = {path: self._marker_check(path) for path in prep.conflicts}
+            left = [path for path, state in found.items() if state == _MARKERS]
+            unchecked = [path for path, state in found.items() if state == _UNCHECKED]
+            if left or unchecked:
                 self._abort_merge()
-                return (
-                    f"conflict markers are left in {', '.join(left[:5])}, so the merge and "
-                    "this pass's edits were undone"
-                )
+                return _undone_note(left, unchecked)
             return self._commit(("commit", "-q", "--no-edit"), "the merge with the base")
+        if self._merge_unsettled:
+            self._abort_merge()
+            return (
+                "the merge with the base did not finish, so it and this pass's edits were "
+                "undone"
+            )
         status = self._git(
             "-C", self.clone, "status", "--porcelain", "--untracked-files=normal", timeout=60
         )
@@ -202,17 +223,42 @@ class WatcherSteps:
             return []
         return sorted({path for path in (proc.stdout or "").split("\0") if path})
 
-    def _abort_merge(self) -> None:
-        if self._git("-C", self.clone, "merge", "--abort", timeout=60).returncode != 0:
-            self._git("-C", self.clone, "reset", "--hard", "-q", "HEAD", timeout=60)
+    def _abort_merge(self) -> bool:
+        """Undo the merge in progress; whether the clone is back at its own head."""
+        if self._git("-C", self.clone, "merge", "--abort", timeout=60).returncode == 0:
+            return True
+        reset = self._git("-C", self.clone, "reset", "--hard", "-q", "HEAD", timeout=60)
+        return reset.returncode == 0
 
-    def _has_markers(self, relpath: str) -> bool:
+    def _marker_check(self, relpath: str) -> str:
+        """:data:`_MARKERS` when a conflict marker is left in *relpath*, :data:`_UNCHECKED`
+        when the file cannot be read whole, ``""`` when it is resolved."""
         path = os.path.join(self.clone, relpath)
         if os.path.islink(path) or not os.path.isfile(path):
-            return False  # deleted, or a link git stores as its target: no text to resolve
+            return ""  # deleted, or a link git stores as its target: no text to resolve
         try:
             with open(path, "rb") as handle:
-                data = handle.read(_MARKER_SCAN_BYTES)
+                data = handle.read(_MARKER_SCAN_BYTES + 1)
         except OSError:
-            return True  # unreadable is not resolved: the merge is undone
-        return any(line.startswith((b"<<<<<<<", b">>>>>>>")) for line in data.splitlines())
+            return _UNCHECKED  # unreadable is not resolved: the merge is undone
+        if len(data) > _MARKER_SCAN_BYTES:
+            # A marker past the part read would be committed: never commit an unread file.
+            return _UNCHECKED
+        if any(line.startswith((b"<<<<<<<", b">>>>>>>")) for line in data.splitlines()):
+            return _MARKERS
+        return ""
+
+
+#: What :meth:`WatcherSteps._marker_check` found in a conflicted file.
+_MARKERS = "markers"
+_UNCHECKED = "unchecked"
+
+
+def _undone_note(left: list[str], unchecked: list[str]) -> str:
+    """The note for a merge undone over *left* (markers found) and *unchecked* files."""
+    why = []
+    if left:
+        why.append(f"conflict markers are left in {', '.join(left[:5])}")
+    if unchecked:
+        why.append(f"{', '.join(unchecked[:5])} could not be read whole to rule them out")
+    return f"{'; '.join(why)}, so the merge and this pass's edits were undone"

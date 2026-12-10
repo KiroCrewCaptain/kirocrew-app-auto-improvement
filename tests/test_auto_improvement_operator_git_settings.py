@@ -848,6 +848,9 @@ _SITES: dict[str, tuple[str, ...]] = {
     "spine/driver_commit.py:_apply_argv": ("--whitespace=nowarn",),
     "spine/driver_commit.py:_discard_staged": ('"-z"', 'split("\\0")'),
     "spine/driver_commit.py:_remove_files_the_patch_created": ('"-z"', 'split("\\0")'),
+    "spine/driver_publish.py:_prepush_review_clean": (  # a patch the review reads as text
+        "*DIFF_PAYLOAD_ARGS",
+    ),
     "spine/driver_publish.py:_revision_scans_clean": (),  # reads modes and ids, not paths
     "spine/driver_publish.py:_push_with_rebase": (  # and refs from the fetch
         "--merge",
