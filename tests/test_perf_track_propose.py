@@ -145,12 +145,14 @@ class TestPerfPromptGuardrails:
         assert "hoist the membership set to module level" in p
 
     def test_the_test_command_hint_is_passed_through(self, worktree: Path) -> None:
-        """Without it the agent burns ~20 min rediscovering the interpreter."""
+        """The agent cannot run it; it writes a test that the gate's own command runs."""
         p = self._prompt(worktree, test_cmd_hint="python -m pytest -q -o addopts=")
         assert "python -m pytest -q -o addopts=" in p
 
     def test_no_hint_omits_the_block_rather_than_printing_none(self, worktree: Path) -> None:
-        assert "None" not in self._prompt(worktree).split("HOW TO RUN")[0]
+        prompt = self._prompt(worktree)
+        assert "HOW THE APP RUNS TESTS" not in prompt
+        assert "None" not in prompt
 
 
 class TestProposerDispatch:
@@ -184,8 +186,9 @@ class TestProposerDispatch:
 class TestLintSelfCheckInPrompts:
     """T1 rejects a candidate for ANY new lint finding its diff adds — including one in
     the test the agent just wrote. Observed live: a correct, fully RED→GREEN-verified fix
-    to ``gate.py`` was thrown away for a single unused ``import pytest``. Both authoring
-    prompts must therefore tell the agent to lint its own diff before finishing."""
+    to ``gate.py`` was thrown away for a single unused ``import pytest``. The Engineer has
+    no shell, so both authoring prompts must tell the agent that its diff is linted after
+    the turn and to clean what it touched by reading, never to run a linter."""
 
     @staticmethod
     def _sources() -> list[tuple[str, str]]:
@@ -199,7 +202,9 @@ class TestLintSelfCheckInPrompts:
 
     def test_both_prompts_ask_the_agent_to_lint_its_diff(self) -> None:
         for name, src in self._sources():
-            assert "ruff check" in src, f"{name} does not tell the agent to lint"
+            assert "lints your diff" in src, f"{name} does not tell the agent it is linted"
+            assert "You cannot run a linter" in src, f"{name} does not say who lints"
+            assert "ruff check" not in src, f"{name} asks a shell-less agent to run ruff"
 
     def test_both_prompts_forbid_silencing_with_noqa(self) -> None:
         """Suppressing a finding instead of fixing it games the gate."""

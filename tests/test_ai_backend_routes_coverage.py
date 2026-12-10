@@ -1958,20 +1958,17 @@ class TestRegisterRoutes:
         assert routes.register_routes(bound_ctx)
 
     @pytest.mark.asyncio
-    async def test_the_startup_hook_binds_the_watcher_loop(
+    async def test_the_startup_hook_binds_the_run_and_the_watchers_to_the_loop(
         self, monkeypatch: pytest.MonkeyPatch, bound_ctx: Any
     ) -> None:
-        from auto_improvement.backend import crew, hooks
+        from auto_improvement.backend import hooks
 
         bound: list[Any] = []
         monkeypatch.setattr(pr_watchers, "attach_loop", lambda loop: bound.append(loop))
-
-        async def _no_team(_ctx: Any) -> None:
-            return None
-
-        monkeypatch.setattr(crew, "on_startup", _no_team)
         await hooks.on_startup(bound_ctx)
-        assert bound == [asyncio.get_running_loop()]
+        loop = asyncio.get_running_loop()
+        assert bound == [loop]
+        assert runner._gateway_loop() is loop
 
     @pytest.mark.asyncio
     async def test_a_failing_startup_hook_is_swallowed(
@@ -1980,16 +1977,12 @@ class TestRegisterRoutes:
         caplog: pytest.LogCaptureFixture,
         bound_ctx: Any,
     ) -> None:
-        from auto_improvement.backend import crew, hooks
+        from auto_improvement.backend import hooks
 
         def _boom(_loop: Any) -> None:
             raise RuntimeError("no loop")
 
-        async def _no_team(_ctx: Any) -> None:
-            return None
-
         monkeypatch.setattr(pr_watchers, "attach_loop", _boom)
-        monkeypatch.setattr(crew, "on_startup", _no_team)
         with caplog.at_level(logging.WARNING, logger=hooks.logger.name):
             await hooks.on_startup(bound_ctx)
         assert [r.getMessage() for r in caplog.records if r.name == hooks.logger.name] == [

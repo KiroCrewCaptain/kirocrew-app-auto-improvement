@@ -34,7 +34,7 @@ from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
 from kiro_crew import platform_compat
-from auto_improvement.backend import crew, mcp_server
+from auto_improvement.backend import mcp_server
 from auto_improvement.backend import progress as progress_mod
 from auto_improvement.backend import routes
 from auto_improvement.backend import runner as R
@@ -541,12 +541,12 @@ class TestOfflineRunIsNotReportedAsDone:
         """The real ``_build_runner``: going offline must leave a reason behind, because the
         ``logger.warning`` it already emits goes to the process's stdout/stderr pipe, which a
         supervised gateway does not capture into its log file."""
-        from auto_improvement.spine import agent_runner as AR
+        from auto_improvement.spine import turn_pool
 
-        monkeypatch.setattr(AR.SessionAgentRunner, "available", staticmethod(lambda: False))
+        monkeypatch.setattr(R, "_credentials_are_unconfined", lambda: "")
+        assert turn_pool._turns() is None, "the test's bound context gives the app no turns"
         assert supervisor._build_runner(stop_check=lambda: False) is None
-        assert supervisor._offline_reason
-        assert "available" in supervisor._offline_reason
+        assert supervisor._offline_reason == turn_pool.NO_TURNS_MESSAGE
 
 
 class TestRunCutOffByARestart:
@@ -771,11 +771,11 @@ class TestRunCutOffByARestart:
         assert threading.get_ident() not in reads
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("hook", ["hooks.on_shutdown", "crew.on_shutdown", "crew.on_startup"])
+    @pytest.mark.parametrize("hook", ["hooks.on_shutdown", "hooks.on_startup"])
     async def test_the_app_hooks_resolve_the_supervisor_off_the_event_loop(
         self, monkeypatch: pytest.MonkeyPatch, hook: str
     ) -> None:
-        """The shutdown hooks look the supervisor up inside the hop, and the startup hook builds
+        """The shutdown hook looks the supervisor up inside the hop, and the startup hook builds
         it there: the first lookup builds it, and building it reads the run record."""
         lookups: list[int] = []
 
@@ -787,15 +787,13 @@ class TestRunCutOffByARestart:
             lookups.append(threading.get_ident())
             return _Idle()
 
-        monkeypatch.setattr(R, "get_supervisor", _get_supervisor)
-        monkeypatch.setattr(crew, "ensure_team", lambda: None)
-        if hook == "crew.on_shutdown":
-            await crew.on_shutdown(None)
-        elif hook == "crew.on_startup":
-            await crew.on_startup(None)
-        else:
-            from auto_improvement.backend import hooks, pr_watchers
+        from auto_improvement.backend import _host, hooks, pr_watchers
 
+        monkeypatch.setattr(R, "get_supervisor", _get_supervisor)
+        if hook == "hooks.on_startup":
+            monkeypatch.setattr(pr_watchers, "attach_loop", lambda _loop: None)
+            await hooks.on_startup(_host.bound())
+        else:
             monkeypatch.setattr(
                 pr_watchers, "get_registry", lambda: type("_R", (), {"stop_all": lambda self: 0})()
             )
@@ -1540,9 +1538,9 @@ class TestBoundedRunWithFakeAgent:
         def _boom(*_a: Any, **_kw: Any) -> Any:
             raise AssertionError("a real agent session was started")
 
-        from auto_improvement.spine import agent_runner as ar
+        from auto_improvement.spine import turn_pool
 
-        monkeypatch.setattr(ar.SessionAgentRunner, "run", _boom)
+        monkeypatch.setattr(turn_pool.PoolTurnRunner, "run", _boom)
 
         supervisor.start(
             {"clone": str(clone), "branch": "main", "track": "bug", "maxCycles": 1, "maxHours": 0.2}

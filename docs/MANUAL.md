@@ -25,42 +25,31 @@ You need:
 The app is **disabled by default** (`defaultEnabled: false`). Enable it from the Apps
 page, then open **Auto-Improve** in the left nav.
 
-Enabling the app also creates two Crew Members: **auto-improvement-scout** and
-**auto-improvement-engineer**. Open Crew Members to edit their permanent rules,
-talk to either member, or inspect its private memory. Each has its own memory;
-the Scout's candidate report is the handoff to the Engineer.
+The Run button coordinates three agents, each an unattended agent turn of the app's
+own: discovery reads the repository copy for candidates, the Engineer writes each fix
+in an isolated worktree, and the Scout reviews the fix commit before it is pushed. The
+app's deterministic tests and measurements decide acceptance.
 
-The Run button coordinates their work. Discovery reads the repository copy for
-candidates; the Engineer implements them in isolated worktrees; the app's
-deterministic tests and measurements decide acceptance.
+None of the three has a shell. Discovery and the Scout may only read and search; the
+Engineer may also write files. Kiro Crew approves each read, search or write only inside
+the turn's own folder (the repository copy, or the fix's worktree) and refuses everything
+else without asking, every shell command and every MCP tool included. So the Engineer
+cannot run the test it writes, the suite or a linter: the app runs each of them after the
+turn, in its own sandboxed steps, and their verdict is what counts.
 
-Discovery is an unattended agent turn of the app's own: its agent may only read and
-search, and Kiro Crew approves each read or search only inside the repository copy and
-refuses everything else without asking. It needs the app's **agent turns** and
-**unattended tasks** permissions; an update that adds them waits for you, so approve
-them on the app's page, or discovery is refused. It runs on **KAS**, Kiro Crew's
-default engine. On Kiro CLI it is refused, because Kiro CLI reads files without asking,
-and on any other engine it is refused as not supported yet: set `agent.acp_backend` to
-`kas`, or remove the setting. Each assignment has a fresh conversation,
-listed in member activity and chat history. The run feed identifies its member;
-open that member's activity to inspect the assignment conversation.
-Member identity, rules and memory survive the next run.
-Disabling the app stops the run and retains both members and their history.
-Changing a member's app template, or losing its private store, prevents
-subsequent runs until that member is repaired. A deleted member does not: the next
-run or gateway start creates that role afresh, and the deleted member's memory stays
-with its old identity. Disable the app to keep it from creating its members.
+The turns need the app's **agent turns** and **unattended tasks** permissions; an update
+that adds them waits for you, so approve them on the app's page, or every turn is refused
+and a run finds nothing. They run on **KAS**, Kiro Crew's default engine. On Kiro CLI they
+are refused, because Kiro CLI reads files without asking, and on any other engine they are
+refused as not supported yet: set `agent.acp_backend` to `kas`, or remove the setting.
+Each turn runs on the agent spec Kiro Crew registered from the app; an agent Kiro Crew
+cannot tell is the app's own is refused by name.
 
-Before starting an assignment, the app checks that working directory's
-`.kiro/agents` files. A project agent named `auto-improvement-scout` or
-`auto-improvement-engineer` would replace the app's governed template, so the
-assignment refuses to start. The refusal identifies the conflicting file:
-rename or remove that project agent before retrying. Unreadable or invalid agent
-specs also require repair before a run; a different filename or a symlink does
-not bypass the check. JSON and Markdown specs are checked, with JSON taking
-precedence over a same-stem Markdown file. Parent directories are not scanned.
+Earlier versions gave the Scout's and the Engineer's work to two Crew Members,
+**auto-improvement-scout** and **auto-improvement-engineer**. Those Bots have nothing
+left to do: the app no longer runs them.
 
-Unattended assignments retain the app's credential-isolation prerequisite.
+Unattended runs retain the app's credential-isolation prerequisite.
 The gateway's effective sandbox must be `strict`, selected through the
 `sandbox.min_level` governance floor, or the operator must make the existing
 explicit `acceptUnsandboxedAgentRisk` decision. The `cc` profile leaves SSH and
@@ -68,49 +57,6 @@ GitHub CLI credentials readable and requires the same explicit risk acknowledgem
 as `auto` and `standard`. Setting `agent.sandbox` to an unsupported value is not a
 substitute. Kiro reports credits rather than USD; use cycle and time limits to bound
 these runs, since the app does not convert credits to dollars.
-
-### Recover a missing or changed member
-
-Stop the run and wait until it finishes stopping before repairing either role.
-If only the template changed and the recorded member and private store are intact,
-open **Crew Members → Edit member → Agent template**. Restore
-`auto-improvement-scout` for the Scout or `auto-improvement-engineer` for the
-Engineer. This keeps the member's identity, rules, memory and history.
-
-If the recorded member was deleted, or `config.json` lost its record, there is
-nothing to repair. The next run or gateway start creates that role afresh, as on
-the first enable: a new member with default rules and empty private memory. It logs
-one line naming the role, and the other role keeps its identity. To keep the old
-member's memory instead, restore its record from a backup of `config.json` before
-then.
-
-If the recorded member is still in `config.json` but its private store is missing,
-restore the store from backup to retain its memory, or explicitly create a fresh
-replacement:
-
-1. Disable Auto-Improvement, then stop the gateway before editing files.
-2. Use that gateway's data home: its `KIROCREW_HOME`, normally `~/.kiro/crew`.
-   Keep backup copies of `config.json` and
-   `apps/auto-improvement/data/crew.json` there before changing either.
-   The latter holds both role mappings for the app, across all repositories.
-3. If the broken role's canonical name (`auto-improvement-scout` or
-   `auto-improvement-engineer`) is occupied, rename that key under `agents` in
-   `config.json` to an unused name. Preserve the entire member record, including
-   `member_id`, `memory_store` and `source`. If its store declaration exists,
-   update `memory_stores[<store>].owner_member` to the new label; keep
-   `owner_member_id` and the store key unchanged. Leave existing directories intact.
-4. In the working `crew.json`, remove only the broken role's property:
-   `discovery` for Scout or `implementation` for Engineer. Keep valid JSON and
-   retain the healthy role's exact ID, even if that member has been renamed.
-5. Restart the gateway and re-enable Auto-Improvement. The missing role receives
-   a fresh identity and empty private memory; the healthy role keeps its identity,
-   name, rules, memory and history.
-
-Neither replacement transfers old memory or manual documents. Existing store files,
-member documents and transcripts remain associated with the old identity; missing
-data is not recreated. Old sessions do not become sessions of the replacement.
-While the old store's record is kept, it reserves the old ID, so the replacement
-gets a new one.
 
 ### Is my repository a good target?
 
@@ -291,7 +237,7 @@ at least one check actually run**, no unresolved comments.
 | `autoPublish` | off | Mark a fully green draft ready for review (§6). |
 | `watcherAutoStart` | off | Let the app start watchers for filed PRs whose checks went red (§8). |
 | `watcherAcceptEgressRisk` | off | Acknowledge a watcher's residual network-egress risk; no watcher runs without it (§8). |
-| `acceptUnsandboxedAgentRisk` | off | The explicit risk decision for unattended assignments outside a `strict` sandbox (§1). |
+| `acceptUnsandboxedAgentRisk` | off | The explicit risk decision for unattended runs outside a `strict` sandbox (§1). |
 | `candidateAdmissionCommand` | unset | Ask your own evidence checker before any candidate is kept (below). |
 
 The UI sets the repository, branch and a few run controls; most keys in this table are

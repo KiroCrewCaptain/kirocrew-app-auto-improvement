@@ -311,43 +311,38 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
 
 
 class TestTheFallbackNeverBypassesAConfiguredProvider:
-    """A configured provider whose agent registration fails must go OFFLINE, not subprocess.
+    """The run's agent is the gateway's turn pool or nothing: never another runner.
 
-    `_build_runner` must not fall through when `SessionAgentRunner.available()` is True but
-    `ensure_agent_registered()` is False: landing on a `claude -p` subprocess bypasses the
-    provider's own permission gate even though a provider EXISTS. "The fallback only runs
-    when no provider is configured" holds for the `available()` branch and NOT for the
-    registration-failure branch, which is the hole this closes — the fallback is only
-    defensible when there is genuinely no provider to route through.
+    A run whose gateway gives the app no unattended turns goes OFFLINE; it never lands on
+    a `claude -p` subprocess, which would run an unattended agent outside every permission
+    gate exactly when the platform cannot give a governed one. The same holds for the PR
+    watcher, whose runner build is the twin of the run's.
     """
 
     @staticmethod
-    def _choose(*, provider_available: bool, registered: bool):
+    def _choose(*, turns_available: bool):
+        from types import SimpleNamespace
         from unittest.mock import patch
 
-        from auto_improvement.backend import crew
         from auto_improvement.backend import runner as R
-        from auto_improvement.spine import agent_runner as ar
-        from auto_improvement.spine.crew_runner import CrewRunner
+        from auto_improvement.spine import turn_pool
 
+        pool = SimpleNamespace(pool=lambda max_concurrent=0: None) if turns_available else None
         with (
-            patch.object(
-                ar.SessionAgentRunner, "available", staticmethod(lambda: provider_available)
-            ),
-            patch.object(crew, "build_runner", lambda **kwargs: CrewRunner(None, {})),
-            patch.object(CrewRunner, "ensure_agent_registered", lambda self: registered),
-            # This class is about the SELECTION (provider vs subprocess vs offline), not the
+            patch.object(turn_pool, "_turns", lambda: pool),
+            patch.object(R, "_gateway_loop", lambda: SimpleNamespace(is_running=lambda: True)),
+            # This class is about the SELECTION (pool vs subprocess vs offline), not the
             # sandbox, so the credential-confinement precondition is satisfied here; the gate
             # has its own class (TestTheLoopRunnerRefusesWithoutCredentialConfinement).
             patch.object(R, "_credentials_are_unconfined", lambda: ""),
         ):
             return R.RunSupervisor()._build_runner(stop_check=lambda: False)
 
-    def test_a_registration_failure_goes_offline_not_subprocess(self) -> None:
-        chosen = self._choose(provider_available=True, registered=False)
+    def test_a_gateway_with_no_turns_goes_offline_not_subprocess(self) -> None:
+        chosen = self._choose(turns_available=False)
         assert chosen is None, (
-            f"chose {type(chosen).__name__} — a configured provider's permission gate was "
-            "bypassed by falling back to the subprocess agent"
+            f"chose {type(chosen).__name__}: with no governed turn the run must go offline, "
+            "never fall back to the subprocess agent"
         )
 
     def test_the_watcher_path_also_refuses_rather_than_falling_through(self) -> None:
@@ -397,21 +392,20 @@ class TestTheFallbackNeverBypassesAConfiguredProvider:
             assert other not in src, f"the watcher's runner build reaches {other}"
 
     def test_the_run_path_never_selects_the_subprocess_fallback(self) -> None:
-        """REPLACES a test that asserted the fallback was kept for the no-provider case.
+        """Structural, like the watcher's: the run's runner build names the pooled team and
+        no other runner or subprocess agent, so there is nothing to fall through to."""
+        import inspect
 
-        That case cannot occur: `create_provider_factory` never returns None (two returns,
-        `AcpProvider(...)` and `_acp` — verified by inspecting its source), so
-        `SessionAgentRunner.available()` is False only when loading RAISES. The review asked
-        for this removal on every head and was right on the facts; running OFFLINE (no
-        fabricated fixes) is the honest outcome when the platform cannot provide a governed
-        agent.
-        """
-        chosen = self._choose(provider_available=False, registered=True)
-        assert chosen is None, f"chose {type(chosen).__name__} — the fallback was selected"
+        from auto_improvement.backend import runner as R
 
-    def test_a_registered_provider_is_preferred(self) -> None:
-        chosen = self._choose(provider_available=True, registered=True)
-        assert type(chosen).__name__ == "CrewRunner"
+        src = inspect.getsource(R.RunSupervisor._build_runner)
+        assert "PoolTeam(" in src
+        for other in ("SessionAgentRunner", "claude", "subprocess", "Popen"):
+            assert other not in src, f"the run's runner build reaches {other}"
+
+    def test_a_gateway_with_turns_gets_the_pooled_team(self) -> None:
+        chosen = self._choose(turns_available=True)
+        assert type(chosen).__name__ == "PoolTeam"
 
 
 class TestTheWatcherRefusesToRunWithoutEgressAcknowledgement:
@@ -595,7 +589,7 @@ class TestTheLoopRunnerRefusesWithoutCredentialConfinement:
             "agent can run with the operator's credential stores visible"
         )
         assert src.index("_credentials_are_unconfined()") < src.index(
-            "runner = build_runner("
+            "turn_pool.PoolTeam("
         ), "the confinement check runs AFTER the runner is constructed — it must refuse first"
 
     def test_the_config_key_is_writable(self) -> None:
@@ -608,54 +602,36 @@ class TestTheLoopRunnerRefusesWithoutCredentialConfinement:
 
 
 class TestAgentRegistrationFailsClosed:
-    """A failed agent registration must NOT fall through to the default agent.
+    """An agent the gateway did not register as the app's must NOT become another agent.
 
-    kiro-cli does not error on an unknown agent name — it silently activates the DEFAULT
-    agent, which carries the full kirocrew-core toolset including ``spawn_sub_agents``.
-    ``ensure_agent_registered`` returns a bool for exactly this reason, and both call
-    sites ignored it: ``runner._build_runner`` discarded it, and the watcher builder never
-    registered at all. An unwritable ``~/.kiro/agents`` therefore widened an unattended
-    agent's tool scope to everything — the opposite of what registering it is for.
+    kiro-cli does not error on an unknown agent name: it silently activates the DEFAULT
+    agent, which carries the full kirocrew-core toolset including ``spawn_sub_agents``. An
+    earlier registration check returned a bool for exactly this reason, and its call sites
+    ignored it, so an unwritable ``~/.kiro/agents`` widened an unattended agent's tool scope
+    to everything. Every turn now names one of the app's own manifest agents and the pool
+    runs only an agent the gateway registered from this app's manifest, refusing any other
+    by name (``test_turn_pool``: a refused team turn asks for its own agent only).
 
     Raised by review of this branch. Tool scoping is what stopped the subagent-orphan
     hang, so a silent fallback also reintroduces that failure mode.
     """
 
-    def test_runner_refuses_the_session_runner_when_registration_fails(self, monkeypatch) -> None:
-        from auto_improvement.backend import crew
-        from auto_improvement.backend import runner as R
-        from auto_improvement.backend.runner import RunSupervisor
-        from auto_improvement.spine import agent_runner as ar
-        from auto_improvement.spine.crew_runner import CrewRunner
+    def test_each_run_turn_names_only_an_agent_the_app_declares(self) -> None:
+        import json
+        from pathlib import Path
 
-        monkeypatch.setattr(ar.SessionAgentRunner, "available", staticmethod(lambda: True))
-        monkeypatch.setattr(crew, "build_runner", lambda **kwargs: CrewRunner(None, {}))
-        monkeypatch.setattr(CrewRunner, "ensure_agent_registered", lambda self: False)
-        monkeypatch.setattr(R, "_credentials_are_unconfined", lambda: "")
+        from auto_improvement.spine import turn_pool
 
-        # "Offline", never a runner with an unscoped agent.
-        got = RunSupervisor()._build_runner(stop_check=lambda: False)
-        assert got is None, "an unregistered agent must not be used for unattended work"
-
-    def test_runner_returns_the_session_runner_when_registration_succeeds(
-        self, monkeypatch
-    ) -> None:
-        """The happy path must be untouched — this is a guard, not a new refusal."""
-        from auto_improvement.backend import crew
-        from auto_improvement.backend import runner as R
-        from auto_improvement.backend.runner import RunSupervisor
-        from auto_improvement.spine import agent_runner as ar
-        from auto_improvement.spine.crew_runner import CrewRunner
-
-        monkeypatch.setattr(ar.SessionAgentRunner, "available", staticmethod(lambda: True))
-        monkeypatch.setattr(crew, "build_runner", lambda **kwargs: CrewRunner(None, {}))
-        monkeypatch.setattr(CrewRunner, "ensure_agent_registered", lambda self: True)
-        # This test is about REGISTRATION, not the sandbox: satisfy the credential-confinement
-        # precondition so it exercises the path it names (see
-        # TestTheLoopRunnerRefusesWithoutCredentialConfinement for the gate itself).
-        monkeypatch.setattr(R, "_credentials_are_unconfined", lambda: "")
-        got = RunSupervisor()._build_runner(stop_check=lambda: False)
-        assert isinstance(got, CrewRunner)
+        root = Path(__file__).resolve().parent.parent
+        manifest = json.loads((root / "app.json").read_text(encoding="utf-8"))
+        declared = {}
+        for rel in manifest["agents"]:
+            spec = json.loads((root / rel).read_text(encoding="utf-8"))
+            declared[spec["name"]] = spec["tools"]
+        team = turn_pool.PoolTeam(loop=None)
+        for turn in (team.discovery, team.scout, team.engineer):
+            assert turn.agent in declared, f"{turn.label} names an agent the app does not declare"
+            assert list(turn.tools) == declared[turn.agent]
 
     def test_the_watcher_runs_only_an_agent_the_gateway_registered_as_the_apps(self) -> None:
         """The watcher's turn names the app's own manifest agent and its allowlist, and the

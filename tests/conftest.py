@@ -353,6 +353,19 @@ def _no_folder_made_in_the_machines_home(
 
 
 @pytest.fixture(autouse=True)
+def _no_gateway_loop_left_attached(_floor_monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test with no gateway loop attached to the run.
+
+    The startup hook attaches the running loop to ``runner._LOOP``, process-wide. A test
+    that served the hooks would leave its own, closed loop there for the next test on the
+    worker, whose run would then read as "no gateway event loop" far from the cause.
+    """
+    from auto_improvement.backend import runner
+
+    _floor_monkeypatch.setattr(runner, "_LOOP", None)
+
+
+@pytest.fixture(autouse=True)
 def bound_ctx(
     tmp_path: Path, _isolated_kirocrew_home: Path, _floor_monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[object]:

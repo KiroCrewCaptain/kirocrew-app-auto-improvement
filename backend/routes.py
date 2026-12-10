@@ -98,7 +98,7 @@ _CONFIG_WRITABLE = frozenset(
         "watcherAcceptEgressRisk",
         # Explicit consent for unattended repository execution when the gateway's
         # effective sandbox is below strict and credential stores remain visible.
-        # Default OFF. The runner checks this before creating member assignments.
+        # Default OFF. The runner checks this before it builds the agent turns.
         "acceptUnsandboxedAgentRisk",
         # Run budget. Safe to expose: these only ever SHRINK or grow how much work
         # one run does; none of them can retarget the repository or relax a gate.

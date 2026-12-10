@@ -1,11 +1,15 @@
-"""An agent turn of the loop's on the gateway's turn pool (App Kit levels 38, 43 and 44).
+"""The loop's agent turns on the gateway's turn pool (App Kit levels 38, 43 and 44).
 
 Each :meth:`PoolTurnRunner.run` is one unattended pooled task
 (``ctx.turns.pool().run(..., unattended=True)``). The gateway opens the session on this
 app's own agent, approves a call only when its tool is on the task's allowlist and every
 path it names is inside the task's work dir, refuses every other call without asking (a
 shell command and an MCP tool always), and writes the SEL rows itself. The app answers no
-permission request and holds no provider.
+permission request and holds no provider. A run's turns are a :class:`PoolTeam`: discovery,
+the Scout's pre-push review and the Engineer's fix, each on its own manifest agent, which
+declares only built-ins KAS asks about on every call. What a shell did for them, the app
+does around the turn: the gate runs the reproducing test, the suite and the linter in its
+sandboxed child, and the review's diff is read by the driver's pinned git.
 
 The engine is judged by the gateway, by its positive identity, before any session opens
 (``agent_turn_unattended.unasked_tools_refusal``, keyed on ``ACP_BACKEND_KAS`` and
@@ -35,6 +39,16 @@ logger = logging.getLogger(__name__)
 DISCOVERY_AGENT = "auto-improvement-discovery"
 DISCOVERY_TOOLS: tuple[str, ...] = ("fs_read", "grep")
 DISCOVERY_LABEL = "discovery"
+#: The Scout (``agents/scout.json``), which reviews a fix before a direct push: it reads
+#: and searches the clone, and the diff it reviews is in its task.
+SCOUT_AGENT = "auto-improvement-scout"
+SCOUT_TOOLS: tuple[str, ...] = ("fs_read", "grep")
+SCOUT_LABEL = "scout"
+#: The Engineer (``agents/engineer.json``), which writes a fix and its reproducing test in a
+#: candidate's worktree: read, search and write, the three built-ins KAS asks about.
+ENGINEER_AGENT = "auto-improvement-engineer"
+ENGINEER_TOOLS: tuple[str, ...] = ("fs_read", "grep", "fs_write")
+ENGINEER_LABEL = "engineer"
 
 #: Words that mark the gateway's refusal of an unattended task because of the engine it
 #: would run on, as its own refusals state them.
@@ -251,3 +265,39 @@ class PoolTurnRunner:
             cap = max_turns if stopped == "max_turns" else "its cap"
             return _done(ok=False, text=reply, error=f"{stopped} ({cap}) reached", raw=raw)
         return _done(ok=True, text=reply, raw=raw)
+
+
+class PoolTeam:
+    """A run's agent turns: one :class:`PoolTurnRunner` per manifest agent, on one loop.
+
+    ``discovery`` runs discovery (``spine.agent_discovery``), ``scout`` the pre-push review
+    (``spine.driver_publish``) and ``engineer`` the fix authoring
+    (``spine.agent_runner_authoring``). Each runs under its own agent's allowlist. The team
+    has no ``run`` of its own, so a caller that names no turn runs nothing rather than
+    some other agent.
+    """
+
+    def __init__(
+        self,
+        *,
+        loop: asyncio.AbstractEventLoop | None,
+        stop_check: Callable[[], bool] | None = None,
+        on_activity: Callable[[dict], Any] | None = None,
+    ) -> None:
+        def turn(agent: str, label: str, tools: tuple[str, ...]) -> PoolTurnRunner:
+            return PoolTurnRunner(
+                agent=agent,
+                label=label,
+                tools=tools,
+                loop=loop,
+                stop_check=stop_check,
+                on_activity=on_activity,
+            )
+
+        self.discovery = turn(DISCOVERY_AGENT, DISCOVERY_LABEL, DISCOVERY_TOOLS)
+        self.scout = turn(SCOUT_AGENT, SCOUT_LABEL, SCOUT_TOOLS)
+        self.engineer = turn(ENGINEER_AGENT, ENGINEER_LABEL, ENGINEER_TOOLS)
+
+    def total_cost_usd(self) -> float:
+        """The pool bills in credits, which have no dollar value here."""
+        return 0.0

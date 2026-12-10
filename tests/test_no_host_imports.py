@@ -68,43 +68,26 @@ _BINDERS = _NAME_BINDERS | _MODULE_BINDERS | _SDK_BINDERS
 HOST_NAME_ALLOWLIST = frozenset(
     {
         "_facade_mirror.",
-        "acp.",
         "acp.types.EVENT_COMPLETE",
         "acp.types.EVENT_PERMISSION_REQUEST",
         "acp.types.EVENT_TEXT_CHUNK",
         "acp.types.EVENT_TOOL_CALL",
         "acp.types.EVENT_TOOL_CALL_UPDATE",
         "acp.types.STOP_REASON_STALE_RECOVER",
-        "agent_discovery._read_agent_spec",
         "agent_discovery.list_agents",
-        "agent_discovery.served_provider_label",
-        "agent_discovery.spec_str",
         "agent_sdk.kas_floor_wait.wait_kas_floor_verdict_blocking",
         "agent_sdk.native_allow_stores.home_leaves",
-        "agent_spec_format.is_agent_spec_name",
-        "agent_spec_format.is_markdown_spec",
-        "agent_spec_format.spec_stem",
         "apps.manager.app_data_dir",
         "apps.manager.app_lifecycle_lock",
         "apps.manager.is_app_enabled",
         "config.KiroCrewConfig",
-        "config.loader._session_work_dir",
         "config.loader.build_provider_factory",
-        "config.paths.project_agents_dir",
-        "config.resolution.DEGRADED_WHOLE_CONFIG",
-        "config.sections.KiroCrewAgentConfig",
         "constants.DENY_CAUSE_AUDIT_UNAVAILABLE",
         "constants.DENY_CAUSE_HOOK_ERROR",
         "constants.DENY_CAUSE_POLICY",
         "constants.DENY_CAUSE_SURFACE_POLICY",
-        "crew_avatar_seed.default_icon_avatar",
         "dashboard.handlers.source_providers",
-        "execution_context.bind_session_execution",
-        "execution_context.member_config_for_id",
-        "execution_context.resolve_member_execution",
         "git_config_hooks.config_hook_disable_args",
-        "history.ConversationLog",
-        "hooks.HOOK_REPLY",
         "hooks.HookManager",
         "hooks.TOOL_DENY",
         "hooks.hook_gate_kwargs",
@@ -113,14 +96,6 @@ HOST_NAME_ALLOWLIST = frozenset(
         "json_line.recover_line_id",
         "llm_helpers._extract_json_of_type",
         "llm_helpers._steer_host_deny",
-        "member_workspace.AUTO_WORKSPACE",
-        "member_workspace.provision_member_workspace",
-        "member_workspace.retire_unpublished_workspace",
-        "members.record_activity",
-        "memory_stores.persist_member_config",
-        "memory_stores.provision_member_memory",
-        "memory_stores.require_member_memory_store",
-        "memory_stores.retire_unpublished_allocation",
         "permission_floor.OUTCOME_PENDING_APPROVAL",
         "permission_floor.OUTCOME_REJECTED_TRANSPORT_FLOOR",
         "platform.context.redact_log_via_context",
@@ -144,18 +119,14 @@ HOST_NAME_ALLOWLIST = frozenset(
         "security.redact_exfiltration_urls",
         "security.write_protected_home_paths",
         "sel.sel",
-        "shared_crew.admission.OperationKind",
-        "shared_crew.turn_gate.run_admitted_or_raise",
         "subprocess_utf8.UTF8_TEXT",
-        "user_json.loads_user_json",
         "validation.validate_mcp_tool_arguments",
-        "workflows.registry._await_owned",
     }
 )
 
 #: The size :data:`HOST_NAME_ALLOWLIST` has shrunk to (107 when it was frozen). It never
 #: goes up: a change that takes names off the list lowers it to the new size.
-_ALLOWLIST_CEILING = 83
+_ALLOWLIST_CEILING = 54
 
 #: A read of the gateway's dashboard state or its aiohttp Application, in code.
 _STATE_READS = re.compile(
@@ -165,21 +136,11 @@ _STATE_READS = re.compile(
 )
 
 #: module -> {read: count}: every read of the dashboard state or the Application the
-#: code makes today. All of it is the member session runtime the crew runner borrows
-#: from the dashboard for the Scout and Engineer turns, and it goes when those turns move
-#: onto a public seam (R1, the ruling on how the Scout and Engineer turns run). Like the
-#: allowlist, this record ONLY SHRINKS.
-PINNED_STATE_READS: dict[str, dict[str, int]] = {
-    # R1: ``ctx.http_app`` (the accessor, its two reads, the health line naming it) and
-    # ``dashboard_state``, which reads ``state`` off that Application.
-    "backend/_host.py": {"http_app": 5, "dashboard_state": 1, "app.get(": 1},
-    # R1: ``attach_gateway`` takes the sessions and the context builder off that state.
-    "backend/crew.py": {"state.sessions": 2, "context_builder": 3},
-    # R1: ``on_startup`` hands that state to ``crew.attach_gateway``.
-    "backend/hooks.py": {"dashboard_state": 1},
-    # R1: the crew runner opens the member sessions through that runtime.
-    "spine/crew_runner.py": {"sessions.get_or_create": 1, "context_builder": 2},
-}
+#: code makes. None is left: the member session runtime the crew runner borrowed from the
+#: dashboard for the Scout and Engineer turns went when those turns moved onto the
+#: gateway's turn pool (R1). Like the allowlist, this record ONLY SHRINKS, so it stays
+#: empty.
+PINNED_STATE_READS: dict[str, dict[str, int]] = {}
 
 
 def _files() -> list[Path]:

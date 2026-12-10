@@ -1,9 +1,12 @@
 """The spine's fix-authoring step: drive the agent to write a bug or perf fix.
 
 ``author_bug_fix`` and ``author_perf_fix`` give the agent one bounded prompt for a
-candidate, run it through the runner the spine passes (anything with
-``run(prompt, ...)``), and then read the worktree, never the agent's prose, to decide
-whether a change is left for the deterministic gate. ``_adopt_authored_test`` points the
+candidate, run it on the runner's ``engineer`` turn (``turn_pool.PoolTeam``; a runner
+without one is called itself), and then read the worktree, never the agent's prose, to
+decide whether a change is left for the deterministic gate. The Engineer reads, searches
+and writes files and has no shell: the gate runs the reproducing test, the suite and the
+linter in its own sandboxed child after the turn, so each prompt says what the gate will
+run instead of asking the agent to run it. ``_adopt_authored_test`` points the
 candidate at the reproducing test the agent actually wrote, and ``_repro_test_dir`` names
 the directory the repository keeps its tests in. The host-side ``git status`` presence
 check runs under ``_GIT_SAFE_CONFIG``; a run the backend cut off begins its error with
@@ -80,10 +83,32 @@ def _raise_on_failed_status(st: subprocess.CompletedProcess[str]) -> None:
         raise RuntimeError(f"git status failed in the worktree (exit {st.returncode}): {detail}")
 
 
+#: The Engineer's tools in the spine's vocabulary: read, search and the two edit forms. No
+#: shell and no glob, the calls KAS would not ask about (``turn_pool.ENGINEER_TOOLS``).
+_ENGINEER_ALLOWED = ["Read", "Grep", "Edit", "Write"]
+
+
+def _engineer(runner: Any) -> Any:
+    """The turn a fix is authored on: the runner's ``engineer`` when it has one."""
+    return getattr(runner, "engineer", None) or runner
+
+
+def _gate_runs_block(test_cmd_hint: str | None) -> str:
+    """The command the gate runs the tests with, for the agent to write a test that fits."""
+    if not test_cmd_hint:
+        return ""
+    return (
+        "\nHOW THE APP RUNS TESTS (after your turn; you cannot run it yourself, there is no "
+        "shell): the gate uses exactly this command, with every dependency the suite "
+        "needs, so write a test that runs under it:\n"
+        f"  {test_cmd_hint}\n"
+        "where <test_path> is the test file (or file::case).\n"
+    )
+
+
 def author_bug_fix(
     # ``Any``: the runner is DUCK-TYPED — anything exposing
-    # ``run(prompt, ...) -> AgentResult`` qualifies (the member team's ``CrewRunner``
-    # is not a ``SessionAgentRunner``).
+    # ``run(prompt, ...) -> AgentResult`` qualifies, or ``engineer`` holding one.
     runner: Any,
     *,
     candidate,
@@ -99,10 +124,9 @@ def author_bug_fix(
     allowlist + RED→GREEN gate + push-disabled clone contain the blast radius. We do
     NOT trust the agent's word that it fixed anything — the deterministic gate decides.
 
-    ``test_cmd_hint`` is the exact, ready-to-run test command the gate itself uses
-    (same interpreter + flags + PYTHONPATH). Handing it to the agent removes the
-    ~20-minute environment hunt seen in practice — the agent should NOT rediscover
-    which interpreter has the deps / why a plugin won't load; the gate already knows.
+    ``test_cmd_hint`` is the exact test command the gate itself uses (same interpreter +
+    flags + PYTHONPATH). The agent cannot run it, having no shell; it is told the command
+    so the test it writes is one that command collects.
     """
     tdir = _repro_test_dir(worktree)
     rt = getattr(candidate, "reproducing_test", None)
@@ -112,17 +136,7 @@ def author_bug_fix(
             f"\n  suggested reproducing test id: {getattr(rt, 'test_id', '')}"
             f"\n  it must FAIL on the current (buggy) code and PASS after your fix."
         )
-    # The known-good test invocation. Without this the agent burns ~20 min per candidate
-    # hunting for a working interpreter; with it, it runs tests in seconds.
-    run_block = ""
-    if test_cmd_hint:
-        run_block = (
-            "\nHOW TO RUN TESTS (use EXACTLY this — do not hunt for another interpreter, "
-            "do not install plugins, do not switch Python; this command already has every "
-            "dependency the suite needs):\n"
-            f"  {test_cmd_hint}\n"
-            "Replace <test_path> with the test file (or file::case) you are running.\n"
-        )
+    run_block = _gate_runs_block(test_cmd_hint)
     prompt = (
         "You are the implementation step of an autonomous Kiro Crew BUG-fix loop.\n"
         f"Working dir is an isolated git worktree: {worktree}\n"
@@ -143,14 +157,17 @@ def author_bug_fix(
         "cannot collect your test and the whole fix is rejected unmeasured. Any other "
         "path is treated as editing the existing suite. Do NOT add to or modify an "
         "existing test file — create this new one.\n"
-        "  2. RUN that test against the CURRENT (unmodified) code FIRST, BEFORE editing "
-        "any source.\n"
-        "     - If it FAILS (defect confirmed): apply the smallest source fix that makes "
-        "it pass, preserving all other behavior, then re-run to confirm GREEN.\n"
-        "     - If it PASSES on the current code (the hypothesis does NOT reproduce — the "
-        "code already handles this case): the surface has NO real defect. STOP "
-        "IMMEDIATELY. Make NO source or test edits, revert anything you wrote, and reply "
-        "with exactly: NO DEFECT FOUND — <one-line reason>.\n"
+        "  2. You have no shell, so you cannot run the test: trace it through the CURRENT "
+        "(unmodified) code by reading, BEFORE editing any source.\n"
+        "     - If it would FAIL there (defect confirmed): apply the smallest source fix "
+        "that makes it pass, preserving all other behavior.\n"
+        "     - If it would PASS on the current code (the hypothesis does NOT reproduce — "
+        "the code already handles this case): the surface has NO real defect. STOP "
+        "IMMEDIATELY. Make NO source or test edits, leave nothing you wrote behind, and "
+        "reply with exactly: NO DEFECT FOUND — <one-line reason>.\n"
+        "After your turn the app runs your test against the unmodified code, where it must "
+        "FAIL, and against your fix, where it must PASS, then runs the suite, which must "
+        "still pass.\n"
         "CRITICAL — the reproducing test is re-run by a downstream gate against the "
         "ORIGINAL un-fixed code, where it MUST COLLECT and FAIL (this is what proves the "
         "bug is real). So the test must NOT depend on ANYTHING your fix introduces:\n"
@@ -164,7 +181,7 @@ def author_bug_fix(
         "  • if you used ``monkeypatch.setattr(mod, 'X', ...)`` make sure ``mod.X`` exists "
         "BEFORE your edit (use ``raising=True``, the default — if it errors on the base "
         "tree your test is collection-coupled to the fix and is INVALID).\n"
-        "  After writing the test, VERIFY this yourself: it must import/collect and FAIL "
+        "  After writing the test, check this by reading: it must import/collect and FAIL "
         "on the current code with NO edits applied.\n"
         "Do NOT fabricate a fix or a passing test for a defect you could not reproduce — "
         "an honest 'NO DEFECT FOUND' is a correct, valued outcome and costs nothing "
@@ -172,24 +189,22 @@ def author_bug_fix(
         "reviewer's time and is worse than no fix.\n"
         "Constraints: edit only what a confirmed fix + its test require; keep it minimal "
         "and reviewable; do NOT touch build config or auth/security code.\n"
-        "BEFORE YOU FINISH — the T1 gate rejects the whole candidate if your diff adds ANY "
-        "new lint finding, INCLUDING one in the test you just wrote. This is the single "
-        "most common way a correct, fully-verified fix gets thrown away (observed live: a "
-        "real fix lost to one unused ``import pytest``). So lint what you changed and "
-        "clean it up:\n"
-        "  • run ``ruff check --output-format=concise <files you touched>`` if ruff is "
-        "available, else ``python -m pyflakes <files>``;\n"
+        "BEFORE YOU FINISH — the app lints your diff after your turn, and the T1 gate "
+        "rejects the whole candidate if your diff adds ANY new lint finding, INCLUDING one "
+        "in the test you just wrote. This is the single most common way a correct, "
+        "fully-verified fix gets thrown away (observed live: a real fix lost to one unused "
+        "``import pytest``). You cannot run a linter, so re-read every file you touched "
+        "and clean it up:\n"
         "  • remove unused imports and unused local variables — do NOT silence them with "
         "``# noqa``, which reads as gaming the gate;\n"
         "  • only findings YOUR diff introduced matter; the repo's pre-existing ones are "
         "not yours to fix and must be left alone.\n"
         "When you DO fix, reply with a one-line summary of the edit."
     )
-    role_runner = runner.for_role("implementation") if hasattr(runner, "for_role") else runner
-    res = role_runner.run(
+    res = _engineer(runner).run(
         prompt,
         cwd=str(worktree),
-        allowed_tools=["Bash", "Read", "Edit", "Write", "Grep", "Glob"],
+        allowed_tools=_ENGINEER_ALLOWED,
         # 10-min cap (was 1800s/30min). In practice the agent finishes the real work —
         # write reproducing test, apply minimal fix, confirm GREEN — in well under 10
         # minutes, then tends to OVER-iterate (re-verifying a fix that is already GREEN)
@@ -334,13 +349,7 @@ def author_perf_fix(
     tests-of-record (the ruler's own measurement subject) and the build/CI config, and
     the clone cannot push.
     """
-    run_block = ""
-    if test_cmd_hint:
-        run_block = (
-            "\nHOW TO RUN TESTS (use EXACTLY this — it already has every dependency; do "
-            "not hunt for another interpreter):\n"
-            f"  {test_cmd_hint}\n"
-        )
+    run_block = _gate_runs_block(test_cmd_hint)
     prompt = (
         "You are the implementation step of an autonomous PERFORMANCE loop.\n"
         f"Working dir is an isolated git worktree: {worktree}\n"
@@ -363,8 +372,13 @@ def author_perf_fix(
         "is auto-rejected. A test-count change trips the reward-hack guard.\n"
         "  • Do NOT delete, skip, or weaken tests to go faster.\n"
         "  • Keep the diff MINIMAL and reviewable — one locus, not a refactor.\n"
-        "  • Run the suite before you finish; it MUST still pass (that is a guardrail).\n"
-        "  • LINT what you changed before finishing: the T1 gate rejects the candidate for ANY new lint finding your diff adds (``ruff check --output-format=concise <files>``, else ``python -m pyflakes``). Remove unused imports/variables rather than silencing them with ``# noqa``; the repo's pre-existing findings are not yours to fix.\n\n"
+        "  • The app runs the suite on your change after your turn; it MUST still pass "
+        "(that is a guardrail). You have no shell to run it, so read the callers of what "
+        "you change.\n"
+        "  • The app lints your diff after your turn: the T1 gate rejects the candidate "
+        "for ANY new lint finding your diff adds. You cannot run a linter, so re-read what "
+        "you changed and remove unused imports/variables rather than silencing them with "
+        "``# noqa``; the repo's pre-existing findings are not yours to fix.\n\n"
         "You do NOT decide whether this is kept. The spine measures your edit A/B against "
         "the unmodified base, requires the win to clear a calibrated noise band, and "
         "reproduces it independently. So do NOT report an estimated speedup as a fact — "
@@ -376,11 +390,10 @@ def author_perf_fix(
         "wastes a reviewer's time and pollutes the measurement record.\n"
         "When you DO change something, reply with a one-line summary of the edit."
     )
-    role_runner = runner.for_role("implementation") if hasattr(runner, "for_role") else runner
-    res = role_runner.run(
+    res = _engineer(runner).run(
         prompt,
         cwd=str(worktree),
-        allowed_tools=["Bash", "Read", "Edit", "Write", "Grep", "Glob"],
+        allowed_tools=_ENGINEER_ALLOWED,
         max_turns=40,
         timeout_s=600,
     )

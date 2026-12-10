@@ -1048,7 +1048,7 @@ def test_author_bug_fix_prompt_carries_the_gates_own_test_command(tmp_path, fake
     assert "suggested reproducing test id: test/test_bug_x.py::test_x" in prompt
     assert "src/pkg/core.py::add" in prompt
     kwargs = runner.kwargs[0]
-    assert kwargs["allowed_tools"] == ["Bash", "Read", "Edit", "Write", "Grep", "Glob"]
+    assert kwargs["allowed_tools"] == ["Read", "Grep", "Edit", "Write"]
     assert kwargs["timeout_s"] == 600
     assert kwargs["cwd"] == str(tmp_path)
 
@@ -1059,7 +1059,7 @@ def test_author_bug_fix_prompt_omits_the_hints_it_was_not_given(tmp_path, fake_g
     R.author_bug_fix(runner, candidate=_candidate(), worktree=tmp_path)
     prompt = runner.prompts[0]
     assert "suggested reproducing test id" not in prompt
-    assert "HOW TO RUN TESTS" not in prompt
+    assert "HOW THE APP RUNS TESTS" not in prompt
 
 
 def test_author_perf_fix_requires_a_real_diff(tmp_path, fake_git):
@@ -1135,7 +1135,7 @@ def test_author_perf_fix_prompt_forbids_editing_the_ruler(tmp_path, fake_git):
     )
     prompt = runner.prompts[0]
     assert "behavior-preserving" in prompt
-    assert "HOW TO RUN TESTS" in prompt
+    assert "HOW THE APP RUNS TESTS" in prompt
     assert "Do NOT touch any test file" in prompt
 
 

@@ -138,7 +138,7 @@ class TestOlderGateway:
         from types import SimpleNamespace
 
         monkeypatch.setattr(_host, "_host_attr", lambda _m, _n: None)
-        ctx = SimpleNamespace(sdk_level=1, require_owner=lambda *_a: None, http_app=object())
+        ctx = SimpleNamespace(sdk_level=1, require_owner=lambda *_a: None)
         assert any("no ctx.lifecycle" in issue for issue in _host.capability_issues(ctx))
 
     def test_a_level_two_gateway_reports_no_lifecycle_gap_even_without_the_private_names(
@@ -150,7 +150,6 @@ class TestOlderGateway:
         ctx = SimpleNamespace(
             sdk_level=2,
             require_owner=lambda *_a: None,
-            http_app=object(),
             lifecycle=_FakeLifecycle(),
         )
         assert not any("lifecycle" in issue for issue in _host.capability_issues(ctx))
