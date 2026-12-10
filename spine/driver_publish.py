@@ -52,8 +52,12 @@ _REVIEW_DIFF_CHARS = 120_000
 
 #: The pre-push review's verdict, matched against the WHOLE last line of its reply. A
 #: substring read let ``REVIEW: 2 open (not clean)`` or ``REVIEW: unavailable, cannot
-#: confirm clean`` authorize the push (:func:`_review_verdict`).
-_REVIEW_VERDICT = re.compile(r"^review:\s*(clean|(\d+)\s+open|unavailable)\s*$", re.IGNORECASE)
+#: confirm clean`` authorize the push (:func:`_review_verdict`). ASCII only: Unicode case
+#: folding reads U+0130 (a dotted capital I) as ``i``, and ``\s`` and ``\d`` take
+#: non-ASCII spaces and digits, so a lookalike line would read as ``clean``.
+_REVIEW_VERDICT = re.compile(
+    r"^review:\s*(clean|(\d+)\s+open|unavailable)\s*$", re.IGNORECASE | re.ASCII
+)
 
 
 def _reverify_head(self: Driver) -> bool:

@@ -695,7 +695,12 @@ def test_a_verdict_line_that_names_open_findings_blocks_even_if_it_says_clean(
 
 @pytest.mark.parametrize(
     "reply",
-    ["REVIEW: unavailable, cannot confirm clean", "REVIEW: clean\nbut see the off-by-one"],
+    [
+        "REVIEW: unavailable, cannot confirm clean",
+        "REVIEW: clean\nbut see the off-by-one",
+        "REV\u0130EW: clean",
+        "REVIEW:\u2003clean",
+    ],
 )
 def test_only_an_exact_last_line_is_a_clean_verdict(tmp_path, git, reply):
     """A ``clean`` anywhere but alone on the reply's last line is no clear verdict: it
@@ -723,6 +728,10 @@ def test_only_an_exact_last_line_is_a_clean_verdict(tmp_path, git, reply):
         ("REVIEW: 1 open\nfixed it", "open"),
         ("REVIEW: unavailable, cannot confirm clean", ""),
         ("`REVIEW: clean`", ""),
+        # ASCII only: a lookalike letter, space or digit is no clean verdict.
+        ("REV\u0130EW: clean", ""),
+        ("REVIEW:\u2003clean", ""),
+        ("REVIEW: \u0662 open", "open"),
         ("", ""),
     ],
 )
