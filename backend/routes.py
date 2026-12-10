@@ -381,7 +381,13 @@ async def _handle_setup_clone(request: web.Request) -> web.StreamResponse:
         return busy
 
     def _clone() -> tuple[dict, str]:
-        return clone_setup.setup_safe_clone(url, store.scratch_path())
+        # The one-time retirement of an earlier version's clones covers the clone the stored
+        # configuration names too, which an earlier scratch root may have put elsewhere.
+        current = store.read_json(store.config_path(), {}) or {}
+        configured = str(current.get("clone") or "").strip()
+        return clone_setup.setup_safe_clone(
+            url, store.scratch_path(), configured=Path(configured) if configured else None
+        )
 
     # `result` is a PARAMETER, not a closure read. clone+persist live inside
     # `_clone_and_persist` so they hold the lock, and that inner function binds its own local

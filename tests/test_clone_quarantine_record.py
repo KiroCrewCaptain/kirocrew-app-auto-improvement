@@ -13,7 +13,8 @@ writes, with a Security Event Log row on every write. What is pinned:
 * a record that cannot be read (``SealedRecordUnreadable``) refuses every clone, never
   reads as "no markers";
 * the clones an earlier version made are set aside once, before any reuse decision:
-  clone setup, run start and calibration.
+  clone setup, run start and calibration;
+* every reuse decision refuses a marked clone: clone setup, run start and calibration.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import logging
 import os
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -32,7 +34,7 @@ from kiro_crew.apps import audit_sdk, host_exec_grants, sealed_record_sdk
 from kiro_crew.config.paths import config_dir
 from kiro_crew.platform_compat import rmtree_force
 from auto_improvement.backend import _host, clone_setup, deps, runner, store
-from test_clone_setup_idempotent import _seeded_bare, _setup
+from test_clone_setup_idempotent import _seeded_bare, _setup, _spec
 
 MARKERS = clone_setup._QUARANTINED_KEY
 RETIRED = clone_setup._LEGACY_RETIRED_KEY
@@ -267,6 +269,22 @@ def test_a_marker_that_would_pass_the_size_cap_fails_closed(
     assert [p.name for p in tmp_path.glob(".clone.unsafe-*/clone")] == ["clone"]
 
 
+def test_a_record_with_no_room_for_another_marker_certifies_no_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]]
+) -> None:
+    """A mark the cap refused leaves the clone unmarked. When renaming and removing it fail
+    too, the next reuse check must still refuse, although rewriting the record as it is
+    would fit: the record has no room for one more marker of the largest size."""
+    monkeypatch.setattr(sealed_record_sdk, "MAX_RECORD_BYTES", 120)
+    monkeypatch.setattr(clone_setup, "_RECORD_CAP_BYTES", 120)
+    clone = _a_clone(tmp_path)
+    assert clone_setup._mark_clone_quarantined(clone, "provisional rollback failed") is False
+    rows.clear()
+
+    assert clone_setup._clone_is_quarantined(clone) is True
+    assert rows == [], "a record with no room for a marker was written to certify a clone"
+
+
 def test_a_clone_is_removed_when_neither_marker_nor_retirement_works(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_progress: None
 ) -> None:
@@ -358,6 +376,68 @@ def test_an_earlier_clone_that_cannot_be_set_aside_refuses_setup(
     assert rows == []
 
 
+def test_setup_first_sets_the_configured_clone_aside_too(
+    tmp_path: Path,
+    bound_ctx: Any,
+    rows: list[dict[str, Any]],
+    _earlier_clones_already_retired: Path,
+) -> None:
+    """Setup may be the first reuse decision while the stored configuration still names a
+    clone under an earlier scratch root. Recording the retirement as done without it would
+    let the next run start reuse that clone unread."""
+    bare = _seeded_bare(tmp_path)
+    earlier = tmp_path / "earlier" / "o--r"
+    (earlier / ".git").mkdir(parents=True)
+    _earlier_clones_already_retired.unlink()
+
+    with mock.patch.object(clone_setup, "validate_target_url", return_value=(_spec(bare), "")):
+        result, err = clone_setup.setup_safe_clone(
+            "https://github.com/o/r", tmp_path / "root", configured=earlier
+        )
+
+    assert result and not err, err
+    assert not earlier.exists()
+    assert [p.name for p in earlier.parent.glob(".o--r.unsafe-*/o--r")] == ["o--r"]
+    assert bound_ctx.sealed_record.read()[RETIRED] is True
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_an_earlier_clone_that_cannot_be_searched_is_not_skipped(
+    tmp_path: Path, rows: list[dict[str, Any]], _earlier_clones_already_retired: Path
+) -> None:
+    """A folder whose ``.git`` cannot be looked up is set aside or refused, never taken
+    for "not a clone" while the retirement is recorded as done."""
+    root = tmp_path / "root"
+    locked = root / "a--b"
+    (locked / ".git").mkdir(parents=True)
+    _earlier_clones_already_retired.unlink()
+    locked.chmod(0)
+    try:
+        refusal = clone_setup.retire_legacy_clones(root)
+    finally:
+        for path in [locked, *root.glob(".a--b.unsafe-*/a--b")]:
+            if os.path.lexists(path):
+                path.chmod(0o700)
+
+    assert refusal or not os.path.lexists(locked), "a clone that cannot be searched was skipped"
+
+
+def test_a_retirement_whose_record_cannot_be_written_runs_again(
+    tmp_path: Path,
+    bound_ctx: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    _earlier_clones_already_retired: Path,
+) -> None:
+    root = tmp_path / "root"
+    (root / "o--r" / ".git").mkdir(parents=True)
+    _earlier_clones_already_retired.unlink()
+    monkeypatch.setattr(bound_ctx, "sealed_record", _WriteFails(bound_ctx.sealed_record))
+
+    assert "could not record" in clone_setup.retire_legacy_clones(root)
+    assert [p.name for p in root.glob(".o--r.unsafe-*/o--r")] == ["o--r"]
+    assert bound_ctx.sealed_record.read() is None, "the retirement was recorded as done"
+
+
 @pytest.mark.parametrize("where", ["in the scratch root", "under an earlier scratch root"])
 def test_a_run_start_sets_earlier_clones_aside_before_it_reads_the_clone(
     tmp_path: Path,
@@ -424,3 +504,58 @@ def test_a_calibration_sets_earlier_clones_aside_before_it_checks_out(
 
     assert checked_out == [False], "calibration checked out a clone the earlier version made"
     assert "could not check out" in str(sup.status()["error"])
+
+
+# ── every reuse decision reads the marker ───────────────────────────────────
+
+
+def _a_clone_a_failed_rollback_left_in_place(monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The configured clone after a failed rollback whose rename failed: marked in the real
+    record and still at its name, so no removal was tried."""
+    clone = store.scratch_path() / "o--r"
+    (clone / ".git").mkdir(parents=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(clone_setup, "_retire_unsafe_clone", lambda _clone: None)
+        _quarantine_after_a_failed_rollback(clone)
+    assert clone.is_dir()
+    assert _key(clone) in clone_setup._read_record()[MARKERS]
+    return clone
+
+
+def test_a_run_start_refuses_a_marked_clone(
+    monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]], no_progress: None
+) -> None:
+    """A run reuses the configured clone, and its checks attest metadata, never history, so
+    only the marker stops a run on top of the refused commit."""
+    monkeypatch.setattr(deps, "gate_pytest_problem", lambda: "")
+    clone = _a_clone_a_failed_rollback_left_in_place(monkeypatch)
+
+    def _never_built(_config: dict[str, Any]) -> Any:
+        raise AssertionError("the profile was built on a quarantined clone")
+
+    with pytest.raises(PermissionError, match="refusing to start: the clone is quarantined"):
+        runner.RunSupervisor()._build_driver_locked(
+            {"clone": str(clone), "branch": "main"}, _never_built, None, None
+        )
+
+    assert clone.is_dir()
+
+
+def test_a_calibration_refuses_a_marked_clone(
+    monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]], no_progress: None
+) -> None:
+    clone = _a_clone_a_failed_rollback_left_in_place(monkeypatch)
+    checked_out: list[Path] = []
+
+    def _checkout(path: Path, _branch: str) -> tuple[bool, str]:
+        checked_out.append(Path(path))
+        return True, ""
+
+    monkeypatch.setattr(clone_setup, "checkout_branch", _checkout)
+    sup = runner.RunSupervisor()
+
+    sup._calibrate_loop({"clone": str(clone), "branch": "main"})
+
+    assert checked_out == [], "calibration checked out a quarantined clone"
+    assert "refusing to calibrate: the clone is quarantined" in str(sup.status()["error"])
+    assert clone.is_dir()

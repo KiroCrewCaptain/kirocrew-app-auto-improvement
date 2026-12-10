@@ -18,6 +18,7 @@ from . import _host
 
 import hashlib
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -547,6 +548,8 @@ _QUARANTINED_KEY = "quarantined"
 _LEGACY_RETIRED_KEY = "legacy_clones_retired"
 #: The longest reason a marker keeps. The record is capped at 64 KiB in all.
 _REASON_CHARS = 200
+#: ``ctx.sealed_record``'s cap on the record's JSON text.
+_RECORD_CAP_BYTES = 64 * 1024
 #: Serializes this process's read, change and write of the record. Only the gateway
 #: writes it, and this app's in-process hooks run in the gateway, so one lock covers
 #: every writer there is.
@@ -634,6 +637,23 @@ def _marker_key(repo: Path) -> str:
     return hashlib.sha256(str(repo.absolute()).encode("utf-8", "surrogateescape")).hexdigest()
 
 
+def _room_for_one_more_marker(record: dict[str, Any]) -> bool:
+    """Would *record* still fit under the cap with the largest marker a mark can add?
+
+    Measured as the gateway serializes a record (keys sorted, one-space indent), with a
+    key no hash can take and a reason of :data:`_REASON_CHARS` characters that each
+    escape to six bytes, so no marker a later mark writes is larger.
+    """
+    markers = {**record[_QUARANTINED_KEY], "g" * 64: "\x00" * _REASON_CHARS}
+    try:
+        text = json.dumps(
+            {**record, _QUARANTINED_KEY: markers}, sort_keys=True, indent=1, allow_nan=False
+        )
+    except (TypeError, ValueError):
+        return False
+    return len(text.encode("utf-8")) <= _RECORD_CAP_BYTES
+
+
 def _mark_clone_quarantined(repo: Path, reason: str) -> bool:
     """Persist "this clone must never be reused". ``False`` when it was not recorded.
 
@@ -675,11 +695,13 @@ def _clone_is_quarantined(repo: Path) -> bool:
     keeps a marker standing. A marker whose clone is gone is stale, which is how the guard
     clears, and it is dropped from the record on the way past.
 
-    IT MUST ALSO PROVE THE RECORD CAN BE WRITTEN before it certifies a clone for reuse, by
-    writing it back. A record that can be read but not written is the one state where this
-    guard fails OPEN otherwise: marking fails, so nothing is recorded, while this check
-    finds no marker and certifies the clone. Proving the write here turns that into a
-    refusal, because the write that could not take the marker fails here too.
+    IT MUST ALSO PROVE THE RECORD COULD TAKE A MARKER before it certifies a clone for
+    reuse: that one more marker of the largest size fits under the cap, and that the record
+    can be written, by writing it back. A record that is full, or that can be read but not
+    written, is the one state where this guard fails OPEN otherwise: marking fails, so
+    nothing is recorded, while this check finds no marker and certifies the clone. Proving
+    both here turns that into a refusal, because a mark that could not land for either
+    reason fails this proof too.
     """
     key = _marker_key(repo)
     with _record_lock:
@@ -705,23 +727,39 @@ def _clone_is_quarantined(repo: Path) -> bool:
             return False
         if not present:
             return False
+        if not _room_for_one_more_marker(record):
+            logger.error(
+                "the quarantine record has no room for another marker; no clone is certified"
+                " for reuse until a stale marker is dropped"
+            )
+            return True
         return not _write_record(record)
 
 
+def _may_be_a_clone(entry: Path) -> bool:
+    """A real directory holding a ``.git`` entry, or one whose ``.git`` cannot be looked
+    up for any reason but absence (a folder that is not searchable), so that is set
+    aside too rather than skipped."""
+    if is_link_or_junction(entry) or not entry.is_dir():
+        return False
+    try:
+        os.lstat(entry / ".git")
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def _legacy_clones(scratch_root: Path, configured: Path | None) -> list[Path]:
-    """Every clone directly under *scratch_root*, then *configured*: each a real directory
-    holding a ``.git`` entry."""
+    """Every clone directly under *scratch_root*, then *configured* (:func:`_may_be_a_clone`)."""
     try:
         entries = list(scratch_root.iterdir())
     except FileNotFoundError:
         entries = []
     if configured is not None:
         entries.append(configured)
-    return [
-        entry
-        for entry in entries
-        if not is_link_or_junction(entry) and entry.is_dir() and os.path.lexists(entry / ".git")
-    ]
+    return [entry for entry in entries if _may_be_a_clone(entry)]
 
 
 def retire_legacy_clones(scratch_root: Path, configured: Path | None = None) -> str:
@@ -729,17 +767,17 @@ def retire_legacy_clones(scratch_root: Path, configured: Path | None = None) -> 
 
     ``""`` once that is done, now or on an earlier call; otherwise why no clone may be
     reused yet. Every reuse decision calls this first: clone setup, run start and
-    calibration, the last two with the clone they are about to reuse as *configured*,
-    which an earlier scratch root may have put outside this one.
+    calibration, each with the configured clone as *configured*, which an earlier scratch
+    root may have put outside this one.
 
     An earlier version kept its markers in a data-home folder of Kiro Crew's own, which
     an app outside Kiro Crew does not read. A clone that folder refused could otherwise
     be reused unread, so the first time this version decides on reuse, every clone under
     *scratch_root* and the configured one are set aside (:func:`_retire_unsafe_clone`,
-    bytes preserved) and the next setup clones fresh. The sealed record says it ran, so it
-    runs once. It fails closed: an unreadable record, a scratch root that cannot be
-    listed, a clone that cannot be set aside or a record that cannot be written refuses
-    reuse, and the next call tries again.
+    which keeps the newest copies of each) and the next setup clones fresh. The sealed
+    record says it ran, so it runs once. It fails closed: an unreadable record, a scratch
+    root that cannot be listed, a clone that cannot be set aside or a record that cannot
+    be written refuses reuse, and the next call tries again.
     """
     with _record_lock:
         record = _read_record()
@@ -1110,8 +1148,13 @@ def validate_target_url(url: str) -> tuple[CloneSpec | None, str]:
     )
 
 
-def setup_safe_clone(url: str, scratch_root: Path, *, timeout_s: int = 300) -> tuple[dict, str]:
+def setup_safe_clone(
+    url: str, scratch_root: Path, *, configured: Path | None = None, timeout_s: int = 300
+) -> tuple[dict, str]:
     """Public entry: clone (or reuse) with push disabled. Returns ``(result, err)``.
+
+    *configured* is the clone the stored configuration names, handed to the one-time
+    retirement of an earlier version's clones (:func:`retire_legacy_clones`).
 
     A probe whose sandbox launcher crashed surfaces as the error string, not as
     an exception: this function's callers consume ``(result, err)`` tuples off
@@ -1122,12 +1165,14 @@ def setup_safe_clone(url: str, scratch_root: Path, *, timeout_s: int = 300) -> t
     re-download after the sandbox is fixed.
     """
     try:
-        return _setup_safe_clone(url, scratch_root, timeout_s=timeout_s)
+        return _setup_safe_clone(url, scratch_root, configured=configured, timeout_s=timeout_s)
     except IsolationProbeError as exc:
         return {}, str(exc)
 
 
-def _setup_safe_clone(url: str, scratch_root: Path, *, timeout_s: int = 300) -> tuple[dict, str]:
+def _setup_safe_clone(
+    url: str, scratch_root: Path, *, configured: Path | None = None, timeout_s: int = 300
+) -> tuple[dict, str]:
     """Validate and install/reuse the canonical push-disabled clone.
 
     Reuse attests only enforceable properties: canonical location, safe Git
@@ -1148,7 +1193,7 @@ def _setup_safe_clone(url: str, scratch_root: Path, *, timeout_s: int = 300) -> 
     # The clones an earlier version made are set aside once before ANY reuse judgement:
     # its markers are not read here, so a clone it refused would otherwise pass every
     # check below.
-    refusal = retire_legacy_clones(scratch_root)
+    refusal = retire_legacy_clones(scratch_root, configured)
     if refusal:
         return {}, refusal
 

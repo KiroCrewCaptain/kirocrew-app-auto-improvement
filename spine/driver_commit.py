@@ -398,10 +398,11 @@ def _quarantine_unrolled_clone(self: Driver, pre_sha: str) -> None:
     that exists and is not a git repository. It can fail too, from the same
     held handle that defeated the rename, and then the log is all that is left -- but the
     reuse check has one more independent reason to refuse by then: a record that could not
-    take the marker for any reason but its size cannot take the write
-    ``_clone_is_quarantined`` proves before it certifies a clone either, and that makes the
-    guard fail closed for every clone. All three halves raised by the GPT review of this
-    branch.
+    take the marker cannot pass the proof ``_clone_is_quarantined`` makes before it
+    certifies a clone either (room under the cap for one more marker of the largest size,
+    and a write), and that makes the guard fail closed for every clone. What is left is a
+    write that failed and works again later, and only when the rename and the removal
+    failed with it. All three halves raised by the GPT review of this branch.
     """
     rmtree_force = _host.require_sdk("rmtree_force")
 

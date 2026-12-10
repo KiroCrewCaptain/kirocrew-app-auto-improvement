@@ -328,8 +328,15 @@ failed. Reconnect the repository.
 **After an update, the first run or calibration refuses: "repository metadata failed
 safety verification".** The app now keeps its record of clones that must not be reused
 in a new place, so the first time it decides whether to reuse a clone it sets aside every
-clone an earlier version made, renamed beside it as `.<name>.unsafe-<random>` with nothing
-deleted. Connect the repository again; it clones fresh. This happens once.
+clone an earlier version made, renamed beside it as `.<name>.unsafe-<random>`. The app
+keeps the three newest of these copies for each clone and deletes older ones. Connect the
+repository again; it clones fresh. This happens once.
+
+**The run or calibration refuses: "the clone is quarantined after a failed rollback".** A
+rollback failed and the clone could not be set aside, so it still holds a change that was
+refused. Remove the clone's folder, then connect the repository again. If a fresh clone
+is refused the same way, the app cannot update its record of quarantined clones; the
+gateway log says why.
 
 **The run refuses to start with an authentication error.** The up-front CLI check failed
 for the host your repository lives on. GitHub repositories need an authenticated `gh`

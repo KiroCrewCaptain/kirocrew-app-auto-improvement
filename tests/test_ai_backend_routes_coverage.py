@@ -548,6 +548,24 @@ class TestSetupClone:
         response = await routes._handle_setup_clone(_request("POST", body={"url": self.URL}))
         assert response.status == 400
 
+    async def test_hands_the_configured_clone_to_setup(
+        self, data_root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The one-time retirement of an earlier version's clones covers the clone the
+        stored configuration names, wherever an earlier scratch root put it."""
+        earlier = data_root / "earlier" / "o--r"
+        store.write_json_atomic(store.config_path(), {"clone": str(earlier)})
+        received: list[Any] = []
+
+        def _fake(_url: str, _scratch: Path, **kw: Any) -> tuple[dict, str]:
+            received.append(kw.get("configured"))
+            return {}, "controlled refusal"
+
+        monkeypatch.setattr(clone_setup, "setup_safe_clone", _fake)
+        response = await routes._handle_setup_clone(_request("POST", body={"url": self.URL}))
+        assert response.status == 400
+        assert received == [earlier]
+
     async def test_refuses_while_a_run_is_live(self, supervisor: FakeSupervisor) -> None:
         supervisor._status = runner.STATUS_RUNNING
         response = await routes._handle_setup_clone(_request("POST", body={"url": self.URL}))
