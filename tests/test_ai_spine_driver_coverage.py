@@ -52,6 +52,7 @@ from ai_spine_driver_coverage_helpers import (
 )
 
 from auto_improvement.spine import driver as drv
+from auto_improvement.spine import driver_publish
 from auto_improvement.spine import ledger as L
 from auto_improvement.spine import push_policy as PP
 from auto_improvement.spine.contracts import (
@@ -673,6 +674,59 @@ def test_an_unparseable_verdict_with_a_red_suite_blocks(tmp_path, git):
     assert clean is False
     assert "no clear verdict" in note
     assert "blocking push" in note
+
+
+@pytest.mark.parametrize("green", [True, False])
+def test_a_verdict_line_that_names_open_findings_blocks_even_if_it_says_clean(
+    tmp_path, git, green
+):
+    _reviewable(git)
+    d = _make(
+        tmp_path,
+        profile=_Profile(bug_runner=_BugRunner(green=green, failing=[] if green else ["a"])),
+        prepush_review=True,
+        agent_runner=_AgentRunner(text="REVIEW: 2 open (not clean)"),
+    )
+    clean, note = d._prepush_review_clean(target="t", base_ref="b")
+    assert clean is False
+    assert "open findings" in note
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["REVIEW: unavailable, cannot confirm clean", "REVIEW: clean\nbut see the off-by-one"],
+)
+def test_only_an_exact_last_line_is_a_clean_verdict(tmp_path, git, reply):
+    """A ``clean`` anywhere but alone on the reply's last line is no clear verdict: it
+    authorizes nothing, and a red suite blocks the push."""
+    _reviewable(git)
+    d = _make(
+        tmp_path,
+        profile=_Profile(bug_runner=_BugRunner(green=False, failing=["a"])),
+        prepush_review=True,
+        agent_runner=_AgentRunner(text=reply),
+    )
+    clean, note = d._prepush_review_clean(target="t", base_ref="b")
+    assert clean is False
+    assert "no clear verdict" in note
+    assert "blocking push" in note
+
+
+@pytest.mark.parametrize(
+    "reply, verdict",
+    [
+        ("notes\n  review:   CLEAN  \n\n", "clean"),
+        ("REVIEW: 12 open", "open"),
+        ("REVIEW: unavailable", "unavailable"),
+        ("REVIEW: 2 open (not clean)", "open"),
+        ("REVIEW: 1 open\nfixed it", "open"),
+        ("REVIEW: unavailable, cannot confirm clean", ""),
+        ("`REVIEW: clean`", ""),
+        ("", ""),
+    ],
+)
+def test_the_verdict_is_the_whole_last_line(reply, verdict):
+    assert driver_publish._review_verdict(reply)[0] == verdict
 
 
 def test_a_raising_review_gate_blocks(tmp_path, git):

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from ..backend import _host
 
+import re
 import secrets
 import subprocess
 from typing import TYPE_CHECKING
@@ -48,6 +49,11 @@ if TYPE_CHECKING:
 #: The most of the fix's diff the pre-push review's task carries. The Scout reads every
 #: changed file itself, so a longer diff is cut here and the task says so.
 _REVIEW_DIFF_CHARS = 120_000
+
+#: The pre-push review's verdict, matched against the WHOLE last line of its reply. A
+#: substring read let ``REVIEW: 2 open (not clean)`` or ``REVIEW: unavailable, cannot
+#: confirm clean`` authorize the push (:func:`_review_verdict`).
+_REVIEW_VERDICT = re.compile(r"^review:\s*(clean|(\d+)\s+open|unavailable)\s*$", re.IGNORECASE)
 
 
 def _reverify_head(self: Driver) -> bool:
@@ -580,8 +586,9 @@ def _prepush_review_clean(self: Driver, *, target: str, base_ref: str) -> tuple[
     about to be pushed to ``base_ref``: the driver reads that commit's own diff with its
     pinned git, the range the credential scan reads (``base_ref...HEAD`` is empty when
     ``base_ref`` is the local branch the commit sits on), and fences it in the task; the
-    Scout reads the changed files in the clone with its read and search tools. It emits a
-    final ``REVIEW: clean`` / ``REVIEW: <N> open`` / ``REVIEW: unavailable`` line. A diff
+    Scout reads the changed files in the clone with its read and search tools. Its reply's
+    last line must be exactly ``REVIEW: clean``, ``REVIEW: <N> open`` or ``REVIEW:
+    unavailable`` (:func:`_review_verdict`); any other is no clear verdict. A diff
     the driver cannot read, or an empty one, is an unavailable review. The identity check
     after the review refuses a ``HEAD`` that is no longer the committed object.
 
@@ -608,7 +615,7 @@ def _prepush_review_clean(self: Driver, *, target: str, base_ref: str) -> tuple[
             self.clone,
         )
         diff = (read.stdout or "") if read.returncode == 0 else ""
-        verdict = ""
+        verdict, line = "", ""
         if diff.strip():
             res = _review_runner(runner).run(
                 _review_prompt(base_ref, diff),
@@ -620,19 +627,13 @@ def _prepush_review_clean(self: Driver, *, target: str, base_ref: str) -> tuple[
                 max_turns=30,
                 timeout_s=420,
             )
-            out = (getattr(res, "text", "") or "").strip()
-            # Parse the LAST REVIEW verdict line (the review may print intermediate ones).
-            for ln in out.splitlines():
-                s = ln.strip()
-                if s.upper().startswith("REVIEW:"):
-                    verdict = s
-        low = verdict.lower()
-        if "clean" in low:
+            verdict, line = _review_verdict(getattr(res, "text", "") or "")
+        if verdict == "clean":
             return True, "prepush_review clean"
         # the review found CONCRETE open findings → a real defect signal → BLOCK (a clean
         # build does NOT excuse open review findings; this path stays fail-closed).
-        if "open" in low:
-            return False, f"prepush_review found open findings: {verdict[:120]}"
+        if verdict == "open":
+            return False, f"prepush_review found open findings: {line[:120]}"
         # the review was INCONCLUSIVE (unavailable / no parseable verdict). Per the operator
         # decision, an inconclusive review must NOT permanently block a fix that is
         # otherwise provably safe — fall back to a clean POSITIVE build/test signal
@@ -643,7 +644,7 @@ def _prepush_review_clean(self: Driver, *, target: str, base_ref: str) -> tuple[
         # should allow push to the remote").
         if not diff.strip():
             reason = "prepush_review unavailable: the fix's diff could not be read"
-        elif "unavailable" in low:
+        elif verdict == "unavailable":
             reason = "prepush_review unavailable"
         else:
             reason = "prepush_review produced no clear verdict"
@@ -656,6 +657,25 @@ def _prepush_review_clean(self: Driver, *, target: str, base_ref: str) -> tuple[
         )
     except Exception as e:  # noqa: BLE001 — a gate error must BLOCK, never silently pass
         return False, f"prepush_review gate error ({type(e).__name__}) — blocking push"
+
+
+def _review_verdict(reply: str) -> tuple[str, str]:
+    """``(verdict, line)`` of the review's reply: its last non-empty line, matched whole.
+
+    *verdict* is ``clean``, ``open`` or ``unavailable`` when that line is exactly one of
+    them, so only an exact ``REVIEW: clean`` authorizes the push. Any other last line is
+    no clear verdict (``""``), except that a reply whose last ``REVIEW:`` line names open
+    findings is still ``open``: the push stays blocked, green suite or not.
+    """
+    lines = [ln.strip() for ln in reply.splitlines() if ln.strip()]
+    line = lines[-1] if lines else ""
+    found = _REVIEW_VERDICT.match(line)
+    if found is not None:
+        return ("open" if found.group(2) is not None else found.group(1).lower()), line
+    named = [ln for ln in lines if ln.upper().startswith("REVIEW:")]
+    if named and "open" in named[-1].lower():
+        return "open", named[-1]
+    return "", line
 
 
 def _review_runner(runner):
