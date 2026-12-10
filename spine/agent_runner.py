@@ -31,6 +31,7 @@ import sys as _sys
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path  # noqa: F401 - bound here, so the mirror serves no owner's import
 from types import SimpleNamespace  # noqa: F401
 from typing import TYPE_CHECKING, Any  # noqa: F401
 

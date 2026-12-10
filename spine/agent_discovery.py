@@ -775,7 +775,7 @@ def discover_surfaces_via_agent(
             # there could edit that tree and a later `git add -A` would publish an edit no
             # measurement gated. Read and Grep cover everything the prompt asks for, and are
             # the two tools KAS asks about on every call, so the pooled turn approves each
-            # one only inside the clone (no Glob: KAS runs it without asking).
+            # one only inside the clone (no file-pattern search: KAS runs that unasked).
             allowed_tools=["Read", "Grep"],
             # HARD turn cap — the convergence lever. A thinking/opus agent has NO terminal
             # commitment, so the cap must MATCH the reading surface: an 80+-file list under a
