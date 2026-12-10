@@ -9,8 +9,7 @@ linter in its own sandboxed child after the turn, so each prompt says what the g
 run instead of asking the agent to run it. ``_adopt_authored_test`` points the
 candidate at the reproducing test the agent actually wrote, and ``_repro_test_dir`` names
 the directory the repository keeps its tests in. The host-side ``git status`` presence
-check runs under ``_GIT_SAFE_CONFIG``; a run the backend cut off begins its error with
-``_UNFINISHED_TURN_ERROR`` and is harvested like a timeout.
+check runs under ``_GIT_SAFE_CONFIG``.
 """
 
 from __future__ import annotations
@@ -38,11 +37,6 @@ logger = logging.getLogger(f"{__package__}.agent_runner")
 #: (or planted a hook via `core.hooksPath`) would get host-side, out-of-sandbox execution on the
 #: next status. `-c` overrides on OUR argv beat the repo config.
 _GIT_SAFE_CONFIG = GIT_SAFE_CONFIG
-
-#: How the error of a turn the backend ended unfinished begins (see ``_run_async``). Bug and
-#: perf authoring read it as a bounded exit, like ``timeout after Ns``: the run was cut off,
-#: so an edit already on disk still goes to the deterministic gate.
-_UNFINISHED_TURN_ERROR = "the backend did not finish the turn"
 
 
 def _repro_test_dir(worktree: Path) -> str:
@@ -218,14 +212,12 @@ def author_bug_fix(
     # until the cap fires): the completed fix is already on disk, so we still harvest it and
     # let the deterministic RED→GREEN gate decide. Both are the runner's bounded "expected"
     # exits — the runner returns ``max_turns (N) reached`` for the ACP turn cap and
-    # ``timeout after Ns`` for its wall clock — so they are treated identically. A turn
-    # the backend ended unfinished (its own prompt timeout, a stale_recover, a stream that
-    # ended first) is cut off the same way, so it is harvested too. Only a
+    # ``timeout after Ns`` for its wall clock — so they are treated identically. Only a
     # genuine failure (provider died, agent binary missing, explicit stop) means there's
     # nothing trustworthy to harvest — bail so we don't gate a half-written tree.
     err = (res.error or "").lower()
     is_bounded_exit = (
-        "timeout after" in err or "max_turns" in err or err.startswith(_UNFINISHED_TURN_ERROR)
+        "timeout after" in err or "max_turns" in err
     )
     if not res.ok and not is_bounded_exit:
         return False
@@ -396,12 +388,12 @@ def author_perf_fix(
         timeout_s=600,
     )
     # Same harvest rule as the bug track: the WORKTREE, not the agent's prose, is the
-    # source of truth, and a bounded exit (timeout / max_turns / a turn the backend ended
-    # unfinished) is an EXPECTED outcome whose finished work is already on disk. Only a
-    # genuine runner failure means there is nothing trustworthy to measure.
+    # source of truth, and a bounded exit (timeout / max_turns) is an EXPECTED outcome whose
+    # finished work is already on disk. Only a genuine runner failure means there is nothing
+    # trustworthy to measure.
     err = (res.error or "").lower()
     is_bounded_exit = (
-        "timeout after" in err or "max_turns" in err or err.startswith(_UNFINISHED_TURN_ERROR)
+        "timeout after" in err or "max_turns" in err
     )
     if not res.ok and not is_bounded_exit:
         return False
