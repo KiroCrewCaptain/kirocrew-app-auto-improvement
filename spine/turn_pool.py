@@ -179,7 +179,9 @@ class PoolTurnRunner:
                 return future.result(timeout=min(_POLL_SECS, remaining))
             except concurrent.futures.TimeoutError:
                 if future.done():
-                    raise  # the task's own timeout, not the poll's
+                    # The task finished between the poll's timeout and this check, or the
+                    # timeout was the task's own: its result, or its own exception, either way.
+                    return future.result()
                 continue
 
     def run(

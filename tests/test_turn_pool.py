@@ -9,12 +9,13 @@ What is pinned:
   each refusal reaches the person as its own explicit "not supported yet" message;
 * :class:`PoolTurnRunner` runs one unattended pooled task on the gateway's loop in the
   clone it is given, and turns a refusal, a step cap, a stop and a missing pool into a
-  result, never a raise.
+  result, never a raise; a task that finishes just as a poll times out returns its reply.
 """
 
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import inspect
 import json
 import threading
@@ -269,6 +270,66 @@ def test_a_stop_cancels_the_task_and_reads_as_stopped(
     result = _runner(gateway_loop, stop_check=started.is_set).run("x", cwd=str(tmp_path))
     assert result.ok is False and result.error == "stopped by request"
     assert cancelled.wait(timeout=30), "the pooled task was left running"
+
+
+class _FinishesInTheGap:
+    """A task's future that finishes in the gap after one poll's wait gave up: the poll
+    raises ``TimeoutError``, and by the time it is checked the future is done. No clock."""
+
+    def __init__(self, value: Any = None, error: BaseException | None = None) -> None:
+        self.value = value
+        self.error = error
+        self.finished = False
+        self.polls = 0
+
+    def result(self, timeout: float | None = None) -> Any:
+        if not self.finished:
+            self.polls += 1
+            self.finished = True  # the task completes right after this poll timed out
+            raise concurrent.futures.TimeoutError()
+        if self.error is not None:
+            raise self.error
+        return self.value
+
+    def done(self) -> bool:
+        return self.finished
+
+    def cancel(self) -> bool:
+        raise AssertionError("a finished task was cancelled")
+
+
+def _finishing(monkeypatch: pytest.MonkeyPatch, future: _FinishesInTheGap) -> None:
+    async def never_called(kwargs: dict) -> Any:
+        raise AssertionError("the pool ran outside the scripted future")
+
+    _use(monkeypatch, _Turns(never_called))
+
+    def submit(coro: Any, loop: Any) -> _FinishesInTheGap:
+        coro.close()  # the scripted future stands in for the task on the gateway's loop
+        return future
+
+    monkeypatch.setattr(turn_pool.asyncio, "run_coroutine_threadsafe", submit)
+
+
+def test_a_task_that_finishes_as_a_poll_times_out_returns_its_reply(
+    gateway_loop: asyncio.AbstractEventLoop, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from kiro_crew.apps.agent_turn_pool import PooledTurn
+
+    future = _FinishesInTheGap(PooledTurn(reply="the reply", turns=1))
+    _finishing(monkeypatch, future)
+    result = _runner(gateway_loop).run("x", cwd=str(tmp_path))
+    assert future.polls == 1, "the race this pins was not reached"
+    assert result.ok is True and result.text == "the reply" and result.error == ""
+
+
+def test_the_tasks_own_timeout_still_reads_as_a_timeout(
+    gateway_loop: asyncio.AbstractEventLoop, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    future = _FinishesInTheGap(error=asyncio.TimeoutError())
+    _finishing(monkeypatch, future)
+    result = _runner(gateway_loop).run("x", cwd=str(tmp_path), timeout_s=5.0)
+    assert result.ok is False and result.error == "timeout after 5.0s"
 
 
 def test_without_the_pool_nothing_runs(
