@@ -122,6 +122,16 @@ class TestBrowserServedFeedsFailClosed:
         assert R._redact_activity({"d": "propose: 3 candidates"}) == {"d": "propose: 3 candidates"}
 
 
+def _hidden(roots: list[str], path: Path) -> bool:
+    """Whether *path* is one of *roots* or lies in one, every spelling resolved."""
+    real = os.path.normcase(os.path.realpath(path))
+    for root in roots:
+        spelled = os.path.normcase(os.path.realpath(root))
+        if os.path.commonpath([real, spelled]) == spelled:
+            return True
+    return False
+
+
 class TestAgentTestsCannotWriteKiroCrewConfig:
     """`mode="strict"` hides credential READS; it does not make the filesystem read-only.
 
@@ -239,22 +249,53 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
         assert beside, "no write-protected folder to compare against"
         roots = [*data_home_mask.data_home_roots()[0], *beside]
 
-        def _hidden(path: Path) -> bool:
-            real = os.path.normcase(os.path.realpath(path))
-            for root in roots:
-                spelled = os.path.normcase(os.path.realpath(root))
-                if os.path.commonpath([real, spelled]) == spelled:
-                    return True
-            return False
-
         uncovered = [
             rel
             for rel in rows
-            if not (_hidden((tmp_path / rel).parent) or _hidden(tmp_path / rel))
+            if not (_hidden(roots, (tmp_path / rel).parent) or _hidden(roots, tmp_path / rel))
         ]
         assert not uncovered, uncovered
         touching = [path for path in beside if spawn._ceiling_overlap(path) is not None]
         assert not touching, f"the SDK refuses to hide these: {touching}"
+
+    @pytest.mark.skipif(os.name == "nt", reason="no mask reaches a child on Windows: none is made")
+    def test_the_gate_hides_every_path_whose_folder_was_missing(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """Behavioural: with nothing but ``~/.kiro`` there, the gate makes the folder each
+        write-protected path under it needs (`make_write_protected_folders`), so the child
+        cannot make one with a hook or an agent spec inside. A file directly in ``~/.kiro``
+        is the one shape no folder mask hides, and no write-protected row is one."""
+        from kiro_crew.agent_sdk.native_allow_stores import home_leaves
+        from kiro_crew.apps.backend_sdk import data_home_mask
+        from kiro_crew.config.paths import config_dir
+        from kiro_crew.security import write_protected_home_paths
+        from kiro_crew.security.paths_lists import _KIRO_PERMISSION_RULE_LEAVES
+
+        from auto_improvement.spine import push_policy as P
+
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+        (tmp_path / ".kiro").mkdir()
+        rows = [
+            rel
+            for rel in write_protected_home_paths()
+            if rel not in set(home_leaves()) | set(_KIRO_PERMISSION_RULE_LEAVES)
+            and Path(rel).parts[0] == ".kiro"
+        ]
+        assert rows, "no write-protected path under ~/.kiro to compare against"
+        direct_files = [rel for rel in rows if len(Path(rel).parts) == 2 and Path(rel).suffix]
+        assert not direct_files, f"a folder mask cannot hide these: {direct_files}"
+
+        made = P.make_write_protected_folders(config_dir())
+        assert made, "nothing was missing"
+        beside = P.write_protected_targets_beside(config_dir())
+        roots = [*data_home_mask.data_home_roots()[0], *beside]
+        uncovered = [
+            rel
+            for rel in rows
+            if not (_hidden(roots, (tmp_path / rel).parent) or _hidden(roots, tmp_path / rel))
+        ]
+        assert not uncovered, uncovered
 
     def test_a_broken_helper_still_runs_the_suite(self, monkeypatch) -> None:
         """Fail-soft: masking is defense-in-depth. Refusing to run any test would be worse."""

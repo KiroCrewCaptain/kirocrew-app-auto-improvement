@@ -325,6 +325,30 @@ def _earlier_clones_already_retired(_isolated_kirocrew_home: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _no_folder_made_in_the_machines_home(
+    tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate makes kiro-cli's missing write-protected folders in ``~/.kiro`` before each
+    spawn (``push_policy.make_write_protected_folders``). A test does that only in a home
+    directory of its own under ``tmp_path``, never in the home of the machine running it.
+    """
+    from auto_improvement.profiles.github_repo import profile
+    from auto_improvement.spine import push_policy
+
+    make = push_policy.make_write_protected_folders
+    root = os.path.realpath(tmp_path)
+
+    def in_the_tests_home_only(data_home: object) -> tuple[str, ...]:
+        try:
+            own = os.path.commonpath([os.path.realpath(Path.home()), root]) == root
+        except ValueError:  # another drive
+            own = False
+        return make(data_home) if own else ()  # type: ignore[arg-type]
+
+    _floor_monkeypatch.setattr(profile, "make_write_protected_folders", in_the_tests_home_only)
+
+
+@pytest.fixture(autouse=True)
 def bound_ctx(
     tmp_path: Path, _isolated_kirocrew_home: Path, _floor_monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[object]:

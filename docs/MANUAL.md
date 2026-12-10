@@ -321,7 +321,10 @@ credential environment variables hidden, and the whole Kiro Crew data home hidde
 two things: the clone or worktree they run in, and the four governance files
 (`security_policy.json`, `profiles/`, `admission_policy.json`, `computer_use.json`), which
 they can read but never write. The folders kiro-cli keeps beside the data home in
-`~/.kiro` stay hidden too. Where no sandbox can hide the data home the tests do not run,
+`~/.kiro` stay hidden too. Before the tests start, the app creates each write-protected
+folder there that is missing (`agents`, `hooks`, `mates`, `settings`, and `crew` when your
+data home is elsewhere), empty and owner-only, so the tests cannot create one with a hook
+or an agent definition inside. It never creates one through a link or over a file. Where no sandbox can hide the data home the tests do not run,
 except on Windows, where they run unmasked as before.
 
 The checker runs in a `strict` sandbox from its
