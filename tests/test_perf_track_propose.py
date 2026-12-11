@@ -26,10 +26,13 @@ from auto_improvement.spine.contracts import (
     Candidate,
 )
 from auto_improvement.spine.turn_pool import AgentResult
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 
 def _git(*args: str, cwd: Path) -> None:
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+    subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, timeout=FALLBACK_TIMEOUT_SECS
+    )
 
 
 @pytest.fixture()

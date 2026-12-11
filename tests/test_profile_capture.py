@@ -24,10 +24,13 @@ from auto_improvement.backend import store
 from auto_improvement.profiles.github_repo.profile import (
     build_profile,
 )
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 
 def _git(*args: str, cwd: Path) -> None:
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+    subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, timeout=FALLBACK_TIMEOUT_SECS
+    )
 
 
 @pytest.fixture()

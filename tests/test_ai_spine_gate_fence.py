@@ -35,6 +35,7 @@ from auto_improvement.spine.contracts import (
 )
 from auto_improvement.spine.gate import Gate, self_clone_src
 from kiro_crew.subprocess_utf8 import UTF8_TEXT
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 _SRC_BASE = "def f():\n    return 1  # bug\n"
 _SRC_FIX = "def f():\n    return 2\n"
@@ -57,7 +58,12 @@ def _isolated_git(tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPatch) -> Non
 
 def _git(cwd: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", *args], cwd=str(cwd), check=True, capture_output=True, **UTF8_TEXT
+        ["git", *args],
+        cwd=str(cwd),
+        check=True,
+        capture_output=True,
+        **UTF8_TEXT,
+        timeout=FALLBACK_TIMEOUT_SECS,
     ).stdout.strip()
 
 
