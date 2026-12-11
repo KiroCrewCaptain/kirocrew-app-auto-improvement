@@ -311,7 +311,7 @@ none is left: the member session runtime the crew runner borrowed went with it.
 | `kiro_crew.security` | `write_protected_home_paths` | `spine/push_policy.py:301` | `write_protected_home_paths`, the write-protected rows the measurement and admission-check children mask | no measurement | part of a sensitive-path predicate on the context |
 | `kiro_crew.security.paths_lists` | `_KIRO_PERMISSION_RULE_LEAVES` | `spine/push_policy.py:304` | the kiro-cli permission-rule leaves on the write tier, which the write-protected mask of the tests and the checker leaves out | nothing is left out: a gateway without the list has none of them on its write tier | part of a sensitive-path predicate on the context |
 | `kiro_crew.sel` | `sel` | `backend/mcp_server.py:27` | `sel()`: the Security Event Log rows the stdio MCP server writes for its tool calls (the owner-route allows go through `ctx.audit`, below; the pooled turns' rows are the gateway's own) | the audit write fails, and a tool call it cannot record is refused | `ctx.audit` covers in-gateway rows; the stdio server needs the same sink |
-| `kiro_crew.validation` | `validate_mcp_tool_arguments` | `backend/mcp_server.py:312` | `validate_mcp_tool_arguments` for the stdio server's tool calls | the call is refused | none needed: pure |
+| `kiro_crew.validation` | `validate_mcp_tool_arguments` | `backend/mcp_server.py:318` | `validate_mcp_tool_arguments` for the stdio server's tool calls | the call is refused before its tool runs: `INVALID_PARAMS` and a `denied` row | none needed: pure |
 
 The audit row deserves a note. `ctx.audit` is an App Kit level-0 seam. The row a route
 writes when the owner gate allows an action, and the row
