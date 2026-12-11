@@ -44,6 +44,7 @@ import subprocess
 from pathlib import Path
 
 from ..backend import _host
+from ..backend.redaction import redact
 from ..spine.git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
 
 redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
@@ -104,10 +105,6 @@ def _redact_prose(text: str) -> str:
     The caller degrades to the durable queue, so a verified fix is never lost - it waits
     on disk for a human instead of being published unscanned.
     """
-    try:
-        redact = _host.require("security", "redact")
-    except Exception as exc:  # noqa: BLE001 - the scanner itself is unavailable
-        raise ProseRedactionUnavailable(f"redaction tooling unavailable: {exc}") from exc
     try:
         return redact(text or "")
     except Exception as exc:  # noqa: BLE001 - a scan that cannot run is not a clean scan

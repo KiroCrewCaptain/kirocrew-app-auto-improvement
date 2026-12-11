@@ -71,8 +71,6 @@ from .preflight import PreflightResult
 from .proposer import Proposer
 from .push_policy import normalize_branch  # noqa: F401
 
-redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
-redact_via_context = _host.need("platform.context", "redact_via_context")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 

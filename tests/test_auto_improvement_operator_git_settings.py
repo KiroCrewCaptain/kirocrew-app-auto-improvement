@@ -179,7 +179,7 @@ def test_a_candidate_with_trailing_whitespace_applies_byte_for_byte(
 
     if site == "queued":
         monkeypatch.setattr(commit_mod, "resolve_origin_url", lambda _config: "")
-        monkeypatch.setattr(commit_mod, "redact_via_context", lambda text: text)
+        monkeypatch.setattr(commit_mod, "redact", lambda text: text)
         out = commit_mod.materialize_queued_diff(
             clone=clone, branch="work", config={}, diff_text=patch
         )

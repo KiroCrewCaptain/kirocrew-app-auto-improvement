@@ -26,6 +26,7 @@ import subprocess
 from typing import TYPE_CHECKING
 
 
+from ..backend.redaction import redact
 from . import ledger as L
 from .driver_git import (
     _GIT_SAFE_CONFIG,
@@ -40,7 +41,6 @@ from .git_safety import DIFF_PAYLOAD_ARGS, hook_off_args, require_pinned
 
 reap_stale_tmp_packs = _host.need_sdk("reap_stale_tmp_packs")
 redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
-redact_via_context = _host.need("platform.context", "redact_via_context")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 if TYPE_CHECKING:
@@ -1031,8 +1031,8 @@ def _direct_push(self: Driver, *, fp: str, kind: str, target: str, sha: str) -> 
         # Redact BEFORE the bound (here and at every stderr slice below): git
         # echoes the authenticated remote URL on an auth failure, and slicing
         # first can cut the credential into a fragment no later pass matches.
-        # Log lines use the companion-aware log redactor; the persisted ledger
-        # note keeps the baseline redact-then-bound helper.
+        # Log lines use the host's log redactor; the persisted ledger note goes
+        # through the backend SDK's outbound pass, redacted then bounded.
         self.log.error(
             "direct-push FAILED for %s: %s",
             target,
@@ -1044,7 +1044,7 @@ def _direct_push(self: Driver, *, fp: str, kind: str, target: str, sha: str) -> 
                 kind=kind,
                 target=target,
                 status=L.STATUS_ERROR,
-                note=f"direct-push failed: {redact_via_context(push.stderr or '')[:150]}",
+                note=f"direct-push failed: {redact(push.stderr or '')[:150]}",
             )
         )
         return False

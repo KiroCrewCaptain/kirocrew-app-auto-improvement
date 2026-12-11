@@ -39,8 +39,7 @@ from . import (
     sse,
     store,
 )
-
-redact = _host.need("security", "redact")
+from .redaction import redact
 
 logger = logging.getLogger(__name__)
 
@@ -1425,8 +1424,8 @@ async def _handle_commit(request: web.Request) -> web.StreamResponse:
         )
         return web.json_response(result, status=200)
     # Redacted, like every sibling error response here. `commit.py` builds its `error`
-    # from git stderr — which quotes the ref, the path, and anything a repository's own
-    # hook printed — scrubbed at the source with `redact_via_context` so its bound can
+    # from git stderr (which quotes the ref, the path, and anything a repository's own
+    # hook printed), scrubbed at the source with `redaction.redact` so its bound can
     # never cut a credential mid-match. Latent while nothing rendered it; D-97 started
     # showing it at the finding row, which made it a live egress path to the browser, so
     # this pass stays as the output-boundary backstop.

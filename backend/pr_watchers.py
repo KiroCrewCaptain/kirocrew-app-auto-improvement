@@ -78,8 +78,8 @@ from ..spine.git_safety import (
 )
 from . import pr_checks, store
 from .pr_watcher_steps import WATCHER_LABEL, WATCHER_TOOLS, PassPrep, WatcherSteps, one_line
+from .redaction import redact
 
-redact_via_context = _host.need("platform.context", "redact_via_context")
 rmtree_force = _host.need_sdk("rmtree_force")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
@@ -396,10 +396,7 @@ def setup_isolated_clone(
         if proc.returncode != 0:
             # Redact BEFORE the bound: a slice can cut a credential in the URL git
             # echoes mid-match, leaving a fragment no downstream pass recognises.
-            return "", (
-                f"git clone --local failed: "
-                f"{redact_via_context((proc.stderr or '').strip())[:200]}"
-            )
+            return "", f"git clone --local failed: {redact((proc.stderr or '').strip())[:200]}"
         if branch:
             checkout = _git("-C", dest, "checkout", branch, timeout=60)
             if checkout.returncode != 0:
@@ -413,7 +410,7 @@ def setup_isolated_clone(
                 rmtree_force(dest)
                 return "", (
                     f"could not check out the pull request head {branch!r}: "
-                    f"{redact_via_context((checkout.stderr or '').strip())[:160]}"
+                    f"{redact((checkout.stderr or '').strip())[:160]}"
                 )
         _fetch_base_ref(dest, base_ref)
         neutralize_origin(dest)
@@ -1734,7 +1731,7 @@ def publish_if_authorized(pr: str, status: dict[str, Any]) -> tuple[bool, str]:
         verb = "gh pr ready"
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:] or [""]
-        return False, f"{verb} failed: {redact_via_context(tail[0])[:160]}"
+        return False, f"{verb} failed: {redact(tail[0])[:160]}"
     logger.info("watchers: marked %s ready for review (%s)", pr, reason)
     return True, reason
 
@@ -1880,8 +1877,6 @@ def _redact(text: str) -> str:
     unscanned text.
     """
     try:
-        redact = _host.require("security", "redact")
-
         return redact(text)
     except Exception:  # noqa: BLE001 - cannot scan → do not serve unscanned text
         return "[withheld: redaction unavailable]"

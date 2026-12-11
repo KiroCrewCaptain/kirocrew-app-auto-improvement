@@ -337,9 +337,11 @@ def test_redact_commit_message_scrubs_and_returns_a_string(tmp_path):
 
 
 def test_redact_commit_message_fails_closed_to_a_fixed_subject(monkeypatch):
-    import kiro_crew.security as sec
+    from auto_improvement.backend import redaction
 
-    monkeypatch.setattr(sec, "redact", lambda text: (_ for _ in ()).throw(RuntimeError("no")))
+    monkeypatch.setattr(
+        redaction, "scrub_outbound", lambda text: (_ for _ in ()).throw(RuntimeError("no"))
+    )
     assert drv.Driver._redact_commit_message("anything") == (
         "auto-improvement: apply verified change"
     )

@@ -645,7 +645,7 @@ class TestServedEvidenceIsRedacted:
         def _boom(_text):
             raise RuntimeError("scanner unavailable")
 
-        # Patch the name ROUTES holds, not `kiro_crew.security.redact`: the import is at
+        # Patch the name ROUTES holds, not `redaction.redact`: the import is at
         # module scope (per `top-level-imports`), so routes binds the function object at
         # import time and patching the source module would not affect it. This is exactly
         # the mock-target hazard the rule's own rationale mentions.

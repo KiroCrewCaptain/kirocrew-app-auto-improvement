@@ -25,6 +25,7 @@ import subprocess
 from typing import TYPE_CHECKING
 
 
+from ..backend.redaction import redact
 from . import pr_description as D
 from .contracts import Proposal
 from .driver_git import _full_head_id, _git
@@ -123,13 +124,11 @@ def _redact_commit_message(msg: str) -> str:
     signature/description), which is untrusted (CLAUDE.md) — and metadata-leak
     guidance is explicit that git commit messages "stay forever in
     the repository", so a leaked secret there is unwipeable. Applies to BOTH the CR-path
-    local commit and the F10 direct-push commit. Best-effort: if the redaction helpers
-    are unavailable, the message passes through (the commit still happens)."""
+    local commit and the F10 direct-push commit. If the pass cannot run, the message
+    becomes a fixed subject (the commit still happens)."""
     try:
-        # Kiro Crew's core redactor: one call, string return, both the
-        # credential and exfiltration-URL passes.
-        redact = _host.require("security", "redact")
-
+        # The backend SDK's outbound pass: one call, string return, the credential
+        # pass, the host's active policy and the suspicious-link pass.
         msg = redact(msg)
     except Exception:  # noqa: BLE001 — a commit message is permanent, pushed git history
         # FAIL CLOSED (same as backend/commit.py): a message that cannot be scanned must

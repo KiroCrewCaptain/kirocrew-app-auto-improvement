@@ -29,8 +29,8 @@ _GLPAT = "glpat-" + synth(20, seed=7)
 
 
 def _broken_scanner(_text: str) -> str:
-    """A redactor whose backend is unavailable. A typed function, not a throwing lambda:
-    `security.redact` is annotated `Callable[[str], str]` and mypy rejects the lambda."""
+    """An outbound pass whose backend is unavailable. A typed function, not a throwing
+    lambda, so it reads as the callable it replaces."""
     raise RuntimeError("scanner down")
 
 
@@ -472,14 +472,14 @@ class TestPushedContentIsScanned:
         prose is a separate artifact, it is the part the agent wrote most freely, and a
         published PR description cannot be un-published. Every other egress path in this
         app fails closed."""
-        import kiro_crew.security as security_mod
+        from auto_improvement.backend import redaction
         from auto_improvement.profiles.github_repo.pr_recipe import (
             ProseRedactionUnavailable,
             _redact_prose,
         )
 
         secret = f"aws_access_key_id={_GLPAT}"
-        monkeypatch.setattr(security_mod, "redact", _broken_scanner)
+        monkeypatch.setattr(redaction, "scrub_outbound", _broken_scanner)
         with pytest.raises(ProseRedactionUnavailable):
             _redact_prose(secret)
 
@@ -489,7 +489,7 @@ class TestPushedContentIsScanned:
         """The whole point of failing closed: the verified fix is not LOST, it just is not
         published. The queue copy is still written (it never leaves the host, and a human
         needs to see what the agent actually wrote) and `gh` is never reached."""
-        import kiro_crew.security as security_mod
+        from auto_improvement.backend import redaction
         from auto_improvement.profiles.github_repo import pr_recipe as PR
 
         recipe = _recipe(tmp_path)
@@ -501,7 +501,7 @@ class TestPushedContentIsScanned:
         # that it was NOT reached is only meaningful with this in place.
         monkeypatch.setattr(PR.shutil, "which", lambda _b: "/usr/bin/gh")
 
-        monkeypatch.setattr(security_mod, "redact", _broken_scanner)
+        monkeypatch.setattr(redaction, "scrub_outbound", _broken_scanner)
         out = recipe.draft(
             fingerprint="fp-unscannable",
             summary="fix: 保存候選 🚀",
@@ -569,7 +569,8 @@ class TestEveryPushPathScansContent:
             if renders_diff:
                 assert "--no-ext-diff" in src, f"{rel} permits external diff execution"
             # No path may re-import the raw scanners and hand-roll the decision.
-            assert "redact_credentials" not in src, f"{rel} should delegate, not re-implement"
+            for scanner in ("redact_credentials", "credential_findings", "credentials_removed"):
+                assert scanner not in src, f"{rel} should delegate, not re-implement"
 
         # The driver reads objects directly, so its scan method must not fall back to
         # scanning a rendered diff, whose binary-file summary hides a credential the object
@@ -723,18 +724,30 @@ class TestEveryPushPathScansContent:
         assert _GLPAT in scanned, "the scanned range is empty — the gate is blind"
         assert scan_content_for_secrets(scanned)[0] is False, "the credential was not refused"
 
-    def test_scanner_fails_closed_without_the_security_module(self, monkeypatch) -> None:
+    def test_scanner_fails_closed_without_the_outbound_pass(self, monkeypatch) -> None:
         """An unscannable push is indistinguishable from an unscanned one."""
-        import sys
-
+        from auto_improvement.backend import _host
         from auto_improvement.spine.push_policy import (
             scan_content_for_secrets,
         )
 
-        # The gateway without its security module, as the host shim resolves it.
-        monkeypatch.setitem(sys.modules, "kiro_crew.security", None)
+        # A gateway whose backend SDK does not provide the pass, as the resolver reads it.
+        monkeypatch.setattr(_host, "sdk", lambda _name: None)
         ok, code = scan_content_for_secrets("anything")
         assert ok is False and code == "no_scanner"
+        # Empty content does not turn a missing scanner into a clean scan.
+        assert scan_content_for_secrets("") == (False, "no_scanner")
+
+    def test_scanner_fails_closed_when_the_pass_raises(self, monkeypatch) -> None:
+        """A pass that is present but cannot run (a host policy that could not be
+        composed) refuses the push too."""
+        from auto_improvement.backend import redaction
+        from auto_improvement.spine.push_policy import (
+            scan_content_for_secrets,
+        )
+
+        monkeypatch.setattr(redaction, "scrub_outbound", _broken_scanner)
+        assert scan_content_for_secrets("anything") == (False, "no_scanner")
 
 
 class TestScanNotesCarryNoScannedContent:
@@ -781,23 +794,20 @@ class TestScanNotesCarryNoScannedContent:
                 assert marker[i : i + size] not in note
 
     def test_scanner_import_failure_note_is_a_literal(self, monkeypatch) -> None:
-        """The ImportError text is dropped, not interpolated: it can carry a path."""
-        import sys
-
-        from auto_improvement.backend import _host
+        """The resolver's error text is dropped, not interpolated: it can carry a path."""
+        from auto_improvement.backend import _host, redaction
         from auto_improvement.spine.push_policy import (
             SCAN_NO_SCANNER,
             describe_scan,
             scan_content_for_secrets,
         )
 
-        def _no_security(module, name):
+        def _no_security(text):
             raise _host.HostCapabilityMissing(
                 "/home/someone/secret/path/kiro_crew/security.py missing"
             )
 
-        monkeypatch.setitem(sys.modules, "kiro_crew.security", None)
-        monkeypatch.setattr(_host, "require", _no_security)
+        monkeypatch.setattr(redaction, "scrub_outbound", _no_security)
         ok, code = scan_content_for_secrets("anything")
         assert ok is False
         assert code == SCAN_NO_SCANNER

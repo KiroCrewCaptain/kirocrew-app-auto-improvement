@@ -29,6 +29,7 @@ import subprocess
 from pathlib import Path
 
 
+from ..backend.redaction import redact
 from . import ledger as L
 from .contracts import TRACK_BUG, Candidate, Proposal, TargetProfile
 from .git_safety import (
@@ -40,7 +41,6 @@ from .git_safety import (
     require_pinned,
 )
 
-redact_via_context = _host.need("platform.context", "redact_via_context")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 
@@ -196,7 +196,7 @@ class Proposer:
         if staged.returncode != 0:
             raise DiffCaptureError(
                 f"git add -A failed (rc={staged.returncode}): "
-                f"{redact_via_context((staged.stderr or '').strip())[:200]}"
+                f"{redact((staged.stderr or '').strip())[:200]}"
             )
         # EXCLUDE stray build/dependency artifacts the agent's tooling may drop in the
         # worktree (e.g. ``uv.lock`` from a ``uv`` invocation, ``.venv``, caches). They are
@@ -251,7 +251,7 @@ class Proposer:
             stderr = diffed.stderr.decode("utf-8", errors="replace")
             raise DiffCaptureError(
                 f"git diff failed (rc={diffed.returncode}) for base {base_sha!r}: "
-                f"{redact_via_context(stderr.strip())[:200]}"
+                f"{redact(stderr.strip())[:200]}"
             )
         # surrogateescape round-trips a non-UTF-8 byte exactly (the JSON ledger's default
         # ensure_ascii escapes the surrogates losslessly): no UnicodeDecodeError aborting

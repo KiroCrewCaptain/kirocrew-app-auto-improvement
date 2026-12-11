@@ -83,13 +83,13 @@ class TestBrowserServedFeedsFailClosed:
     """
 
     def test_the_activity_feed_withholds_unscannable_text(self, monkeypatch) -> None:
-        import kiro_crew.security as security_mod
+        from auto_improvement.backend import redaction
         from auto_improvement.backend import runner as R
 
         def _boom(_t):
             raise RuntimeError("scanner down")
 
-        monkeypatch.setattr(security_mod, "redact", _boom)
+        monkeypatch.setattr(redaction, "scrub_outbound", _boom)
         secret = "aws_secret_" "access_key=wJalrXUtnFEMI0K7EXAMPLE"
         out = R._redact_activity(
             {"t": 1.5, "agent": {"kind": "tool", "detail": secret}, "ok": True}
@@ -101,13 +101,12 @@ class TestBrowserServedFeedsFailClosed:
         assert "withheld" in out["agent"]["detail"]
 
     def test_the_watcher_log_withholds_unscannable_text(self, monkeypatch) -> None:
-        import kiro_crew.security as security_mod
-        from auto_improvement.backend import pr_watchers
+        from auto_improvement.backend import pr_watchers, redaction
 
         def _boom(_t):
             raise RuntimeError("scanner down")
 
-        monkeypatch.setattr(security_mod, "redact", _boom)
+        monkeypatch.setattr(redaction, "scrub_outbound", _boom)
         out = pr_watchers._redact("aws_secret_" "access_key=wJalrXUtnFEMI0K7EXAMPLE")
         assert "wJalrXUtnFEMI0K7EXAMPLE" not in out
         assert "withheld" in out
@@ -713,7 +712,7 @@ class TestCommitMessageRedactionFailsClosed:
             raise RuntimeError("scanner down")
 
         # Patch the name in the CONSUMING module: `redact` is imported at module scope
-        # there, so it is bound at import time and patching `kiro_crew.security` would
+        # there, so it is bound at import time and replacing `redaction.redact` would
         # leave the already-bound reference — and the real redactor — in place, silently
         # not exercising the broken-redactor path this test exists for.
         monkeypatch.setattr(commit_mod, "redact", _boom)
@@ -724,13 +723,13 @@ class TestCommitMessageRedactionFailsClosed:
         assert subject == "auto-improvement: apply verified change deadbeefcafe"
 
     def test_driver_commit_message_falls_back_on_a_broken_redactor(self, monkeypatch) -> None:
-        import kiro_crew.security as security_mod
+        from auto_improvement.backend import redaction
         from auto_improvement.spine.driver import Driver
 
         def _boom(_t):
             raise RuntimeError("scanner down")
 
-        monkeypatch.setattr(security_mod, "redact", _boom)
+        monkeypatch.setattr(redaction, "scrub_outbound", _boom)
         out = Driver._redact_commit_message("leak aws_secret_" f"access_key={_GLPAT}")
         assert _GLPAT not in out
         assert out == "auto-improvement: apply verified change"
@@ -1033,7 +1032,7 @@ class TestCommitErrorsReachTheBrowserRedacted:
     """The commit route returned `str(result.get("error"))` verbatim, and `commit.py` built
     that value from a raw fixed-bound slice of git stderr — which quotes the ref, the
     path, and whatever a repository's own hooks printed. (`commit.py` now scrubs its
-    stderr at the source with `redact_via_context`; this route-level pass stays as the
+    stderr at the source with `redaction.redact`; this route-level pass stays as the
     output-boundary backstop.)
 
     This was latent while nothing rendered it. D-97 (surfacing a refused commit at the finding

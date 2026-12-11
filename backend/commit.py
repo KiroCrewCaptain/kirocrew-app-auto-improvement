@@ -40,10 +40,9 @@ from .clone_setup import (
     configured_base,
     resolve_origin_url,
 )
+from .redaction import redact
 
 reap_stale_tmp_packs = _host.need_sdk("reap_stale_tmp_packs")
-redact_via_context = _host.need("platform.context", "redact_via_context")
-redact = _host.need("security", "redact")
 
 logger = logging.getLogger(__name__)
 
@@ -155,9 +154,7 @@ def materialize_queued_diff(
                 # userinfo and all — on an auth failure, and a slice can cut the
                 # credential mid-match into a fragment the downstream serving route's
                 # redaction pass does not recognise.
-                "error": (
-                    f"could not fetch {branch}: " f"{redact_via_context(fetch.stderr or '')[:160]}"
-                ),
+                "error": f"could not fetch {branch}: {redact(fetch.stderr or '')[:160]}",
             }
     else:
         # No configured url: the push cannot succeed either, so this degrades to
@@ -177,10 +174,7 @@ def materialize_queued_diff(
     if checkout.returncode != 0:
         return {
             "ok": False,
-            "error": (
-                f"could not check out {branch}: "
-                f"{redact_via_context(checkout.stderr or '')[:160]}"
-            ),
+            "error": f"could not check out {branch}: {redact(checkout.stderr or '')[:160]}",
         }
 
     # Host-side, in the clone the agent edits: `apply` reads the index (spawning
@@ -214,7 +208,7 @@ def materialize_queued_diff(
         stderr = (apply_proc.stderr or b"").decode("utf-8", errors="replace")
         return {
             "ok": False,
-            "error": f"the queued diff did not apply: {redact_via_context(stderr)[:160]}",
+            "error": f"the queued diff did not apply: {redact(stderr)[:160]}",
         }
     return {"ok": True, "base": base_ref_local}
 
@@ -238,10 +232,7 @@ def commit_staged_for_draft(*, clone: Path, body_path: Path, fp: str) -> dict[st
     if commit.returncode != 0:
         return {
             "ok": False,
-            "error": (
-                f"could not commit the staged diff: "
-                f"{redact_via_context(commit.stderr or '')[:160]}"
-            ),
+            "error": f"could not commit the staged diff: {redact(commit.stderr or '')[:160]}",
         }
     return {"ok": True, "sha": (_git(clone, "rev-parse", "HEAD").stdout or "").strip()}
 
@@ -337,7 +328,7 @@ def _commit_finding_locked(fp: str) -> dict[str, object]:
         _git(clone, "reset", "--hard", base_ref_local)
         return {
             "ok": False,
-            "error": f"commit failed: {redact_via_context(commit.stderr or '')[:160]}",
+            "error": f"commit failed: {redact(commit.stderr or '')[:160]}",
         }
     sha = (_git(clone, "rev-parse", "HEAD").stdout or "").strip()
 
@@ -401,7 +392,7 @@ def _commit_finding_locked(fp: str) -> dict[str, object]:
         _git(clone, "reset", "--hard", base_ref_local)
         return {
             "ok": False,
-            "error": f"push failed: {redact_via_context(push.stderr or '')[:200]}",
+            "error": f"push failed: {redact(push.stderr or '')[:200]}",
         }
 
     return {"ok": True, "fp": fp, "branch": branch, "sha": sha}
