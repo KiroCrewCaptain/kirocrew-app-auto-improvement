@@ -99,7 +99,7 @@ def normalize_branch(branch: str) -> str:
     # enough: ``refs/heads/main`` and ``origin/refs/heads/main`` are the same ref as ``main``
     # and git accepts all three, but each needs a different strip order, so a single pass
     # lets ``origin/refs/heads/main`` through — measured. Reachable because ``branch`` is
-    # writable through ``PUT /config`` with no shape check on write.
+    # writable through ``PUT /settings`` with no shape check on write.
     #
     # The same evasion class as in the shell denylist: a normalization that runs once can
     # always be re-nested.

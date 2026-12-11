@@ -45,7 +45,7 @@ function respond(url: string, init?: RequestInit) {
   }
   if (url.includes('/findings')) return json({ findings: FINDINGS })
   if (url.includes('/ruler')) return json({ status: 'calibrated', primary: { label: 'p95 latency' } })
-  if (url.includes('/config')) {
+  if (url.includes('/settings')) {
     return json({ target_display: 'zzq/fabric', target_url: 'https://github.com/zzq/fabric', branch: 'origin/main' })
   }
   return json({})
@@ -79,7 +79,7 @@ describe('Discuss buttons report a chat that could not be started', () => {
   it('shows the reason when the ruler discussion cannot create its slot', async () => {
     chat.createSlot.mockRejectedValue(new Error('chat is unavailable right now'))
     mountPage()
-    // The folder name comes from /config and the button from /ruler: wait for both.
+    // The folder name comes from /settings and the button from /ruler: wait for both.
     await screen.findByText('zzq/fabric')
     await screen.findByText(/p95 latency/)
     fireEvent.click(screen.getByRole('button', { name: 'Discuss the ruler' }))
@@ -99,7 +99,7 @@ describe('Discuss buttons report a chat that could not be started', () => {
   it('shows the reason under the finding whose discussion cannot create its slot', async () => {
     chat.createSlot.mockRejectedValue(new Error('slot create refused'))
     mountPage()
-    // The folder name comes from /config: wait for it before pressing.
+    // The folder name comes from /settings: wait for it before pressing.
     await screen.findByText('zzq/fabric')
     const buttons = await screen.findAllByRole('button', { name: 'Discuss this finding' })
     expect(buttons).toHaveLength(FINDINGS.length)
@@ -136,10 +136,10 @@ describe('Discuss buttons report a chat that could not be started', () => {
     let releaseConfig: () => void = () => {}
     const configHeld = new Promise<void>((resolve) => { releaseConfig = resolve })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).includes('/config')) await configHeld
+      if (String(input).includes('/settings')) await configHeld
       return respond(String(input), init)
     }))
-    // Before /config answers, the page names the repository 'repository'.
+    // Before /settings answers, the page names the repository 'repository'.
     chat.listChatFolders.mockResolvedValue([{ id: 'f0', name: 'Auto-Improve - repository', parent_id: '' }])
     let rejectRuler: (e: Error) => void = () => {}
     chat.createSlot.mockImplementationOnce(() => new Promise((_, reject) => { rejectRuler = reject }))
@@ -156,7 +156,7 @@ describe('Discuss buttons report a chat that could not be started', () => {
   it('shows the reason when the host declines the first turn', async () => {
     chat.sendSeed.mockResolvedValue({ status: 'refused', reason: 'host is busy' })
     mountPage()
-    // The folder name comes from /config and the button from /ruler: wait for both.
+    // The folder name comes from /settings and the button from /ruler: wait for both.
     await screen.findByText('zzq/fabric')
     await screen.findByText(/p95 latency/)
     fireEvent.click(screen.getByRole('button', { name: 'Discuss the ruler' }))
@@ -169,7 +169,7 @@ describe('Discuss buttons report a chat that could not be started', () => {
   it('clears the reason when a later try starts the chat', async () => {
     chat.createSlot.mockRejectedValueOnce(new Error('chat is unavailable right now'))
     mountPage()
-    // The folder name comes from /config and the button from /ruler: wait for both.
+    // The folder name comes from /settings and the button from /ruler: wait for both.
     await screen.findByText('zzq/fabric')
     await screen.findByText(/p95 latency/)
     const discuss = screen.getByRole('button', { name: 'Discuss the ruler' })
@@ -200,7 +200,7 @@ describe('Discuss buttons report a chat that could not be started', () => {
 
   it('shows nothing when the chat starts', async () => {
     mountPage()
-    // The folder name comes from /config and the button from /ruler: wait for both.
+    // The folder name comes from /settings and the button from /ruler: wait for both.
     await screen.findByText('zzq/fabric')
     await screen.findByText(/p95 latency/)
     fireEvent.click(screen.getByRole('button', { name: 'Discuss the ruler' }))
