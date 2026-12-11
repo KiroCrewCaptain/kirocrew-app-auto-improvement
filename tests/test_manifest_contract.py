@@ -106,14 +106,13 @@ _STATIC_IMPORT = re.compile(
 )
 
 
-#: What this tree declares beyond the built-in copy adoption compares it with, and nothing
-#: else: the two flags the unattended pooled turns need (``spine/turn_pool.py``), each held
-#: on the update that adds it until the owner approves it, and the PR watcher's own agent.
-#: Adoption refuses an unattended grant the built-in copy did not hold
-#: (``builtin_adoption_checks.widening_refusal``), so the adoption pin moves to a tree that
-#: declares it only once Kiro Crew's copy does (PORTING gap 15).
+#: What this tree declares beyond the built-in copy, and nothing else: the agent-turns flag
+#: the pooled turns need (``spine/turn_pool.py``) and the PR watcher's own agent. An update
+#: that adds the flag holds it until the owner approves it. Kiro Crew's copy declares
+#: ``permissions.unattended`` and keeps it held until the owner approves it
+#: (kirodotdev/KiroCrew#50818), so that flag is no difference (PORTING gap 15).
 AHEAD_OF_THE_BUILTIN: dict[str, object] = {
-    "permissions": {"agentTurns": True, "unattended": True},
+    "permissions": {"agentTurns": True},
     "agents": ["agents/pr-fixer.json"],
 }
 
@@ -200,8 +199,8 @@ class TestTheManifest:
             assert manifest.get(key) == expected, key
 
     def test_each_flag_ahead_of_the_builtin_waits_for_the_owner_on_an_update(self) -> None:
-        """Neither is in the built-in copy, so an update that adds one is held until the
-        owner approves it, and nothing runs on it before that."""
+        """No flag here is in the built-in copy, so an update that adds one is held until
+        the owner approves it, and nothing runs on it before that."""
         from kiro_crew.apps.update_consent import _BOOL_FIELDS
 
         ahead = AHEAD_OF_THE_BUILTIN["permissions"]
