@@ -7,11 +7,9 @@ argv), and on an auth failure git echoes that URL — userinfo and all — to
 stderr. Bounding BEFORE redaction can cut the credential mid-match, leaving a
 prefix that matches no credential regex, so the downstream serving
 route's own redaction pass (``routes.py``'s ``_redact_for_display``) cannot
-recognise it either. The fix is redact-then-bound through the companion-aware
-context shims (``redact_via_context`` for payloads, ``redact_log_via_context``
-for log lines; ``security.redact_and_truncate`` remains the baseline spelling
-elsewhere in the tree), which scrub
-the full text first and bounds after.
+recognise it either. The fix is redact-then-bound: ``redaction.redact`` (the
+backend SDK's outbound pass) for payloads and ``redact_log_via_context`` for log
+lines scrub the full text first, and the bound comes after.
 
 The behavioral tests here pin the highest-reachability site (the fetch failure
 in ``materialize_queued_diff``) with the straddle layout: the secret is placed
@@ -143,8 +141,8 @@ class TestNoRawBoundedStderrSliceAnywhereInTheApp:
     )
     # The sanctioned forms: redact the FULL text, then cut the redactor's RESULT.
     # A slice of already-redacted text can at worst split a redaction marker,
-    # never a secret. Covers redact(x)[-N:], redact_and_truncate's callers, and
-    # the companion-aware log spelling redact_log_via_context(x)[:N]. The
+    # never a secret. Covers redact(x)[-N:], redact(x)[:N], and the log
+    # spelling redact_log_via_context(x)[:N]. The
     # trailing (?!\)) keeps the mirror-image defect flagged: in
     # redactor((stderr)[:N]) the slice sits INSIDE the call, so a ')' follows
     # the bracket and the line stays an offender.
@@ -165,6 +163,5 @@ class TestNoRawBoundedStderrSliceAnywhereInTheApp:
                     offenders.append(f"{rel}:{lineno}: {text.strip()}")
         assert offenders == [], (
             "raw bounded stderr slice (redaction cannot match a cut credential); "
-            "use redact_via_context(text)[:bound] (or the log spelling) instead: "
-            + "; ".join(offenders)
+            "use redact(text)[:bound] (or the log spelling) instead: " + "; ".join(offenders)
         )

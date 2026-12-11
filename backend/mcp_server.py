@@ -26,10 +26,10 @@ from typing import Any, Callable
 
 
 from . import deps, progress, runner
+from .redaction import redact
 
 parse_json_object_line = _host.need("json_line", "parse_json_object_line")
 recover_line_id = _host.need("json_line", "recover_line_id")
-redact = _host.need("security", "redact")
 sel = _host.need("sel", "sel")
 
 #: JSON-RPC 2.0 error codes used here.

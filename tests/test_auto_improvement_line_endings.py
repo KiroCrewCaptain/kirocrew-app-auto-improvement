@@ -131,7 +131,7 @@ def _fence():
 def _unredacted(monkeypatch: pytest.MonkeyPatch, module) -> None:
     """The host's redactor needs a composed platform context; these tests are about the
     refusal its text describes, not about the redaction."""
-    name = "redact_log_via_context" if module is driver_commit else "redact_via_context"
+    name = "redact_log_via_context" if module is driver_commit else "redact"
     monkeypatch.setattr(module, name, lambda text: text)
 
 
@@ -489,7 +489,7 @@ def test_a_queued_patch_to_a_crlf_file_commits_through_its_queue_file(
     monkeypatch.setattr(commit_mod, "_repository_is_isolated", lambda _clone: True)
     monkeypatch.setattr(commit_mod, "resolve_origin_url", lambda _config: "")
     monkeypatch.setattr(commit_mod, "_resolve_push_url", lambda _clone, _prefer: str(bare))
-    monkeypatch.setattr(commit_mod, "redact_via_context", lambda text: text)
+    monkeypatch.setattr(commit_mod, "redact", lambda text: text)
 
     out = commit_mod.commit_finding("fp1")
 

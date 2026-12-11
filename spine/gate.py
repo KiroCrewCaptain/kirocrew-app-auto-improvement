@@ -36,6 +36,7 @@ import subprocess
 from pathlib import Path
 
 
+from ..backend.redaction import redact
 from .bug_gate import BugGate
 from .contracts import (
     BUG_ERROR,
@@ -52,7 +53,6 @@ from .git_safety import (
     require_pinned,
 )
 
-redact_via_context = _host.need("platform.context", "redact_via_context")
 rmtree_force = _host.need_sdk("rmtree_force")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
@@ -90,7 +90,7 @@ def _stage(worktree: Path) -> None:
     if done.returncode != 0:
         raise RuntimeError(
             f"git add -A failed (rc={done.returncode}): "
-            f"{redact_via_context((done.stderr or '').strip())[:200]}"
+            f"{redact((done.stderr or '').strip())[:200]}"
         )
 
 
@@ -112,7 +112,7 @@ def _changed_paths(worktree: Path, base_sha: str) -> list[str]:
     if r.returncode != 0:
         raise RuntimeError(
             f"git diff failed (rc={r.returncode}) for base {base_sha!r}: "
-            f"{redact_via_context((r.stderr or '').strip())[:200]}"
+            f"{redact((r.stderr or '').strip())[:200]}"
         )
     return [p for p in r.stdout.split("\0") if p]
 
@@ -144,7 +144,7 @@ def _changed_status_paths(worktree: Path, base_sha: str) -> list[tuple[str, str]
         # the error so the caller rejects the candidate instead of admitting it.
         raise RuntimeError(
             f"git diff failed (rc={r.returncode}) for base {base_sha!r}: "
-            f"{redact_via_context((r.stderr or '').strip())[:200]}"
+            f"{redact((r.stderr or '').strip())[:200]}"
         )
     out: list[tuple[str, str]] = []
     fields = r.stdout.split("\0")

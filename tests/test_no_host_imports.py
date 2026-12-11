@@ -71,7 +71,6 @@ HOST_NAME_ALLOWLIST = frozenset(
         "json_line.recover_line_id",
         "llm_helpers._extract_json_of_type",
         "platform.context.redact_log_via_context",
-        "platform.context.redact_via_context",
         "platform.update_governance.nested_repo_exec_driver_reason",
         "platform_compat.",
         "platform_compat.SIGKILL",
@@ -85,10 +84,6 @@ HOST_NAME_ALLOWLIST = frozenset(
         "sandbox.sandboxed_spawn_argv",
         "sandbox_spawn.scrub_env",
         "security.paths_lists._KIRO_PERMISSION_RULE_LEAVES",
-        "security.redact",
-        "security.redact_and_truncate",
-        "security.redact_credentials",
-        "security.redact_exfiltration_urls",
         "security.write_protected_home_paths",
         "sel.sel",
         "subprocess_utf8.UTF8_TEXT",
@@ -98,7 +93,7 @@ HOST_NAME_ALLOWLIST = frozenset(
 
 #: The size :data:`HOST_NAME_ALLOWLIST` has shrunk to (107 when it was frozen). It never
 #: goes up: a change that takes names off the list lowers it to the new size.
-_ALLOWLIST_CEILING = 30
+_ALLOWLIST_CEILING = 25
 
 #: A read of the gateway's dashboard state or its aiohttp Application, in code.
 _STATE_READS = re.compile(

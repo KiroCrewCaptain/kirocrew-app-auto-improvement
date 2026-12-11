@@ -30,11 +30,11 @@ from ..profiles import target_provider
 from ..profiles.gitlab_repo.glab_cli import gitlab_url_host, glab_env
 from ..spine.push_policy import strip_credential_env
 from .clone_setup import PROVIDER_GITHUB, PROVIDER_GITLAB
+from .redaction import redact
 from .store import config_path, read_json
 
 isolated_python_argv = _host.need_sdk("isolated_python_argv")
 scrub_env = _host.need("sandbox_spawn", "scrub_env")
-redact_and_truncate = _host.need("security", "redact_and_truncate")
 UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 logger = logging.getLogger(__name__)
@@ -235,9 +235,13 @@ def install_deps() -> dict[str, Any]:
         # failure. The dashboard route that serves this payload redacts what
         # it sends, but its regexes need the full credential shape to match:
         # bounding first can cut a token mid-match, leaving a fragment no
-        # downstream pass can recognise. redact_and_truncate scrubs the whole
-        # line BEFORE its bound, so a recognised credential straddling the
-        # 200-char boundary cannot leak as an unredacted partial.
-        safe_tail = redact_and_truncate(tail[0], 200)
+        # downstream pass can recognise. The whole line is redacted BEFORE its
+        # bound, so a recognised credential straddling the 200-char boundary
+        # cannot leak as an unredacted partial. A line the pass cannot scan is
+        # withheld rather than served.
+        try:
+            safe_tail = redact(tail[0])[:200]
+        except Exception:  # noqa: BLE001 - never serve unscanned pip output
+            safe_tail = "[withheld: redaction unavailable]"
         return {"ok": False, "installed": [], "error": f"pip failed: {safe_tail}"}
     return {"ok": True, "installed": ["ruff"], "detail": "ruff installed"}

@@ -84,6 +84,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 
+from ...backend.redaction import redact
 from ...spine import agent_discovery
 from ...spine import scope as scope_util
 from ...spine.contracts import (
@@ -100,7 +101,6 @@ from ...spine.profile import CalibrationParams, ProfileFieldAliases
 
 platform_compat = _host.need_module("platform_compat")
 IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
-redact_via_context = _host.need("platform.context", "redact_via_context")
 run_sandboxed = _host.need_sdk("run_sandboxed")
 SandboxUnavailableError = _host.need_sdk("SandboxUnavailableError")
 
@@ -981,7 +981,7 @@ class PytestBuildGate:
             # Redact BEFORE the bound: a candidate's test run can echo a credential,
             # and the slice can cut it mid-match into a fragment no downstream
             # redaction pass recognises.
-            detail=f"suite red (exit {proc.returncode}): {redact_via_context(tail[0])[:160]}",
+            detail=f"suite red (exit {proc.returncode}): {redact(tail[0])[:160]}",
             failing_tests=failing,
         )
 

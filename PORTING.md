@@ -260,10 +260,24 @@ table below no longer lists any of them.
 call run in that sandbox at the same tier and environment, while the app's host-side git
 calls run outside it: the listing would read the repository through another view than
 the call it guards, and on a host with no sandbox backend every host-side git call the
-app makes would be refused, not only the listing. It moves when those calls do. The SDK
-names that would change behaviour are not switched yet: `scrub_outbound` for
-`security.redact`, `security.redact_and_truncate` and `platform.context.redact_via_context`
-adds the blocked-link pass and changes what the tests patch.
+app makes would be refused, not only the listing. It moves when those calls do.
+
+Outbound redaction is the SDK's `scrub_outbound` (level 7), taken in one place,
+`backend/redaction.py`: `redact(text)` for every outbound site (the error payloads, the
+display diff, the stdio MCP server's results and errors, commit subjects, PR prose, the
+activity feed and the watcher log lines) and `credential_findings(text)` for the push secret
+scan. It is the credential pass `security.redact`, `security.redact_and_truncate`,
+`security.redact_credentials`, `security.redact_exfiltration_urls` and
+`platform.context.redact_via_context` ran, then the host's active credential policy, then a
+suspicious link (one the dashboard would show as a Blocked link) replaced whole with
+`[REDACTED: suspicious URL to <domain>]`. The push scan refuses on the pass's credential
+count, which counts a credential inside a URL too, so it refuses what the two private
+scanners refused. Each caller keeps its own fail-closed answer when the pass raises: below
+the app's level, or on a host whose credential policy cannot be composed.
+`platform.context.redact_log_via_context` stays private for the operational log lines in
+`spine/driver_commit.py`, `spine/driver_publish.py` and `profiles/pr_recipe_base.py`: it runs
+the credential pass whatever the owner's redaction setting says and withholds a line it
+cannot scan, and the SDK has no such form yet.
 
 The shape every name moves onto is already in `_host.py`. `_host.SDK` is the one host
 name the app spells out (every private name is built from it). `_host.sdk(name)`,
@@ -272,7 +286,7 @@ else, from an SDK at `REQUIRED_SDK_LEVEL` or later. `_host.seam(name, level=)` r
 the App Kit level that published it, and `_host.SDK_NAMES` lists the SDK names the app
 takes. `tests/test_no_host_imports.py` holds the reach to what it is today and lets it
 only shrink: every private name handed to `_host` is on a frozen allowlist (107 names
-when it landed, 30 now), and a change that stops using one removes it from the list. The reads of the dashboard state and `ctx.http_app` are pinned the same way, and
+when it landed, 25 now), and a change that stops using one removes it from the list. The reads of the dashboard state and `ctx.http_app` are pinned the same way, and
 none is left: the member session runtime the crew runner borrowed went with it.
 
 | Kiro Crew module | Names | Built-in call sites | What it does for the app | Without it | Seam Kiro Crew needs |
@@ -286,19 +300,19 @@ none is left: the member session runtime the crew runner borrowed went with it.
 | `kiro_crew.git_config_hooks` | `config_hook_disable_args` | `spine/git_safety.py:77` | disable `hook.<name>.command` config hooks on every host-side git call over an agent-writable tree | no host-side git (every call refuses) | a hook listing for a host-side git call the SDK does not sandbox, or the host-side git calls moved into the sandbox |
 | `kiro_crew.json_line` | `parse_json_object_line`, `recover_line_id` | `backend/mcp_server.py:25` | the line-delimited JSON reader contract (stdio MCP server) | no MCP server | none needed: pure, could be restated |
 | `kiro_crew.llm_helpers` | `_extract_json_of_type` | `spine/agent_discovery.py:58` | `_extract_json_of_type` (parse a model's JSON answer) | no discovery parse | none needed: pure, could be restated |
-| `kiro_crew.platform.context` | `redact_log_via_context`, `redact_via_context` | `backend/clone_setup.py:34` `backend/commit.py:24` `backend/pr_watchers.py:62` `profiles/github_repo/pr_recipe.py:46` `profiles/github_repo/profile.py:84` `spine/driver.py:45` `spine/driver_commit.py:25` `spine/driver_publish.py:25` `spine/gate.py:36` | `redact_via_context` / `redact_log_via_context`: the active platform context's redaction (enterprise policy on top of the baseline) | every redaction refuses, so the text is withheld | `ctx.scrub` covers the in-gateway hooks; the worker threads and the stdio server need the same scrubber outside a request |
+| `kiro_crew.platform.context` | `redact_log_via_context` | `profiles/github_repo/pr_recipe.py:46` `spine/driver_commit.py:25` `spine/driver_publish.py:25` | `redact_log_via_context`: the active platform context's redaction for an operational log line, run whatever the owner's redaction setting says; a line it cannot scan is withheld | the log call refuses, so the step that logs stops | an always-scan form of the SDK's `scrub_outbound` |
 | `kiro_crew.platform.update_governance` | `nested_repo_exec_driver_reason` | `spine/git_safety.py:78` | `nested_repo_exec_driver_reason`: refuse a nested repository's exec drivers | no host-side git (refused) | part of the hardened host-git helper |
 | `kiro_crew.platform_compat` | `SIGKILL`, `kill_popen_tree`, `kill_process_group`, `pgroup_exists` | `spine/candidate_admission.py` (kirodotdev/KiroCrew#32301) | `SIGKILL` (a literal), and the admission checker's process-group kill | the literal falls back; the helpers refuse | none: App Kit names `platform_compat` as the module apps route platform decisions through |
 | `kiro_crew.sandbox` | `LAUNCHER_EXIT_PREFIXES`, `_LAUNCHER_SCRIPT_SUFFIX`, `_SANDBOX_ARTIFACT_PREFIX`, `popen_limited`, `sandboxed_spawn_argv` | `backend/clone_setup.py:51` `spine/candidate_admission.py:36` (kirodotdev/KiroCrew#32301) | `sandboxed_spawn_argv` and `popen_limited` (the admission-check child in the gateway's OS sandbox), and the launcher's refusal prefixes and file-name affixes; the measurement child moved to the SDK's `run_sandboxed`, so `run_limited` left the list | no child process at all (never an unsandboxed one); the affixes fall back to the host's literals | an app-scoped sandboxed subprocess on the context |
 | `kiro_crew.sandbox_spawn` | `scrub_env` | `backend/deps.py:25` | `scrub_env`, the credential scrub of a child's environment | no dependency install (refused) | part of the sandboxed-subprocess seam |
-| `kiro_crew.security` | `redact`, `redact_and_truncate`, `redact_credentials`, `redact_exfiltration_urls`, `write_protected_home_paths` | `backend/commit.py:25` `backend/deps.py:26` `backend/mcp_server.py:26` `backend/pr_watchers.py:1615` `backend/routes.py:29` `backend/runner.py:408` `profiles/github_repo/pr_recipe.py:116` `spine/driver_commit.py:110` `spine/push_policy.py:211` `spine/push_policy.py:301` | `redact`, `redact_and_truncate`, `redact_credentials`, `redact_exfiltration_urls`, `write_protected_home_paths` | every redaction refuses and its text is withheld; a push is refused as unscannable; no measurement | `ctx.scrub` in the hooks; a scrubber reachable from the app's own threads and child processes |
+| `kiro_crew.security` | `write_protected_home_paths` | `spine/push_policy.py:301` | `write_protected_home_paths`, the write-protected rows the measurement and admission-check children mask | no measurement | part of a sensitive-path predicate on the context |
 | `kiro_crew.security.paths_lists` | `_KIRO_PERMISSION_RULE_LEAVES` | `spine/push_policy.py:304` | the kiro-cli permission-rule leaves on the write tier, which the write-protected mask of the tests and the checker leaves out | nothing is left out: a gateway without the list has none of them on its write tier | part of a sensitive-path predicate on the context |
 | `kiro_crew.sel` | `sel` | `backend/mcp_server.py:27` | `sel()`: the Security Event Log rows the stdio MCP server writes for its tool calls (the owner-route allows go through `ctx.audit`, below; the pooled turns' rows are the gateway's own) | the audit write fails, and a tool call it cannot record is refused | `ctx.audit` covers in-gateway rows; the stdio server needs the same sink |
 | `kiro_crew.subprocess_utf8` | `UTF8_TEXT` | `backend/clone_setup.py:46` `backend/deps.py:27` `backend/pr_watchers.py:64` `profiles/github_repo/pr_recipe.py:47` `spine/agent_discovery.py:60` `spine/agent_runner_authoring.py:24` `spine/driver.py:46` `spine/driver_publish.py:26` `spine/gate.py:38` `spine/proposer.py:29` `spine/scope.py:26` | `UTF8_TEXT`, the UTF-8 subprocess keywords | the host's current literal | none: a literal |
 | `kiro_crew.validation` | `validate_mcp_tool_arguments` | `backend/mcp_server.py:312` | `validate_mcp_tool_arguments` for the stdio server's tool calls | the call is refused | none needed: pure |
 
-The redaction and audit rows deserve a note. `ctx.scrub` and `ctx.audit` are App Kit
-level-0 seams. The row a route writes when the owner gate allows an action, and the row
+The audit row deserves a note. `ctx.audit` is an App Kit level-0 seam. The row a route
+writes when the owner gate allows an action, and the row
 for an allowed dependency install, go through `ctx.audit` (`_host.audit`), written by
 the gate itself through the same context it asked, off the event loop (`record` queues
 the row, but the first write of a process builds the log). The gateway attributes them
@@ -312,19 +326,19 @@ the new rows. These route rows can no longer read as the dashboard's; that is no
 true of the app as a whole, because the stdio MCP server's rows still go through the
 private `sel.sel`. A context without `ctx.audit`
 writes no row, the action still runs, and `ctx.health` names the gap. Redaction is not
-moved: it runs in the run supervisor's worker thread, the PR watchers' threads and the
-stdio MCP server's own process, none of which has a context, and one redactor for every
-path is what the built-in had. The MCP server's rows stay on `sel()` until that path
-gets the same sink.
+tied to a context: `scrub_outbound` is the pass `ctx.scrub.outbound` runs, for code that
+holds none, so the run supervisor's worker thread, the PR watchers' threads and the stdio
+MCP server's own process redact as the hooks would. The MCP server's rows stay on `sel()`
+until that path gets the same sink.
 
 ## Remaining gaps
 
 1. **The private names above.** Each is a module a Kiro Crew refactor can move. The
    stand-ins keep that failure closed and reported (`ctx.health`), but the part of the
    app that needs the name stops working until the name is back or a seam replaces it.
-   The seams that would retire most of them: an app-scoped sandboxed subprocess, a
-   scrubber and an audit sink reachable from an app's own threads and child processes,
-   and a public file helper.
+   The seams that would retire most of them: an app-scoped sandboxed subprocess, an
+   always-scan form of the outbound scrubber for log lines, an audit sink reachable from
+   an app's own threads and child processes, and a public file helper.
 2. **The MCP server's own-tool auto-approve after adoption (closed).** Adoption carries
    the app's stdio MCP server (#32637, E10 in
    `docs/system-specs/modules/app-kit-platform.md`): this tree starts it with a bare

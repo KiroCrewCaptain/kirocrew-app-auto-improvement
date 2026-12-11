@@ -1,0 +1,191 @@
+"""Outbound redaction runs on the backend SDK's ``scrub_outbound``, at least as strong as before.
+
+``backend/redaction.py`` is the one place the app names that SDK function. Every
+outbound site (an error payload, the display diff, an MCP result, a commit subject,
+PR prose, the activity feed, a watcher log line) and the push secret scan go
+through it. These tests hold three things on synthetic credentials built at run
+time:
+
+* Nothing the host's own passes removed survives: each of the private functions the
+  sites called before is the oracle, and the helper removes every value it removed.
+* The push secret scan refuses exactly what it refused before.
+* The operational log lines in ``spine/`` and ``profiles/`` still go through the
+  host's log redactor, which runs the credential pass whatever the owner's redaction
+  setting says.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from auto_improvement.backend import _host, redaction
+from auto_improvement.tests.synthetic_credentials_helpers import aws_secret, github_classic, synth
+
+_APP_ROOT = Path(__file__).resolve().parent.parent
+_CODE_DIRS = ("backend", "spine", "profiles")
+
+_GLPAT = "glpat-" + synth(20, seed=7)
+_GITHUB = github_classic()
+_AWS_SECRET = aws_secret()
+_PASSWORD = synth(24, seed=5)
+_QUERY = synth(400, seed=9)
+
+#: (name, text, the values the text carries that must not leave).
+_CASES = (
+    ("labelled", f"aws_secret_access_key={_GLPAT}", (_GLPAT,)),
+    ("github token", f"push used {_GITHUB} for auth", (_GITHUB,)),
+    ("aws secret", f"aws_secret_access_key={_AWS_SECRET}", (_AWS_SECRET,)),
+    (
+        "userinfo password",
+        f"fatal: could not read from https://ci-bot:{_PASSWORD}@git.example.com/r.git",
+        (_PASSWORD,),
+    ),
+    ("long query", f"see https://collector.example.net/c?d={_QUERY} now", (_QUERY,)),
+    ("plain", "gate: build GREEN", ()),
+)
+
+
+def _host_passes() -> dict[str, Callable[[str], str]]:
+    """The private host functions the sites called before, as text-in, text-out."""
+    from kiro_crew import security
+    from kiro_crew.platform import context as host_context
+
+    return {
+        "security.redact": security.redact,
+        "security.redact_and_truncate": lambda t: security.redact_and_truncate(t, 100_000),
+        "security.redact_credentials": lambda t: security.redact_credentials(t)[0],
+        "security.redact_exfiltration_urls": lambda t: security.redact_exfiltration_urls(t)[0],
+        "platform.context.redact_via_context": host_context.redact_via_context,
+        "platform.context.redact_log_via_context": host_context.redact_log_via_context,
+    }
+
+
+class TestTheSeam:
+    def test_the_helper_is_the_backend_sdks_own_function(self) -> None:
+        from kiro_crew.apps import backend_sdk
+
+        assert redaction.scrub_outbound is backend_sdk.scrub_outbound
+        assert "scrub_outbound" in _host.SDK_NAMES
+
+    def test_a_gateway_without_the_pass_refuses_rather_than_passing_text_through(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """What ``_host.need_sdk`` binds below the app's level: every call raises, so
+        each caller lands in its own fail-closed answer."""
+        stand_in = _host.Unavailable(f"{_host.SDK}.scrub_outbound")
+        monkeypatch.setattr(redaction, "scrub_outbound", stand_in)
+        with pytest.raises(_host.HostCapabilityMissing):
+            redaction.redact(f"aws_secret_access_key={_GLPAT}")
+        with pytest.raises(_host.HostCapabilityMissing):
+            redaction.credential_findings(f"aws_secret_access_key={_GLPAT}")
+
+
+class TestEqualOrStronger:
+    def test_the_premise_the_host_passes_remove_these_values(self) -> None:
+        """Without this the superset check below could pass on values nothing removes."""
+        from kiro_crew import security
+
+        assert _GLPAT not in security.redact(f"aws_secret_access_key={_GLPAT}")
+        userinfo = f"https://ci-bot:{_PASSWORD}@git.example.com/r.git"
+        assert _PASSWORD not in security.redact(userinfo)
+
+    @pytest.mark.parametrize("name, text, secrets", _CASES, ids=[c[0] for c in _CASES])
+    def test_every_value_a_host_pass_removed_is_removed_by_the_helper(
+        self, name: str, text: str, secrets: tuple[str, ...]
+    ) -> None:
+        out = redaction.redact(text)
+        for host_name, host_pass in _host_passes().items():
+            host_out = host_pass(text)
+            for secret in secrets:
+                if secret not in host_out:
+                    assert secret not in out, f"{name}: {host_name} removed it, the helper did not"
+
+    def test_plain_text_is_left_as_it_is(self) -> None:
+        assert redaction.redact("gate: build GREEN") == "gate: build GREEN"
+
+    def test_a_suspicious_link_never_leaves_whole(self) -> None:
+        """The SDK's pass also replaces a link the dashboard would block (here a
+        400-character query) with a tag naming its host. The text around it stays."""
+        from kiro_crew import security
+
+        text = f"see https://collector.example.net/c?d={_QUERY} now"
+        out = redaction.redact(text)
+        assert _QUERY not in out
+        assert out.startswith("see ") and out.endswith(" now")
+        if _QUERY in security.redact(text):
+            # The credential pass alone kept the value: the link pass is what removed it.
+            assert "[REDACTED: suspicious URL to collector.example.net]" in out
+
+    def test_redact_then_bound_keeps_no_fragment(self) -> None:
+        """The callers bound the RESULT. A token straddling the bound leaves no run of
+        its characters on the near side."""
+        text = "x" * 189 + " " + f"aws_secret_access_key={_GLPAT}" + " tail"
+        bound = text.index(_GLPAT) + 10
+        bounded = redaction.redact(text)[:bound]
+        for i in range(len(_GLPAT) - 7):
+            assert _GLPAT[i : i + 8] not in bounded
+
+
+class TestThePushScanRefusesWhatItRefusedBefore:
+    @pytest.mark.parametrize("name, text, secrets", _CASES, ids=[c[0] for c in _CASES])
+    def test_the_verdict_equals_the_two_host_scanners(
+        self, name: str, text: str, secrets: tuple[str, ...]
+    ) -> None:
+        from kiro_crew import security
+
+        from auto_improvement.spine.push_policy import scan_content_for_secrets
+
+        _, cred_hits = security.redact_credentials(text)
+        _, exfil_hits = security.redact_exfiltration_urls(text)
+        before = not (list(cred_hits) or list(exfil_hits))
+        assert scan_content_for_secrets(text)[0] is before, name
+
+    def test_a_password_in_a_url_is_refused(self) -> None:
+        from auto_improvement.spine.push_policy import SCAN_HIT, scan_content_for_secrets
+
+        diff = f"+REMOTE = 'https://ci-bot:{_PASSWORD}@git.example.com/r.git'\n"
+        assert scan_content_for_secrets(diff) == (False, SCAN_HIT)
+
+
+class TestTheLogLinesKeepTheHostsLogRedactor:
+    """The operational log lines stay on ``platform.context.redact_log_via_context``.
+
+    It runs the credential pass whatever the owner's redaction setting says, and it
+    never raises: a log line it cannot scan is withheld. That property belongs to the
+    host's helper, so these sites keep it until the backend SDK publishes the same
+    form.
+    """
+
+    _SITES = ("profiles/pr_recipe_base.py", "spine/driver_commit.py", "spine/driver_publish.py")
+
+    def test_each_log_site_binds_the_hosts_own_helper(self) -> None:
+        from kiro_crew.platform import context as host_context
+
+        from auto_improvement.profiles import pr_recipe_base
+        from auto_improvement.spine import driver_commit, driver_publish
+
+        for module in (pr_recipe_base, driver_commit, driver_publish):
+            assert module.redact_log_via_context is host_context.redact_log_via_context
+
+    def test_only_those_modules_bind_it_and_each_still_calls_it(self) -> None:
+        binders: set[str] = set()
+        callers: set[str] = set()
+        for top in _CODE_DIRS:
+            for path in sorted((_APP_ROOT / top).rglob("*.py")):
+                rel = path.relative_to(_APP_ROOT).as_posix()
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                for node in ast.walk(tree):
+                    if not isinstance(node, ast.Call):
+                        continue
+                    func = node.func
+                    if isinstance(func, ast.Name) and func.id == "redact_log_via_context":
+                        callers.add(rel)
+                    args = [a.value for a in node.args if isinstance(a, ast.Constant)]
+                    if "redact_log_via_context" in args:
+                        binders.add(rel)
+        assert binders == set(self._SITES)
+        assert callers == set(self._SITES)

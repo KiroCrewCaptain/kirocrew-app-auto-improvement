@@ -19,13 +19,15 @@ needs two kinds of host surface:
    published it.
 
 2. **Gateway services with no App Kit seam yet.** The run spawns every
-   repository command inside the gateway's OS sandbox, redacts through the
-   active platform context, and writes owner-only files the way the data home
-   requires. None of that has a public seam, so each name is resolved from
-   the running gateway here, by name, through :func:`_host_attr`
-   (``importlib``). ``PORTING.md`` lists every one with its call sites and the
-   generic seam that would replace it. The agent turns take none of these
-   names: they run on ``ctx.turns``, whose own gate judges each tool call.
+   repository command inside the gateway's OS sandbox, redacts its operational
+   log lines through the active platform context, and writes owner-only files
+   the way the data home requires. None of that has a public seam, so each name
+   is resolved from the running gateway here, by name, through
+   :func:`_host_attr` (``importlib``). ``PORTING.md`` lists every one with its
+   call sites and the generic seam that would replace it. Outbound redaction
+   is the backend SDK's ``scrub_outbound`` (``backend/redaction.py``). The
+   agent turns take none of these names: they run on ``ctx.turns``, whose own
+   gate judges each tool call.
 
    :func:`need` resolves a name when the importing module binds it, exactly
    where the built-in bound it with ``from kiro_crew.<module> import <name>``,
@@ -381,6 +383,7 @@ SDK_NAMES: tuple[str, ...] = (
     "replace_with_retry",
     "rmtree_force",
     "run_sandboxed",
+    "scrub_outbound",
 )
 
 

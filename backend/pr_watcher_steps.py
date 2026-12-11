@@ -33,9 +33,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..spine.git_safety import STAGE_CONFIG
+from .redaction import redact
 
 IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
-redact_via_context = _host.need("platform.context", "redact_via_context")
 
 #: The watcher's turn: its own manifest agent's three tools, in the spec's vocabulary.
 WATCHER_TOOLS: tuple[str, ...] = ("fs_read", "grep", "fs_write")
@@ -71,7 +71,7 @@ def one_line(text: object, limit: int = 300) -> str:
 def _stderr(proc: subprocess.CompletedProcess[str]) -> str:
     """A failed git call's stderr for a note: redacted whole, then bounded, so the bound
     never cuts a credential redaction could still have matched."""
-    return redact_via_context((proc.stderr or "").strip())[:160]
+    return redact((proc.stderr or "").strip())[:160]
 
 
 def needs_merge(status: dict[str, Any]) -> bool:

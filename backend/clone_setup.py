@@ -40,9 +40,9 @@ from ..profiles.gitlab_repo.glab_cli import glab_prefers_ssh as _glab_prefers_ss
 from ..profiles.gitlab_repo.glab_cli import host_pinned_env as _glab_host_pinned_env
 from ..spine.git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
 from . import store
+from .redaction import redact
 
 reap_stale_tmp_packs = _host.need_sdk("reap_stale_tmp_packs")
-redact_via_context = _host.need("platform.context", "redact_via_context")
 IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
 first_linked_ancestor = _host.need_sdk("first_linked_ancestor")
 is_link_or_junction = _host.need_sdk("is_link_or_junction")
@@ -285,14 +285,14 @@ def _launcher_failure_detail(stderr: str) -> str | None:
     # "see the gateway log" in the raised message is a promise that is kept.
     logger.error(
         "push-isolation probe could not run — sandbox launcher stderr (redacted): %s",
-        redact_via_context(stderr.strip())[:2000],
+        redact(stderr.strip())[:2000],
     )
     # The last line is the significant one for both failure shapes: a Python
     # traceback ends with the exception ("ModuleNotFoundError: ..."), and the
     # launcher's own sys.exit messages lead with their prefix.
     tail = lines[-1] if lines else ""
     # Redact BEFORE the bound, same as every stderr surface in this module.
-    return redact_via_context(tail)[:200]
+    return redact(tail)[:200]
 
 
 def _origin_urls(repo: Path, *, push: bool) -> list[str] | None:
@@ -1324,7 +1324,7 @@ def _setup_safe_clone(
         # Redact BEFORE the bound (here and at every sibling site below): a slice can cut
         # a credential in the echoed URL mid-match. 500, not 200: a checkout fatal names a
         # tracked path, which alone can pass Windows' 260-character path limit.
-        detail = redact_via_context(_git_stderr_summary(proc.stderr))[:500]
+        detail = redact(_git_stderr_summary(proc.stderr))[:500]
         failures.append((protocol, detail))
         rmtree_force(dest)
         if not (protocol == "ssh" and _SSH_AUTH_REFUSED.search(proc.stderr or "")):
@@ -1480,7 +1480,7 @@ def list_clone_branches(
     )
     if proc.returncode != 0:
         detail = _git_stderr_summary(proc.stderr)
-        return [], f"could not list branches: {redact_via_context(detail)[:160]}"
+        return [], f"could not list branches: {redact(detail)[:160]}"
     names: list[str] = []
     seen: set[str] = set()
     for raw in (proc.stdout or "").splitlines():
@@ -1921,7 +1921,7 @@ def checkout_branch(clone: Path, branch: str, *, timeout_s: int = 120) -> tuple[
         if co.returncode == 0:
             return True, f"checked out {bare} @ origin/{bare}"
         detail = _git_stderr_summary(co.stderr)
-        return False, f"could not check out {bare}: {redact_via_context(detail)[:160]}"
+        return False, f"could not check out {bare}: {redact(detail)[:160]}"
     # The fetch failed. That is the NORMAL case here, not an edge case: this clone's
     # origin is neutralized to DISABLED_NO_PUSH (both urls — see `_disable_push`), so
     # `git fetch origin <branch>` always exits 128. Measured against a local bare repo.
@@ -1950,7 +1950,7 @@ def checkout_branch(clone: Path, branch: str, *, timeout_s: int = 120) -> tuple[
         if co.returncode == 0:
             return True, f"checked out local {bare} (fetch failed — offline?)"
     detail = _git_stderr_summary(fetched.stderr)
-    return False, f"could not fetch {bare}: {redact_via_context(detail)[:160]}"
+    return False, f"could not fetch {bare}: {redact(detail)[:160]}"
 
 
 def _ok(spec: CloneSpec, dest: Path, *, reused: bool) -> dict:
