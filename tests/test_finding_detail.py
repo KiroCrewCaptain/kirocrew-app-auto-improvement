@@ -750,7 +750,8 @@ class TestEveryReaderOfRunEvidenceRedacts:
         ("backend/routes.py", "_handle_profiles", "_redact_tree"),
         ("backend/runner.py", "_on_agent_activity", "_redact_activity"),
         ("backend/mcp_server.py", "handle", "_redact_result"),
-        ("backend/pr_watchers.py", "_log", "_redact"),
+        # The watcher log's one scan, shared by both writers of a line (`_log`, `_set`).
+        ("backend/pr_watchers.py", "_log_entry", "_redact"),
     )
 
     def test_each_known_reader_applies_a_redactor(self) -> None:
