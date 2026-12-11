@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -402,7 +403,13 @@ class TestDataDirectory:
         assert shipped_data_home.is_dir()
 
     @pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits")
-    def test_a_recreated_data_root_is_owner_only(self, shipped_data_home: Path) -> None:
+    def test_a_recreated_data_root_is_owner_only(
+        self, shipped_data_home: Path, tmp_path: Path
+    ) -> None:
+        # The fixture installs the data root; remove it and its app folder, so the call
+        # below is what makes them again.
+        assert shipped_data_home.resolve().is_relative_to(tmp_path.resolve())
+        shutil.rmtree(shipped_data_home.parent)
         store.data_dir()
         for path in (shipped_data_home, shipped_data_home.parent):
             assert stat.S_IMODE(path.stat().st_mode) == 0o700, path
