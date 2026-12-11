@@ -41,6 +41,12 @@ from ..profiles.gitlab_repo.glab_cli import host_pinned_env as _glab_host_pinned
 from ..spine.git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
 from . import store
 from .redaction import redact
+from .vendor_sandbox import (
+    _LAUNCHER_SCRIPT_SUFFIX,
+    _SANDBOX_ARTIFACT_PREFIX,
+    LAUNCHER_EXIT_PREFIXES,
+)
+from .vendor_subprocess_utf8 import UTF8_TEXT
 
 reap_stale_tmp_packs = _host.need_sdk("reap_stale_tmp_packs")
 IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
@@ -48,10 +54,6 @@ first_linked_ancestor = _host.need_sdk("first_linked_ancestor")
 is_link_or_junction = _host.need_sdk("is_link_or_junction")
 rmtree_force = _host.need_sdk("rmtree_force")
 SealedRecordUnreadable = _host.need_sdk("SealedRecordUnreadable")
-_LAUNCHER_SCRIPT_SUFFIX = _host.need("sandbox", "_LAUNCHER_SCRIPT_SUFFIX")
-_SANDBOX_ARTIFACT_PREFIX = _host.need("sandbox", "_SANDBOX_ARTIFACT_PREFIX")
-LAUNCHER_EXIT_PREFIXES = _host.need("sandbox", "LAUNCHER_EXIT_PREFIXES")
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 #: Alias the ONE shared safe-config so this helper cannot drift from the others (the
 #: structural test in `test_dogfood_learnings_clone` asserts identity). See `backend/commit.py`.
@@ -248,18 +250,15 @@ class IsolationProbeError(RuntimeError):
 #: no echoed path can begin a line with ``sandbox: ``). ``sandbox: WARNING``
 #: is deliberately NOT classified: the launcher warns and then still runs the
 #: command, so a warning can coexist with git's own exit code and must not
-#: reclassify it. The prefixes are owned by ``kiro_crew.sandbox`` — the module
-#: that generates the launcher — so this classifier and the gateway's own
-#: launcher-refusal reader cannot disagree about what the launcher says, and
-#: the one tuple is pinned against the generated launcher by a round-trip test
-#: so it cannot drift silently.
+#: reclassify it. The prefixes are a copy of the host's (``backend/vendor_sandbox.py``),
+#: held equal to the installed Kiro Crew's tuple by ``tests/test_vendored_host_helpers.py``
+#: and read against real launcher failures by ``tests/test_launcher_parity.py``, so this
+#: classifier and the gateway's own launcher-refusal reader agree on what the launcher says.
 _LAUNCHER_EXIT_PREFIXES = LAUNCHER_EXIT_PREFIXES
-#: Built from ``sandbox``'s own tempfile prefix and suffix rather than repeating them,
-#: for the same reason :data:`_LAUNCHER_EXIT_PREFIXES` is imported: the module that
-#: GENERATES the launcher owns what its filename looks like, and a copy here goes quiet
-#: on a rename -- the classifier stops recognising real launcher deaths and falls back to
-#: the misleading push-isolation refusal this pairing exists to prevent. Escaped because
-#: both values are literal filename text, not pattern syntax.
+#: Built from the launcher's tempfile prefix and suffix, which ``backend/vendor_sandbox.py``
+#: copies beside the prefixes and the same test holds equal, so a host that renames the
+#: launcher file fails that test when the app's Kiro Crew pin moves. Escaped because both
+#: values are literal filename text, not pattern syntax.
 _LAUNCHER_TRACEBACK_RE = re.compile(
     r'^\s*File "[^"\n]*'
     + re.escape(_SANDBOX_ARTIFACT_PREFIX)

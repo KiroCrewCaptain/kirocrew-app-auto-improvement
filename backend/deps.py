@@ -32,10 +32,10 @@ from ..spine.push_policy import strip_credential_env
 from .clone_setup import PROVIDER_GITHUB, PROVIDER_GITLAB
 from .redaction import redact
 from .store import config_path, read_json
+from .vendor_subprocess_utf8 import UTF8_TEXT
 
 isolated_python_argv = _host.need_sdk("isolated_python_argv")
 scrub_env = _host.need("sandbox_spawn", "scrub_env")
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 logger = logging.getLogger(__name__)
 

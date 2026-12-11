@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 
 
 from ..backend.redaction import redact
+from ..backend.vendor_subprocess_utf8 import UTF8_TEXT
 from . import ledger as L
 from .driver_git import (
     _GIT_SAFE_CONFIG,
@@ -41,7 +42,6 @@ from .git_safety import DIFF_PAYLOAD_ARGS, hook_off_args, require_pinned
 
 reap_stale_tmp_packs = _host.need_sdk("reap_stale_tmp_packs")
 redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 if TYPE_CHECKING:
     from .driver import Driver

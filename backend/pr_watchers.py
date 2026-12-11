@@ -79,9 +79,9 @@ from ..spine.git_safety import (
 from . import pr_checks, store
 from .pr_watcher_steps import WATCHER_LABEL, WATCHER_TOOLS, PassPrep, WatcherSteps, one_line
 from .redaction import redact
+from .vendor_subprocess_utf8 import UTF8_TEXT
 
 rmtree_force = _host.need_sdk("rmtree_force")
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 logger = logging.getLogger(__name__)
 

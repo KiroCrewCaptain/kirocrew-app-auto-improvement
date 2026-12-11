@@ -85,6 +85,7 @@ from typing import Any, Callable
 
 
 from ...backend.redaction import redact
+from ...backend.vendor_platform_compat import env_key_allowed
 from ...spine import agent_discovery
 from ...spine import scope as scope_util
 from ...spine.contracts import (
@@ -99,7 +100,6 @@ from ...spine.contracts import (
 )
 from ...spine.profile import CalibrationParams, ProfileFieldAliases
 
-platform_compat = _host.need_module("platform_compat")
 IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
 run_sandboxed = _host.need_sdk("run_sandboxed")
 SandboxUnavailableError = _host.need_sdk("SandboxUnavailableError")
@@ -414,12 +414,12 @@ def _measure_env(tree: Path) -> dict[str, str]:
     # A few HOST variables are still required for a subprocess to run at all (PATH) or to
     # behave like a normal user session (HOME, TMPDIR, locale). Those are matched against
     # the named allowlist above via the shared convention (exact on POSIX, case-folded on
-    # Windows — see platform_compat.env_key_allowed), so the set is auditable and cannot
-    # silently grow to include a credential.
+    # Windows; see ``backend/vendor_platform_compat.py``), so the set is auditable and a
+    # credential cannot join it unnoticed.
     env: dict[str, str] = {
         name: value
         for name, value in os.environ.items()
-        if platform_compat.env_key_allowed(name, _MEASURE_ENV_PASSTHROUGH)
+        if env_key_allowed(name, _MEASURE_ENV_PASSTHROUGH)
     }
     env["PYTHONHASHSEED"] = "0"
     env["PYTHONDONTWRITEBYTECODE"] = "1"

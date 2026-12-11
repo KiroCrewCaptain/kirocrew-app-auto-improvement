@@ -37,10 +37,9 @@ needs two kinds of host surface:
    entering it raises :class:`HostCapabilityMissing`, so the operation that
    needed it stops instead of running some other way (a missing sandbox never
    becomes an unsandboxed spawn, a missing redactor never becomes unredacted
-   text). A pure literal constant (a signal number, a sandbox file-name affix,
-   the UTF-8 subprocess keywords) falls back to the host's current literal, which
-   carries no policy. :func:`capability_issues` names every missing one, and
-   ``register_routes`` reports them through ``ctx.health``.
+   text). A pure literal constant (a signal number) falls back to the host's
+   current literal, which carries no policy. :func:`capability_issues` names
+   every missing one, and ``register_routes`` reports them through ``ctx.health``.
 
    A helper the gateway's public backend SDK (:data:`SDK`) publishes is taken
    from that SDK alone, under its SDK name, from an SDK at
@@ -68,7 +67,6 @@ import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, Awaitable, Callable
 
 logger = logging.getLogger("kirocrew.app.auto-improvement")
@@ -187,23 +185,11 @@ class Unavailable:
 
 
 #: Pure constants the app reads from the gateway, with the host's current literal
-#: as the fallback. Each is a name (a file-name affix, an exit-line prefix, a
-#: platform fact), never a policy, so a gateway that moved one still runs with the
-#: value it had. Each key is a name on ``tests/test_no_host_imports.py``'s
-#: allowlist, so the table shrinks with it.
+#: as the fallback. Each is a platform fact, never a policy, so a gateway that
+#: moved one still runs with the value it had. Each key is a name on
+#: ``tests/test_no_host_imports.py``'s allowlist, so the table shrinks with it.
 _LITERALS: dict[str, Any] = {
     "platform_compat.SIGKILL": getattr(signal, "SIGKILL", 9),
-    "sandbox.LAUNCHER_EXIT_PREFIXES": (
-        "sandbox: BLOCKED",
-        "sandbox: FATAL",
-        "sandbox: unshare(",
-        "sandbox_launcher:",
-    ),
-    "sandbox._LAUNCHER_SCRIPT_SUFFIX": ".py",
-    "sandbox._SANDBOX_ARTIFACT_PREFIX": "kirocrew_sandbox_",
-    "subprocess_utf8.UTF8_TEXT": MappingProxyType(
-        {"text": True, "encoding": "utf-8", "errors": "replace"}
-    ),
 }
 
 

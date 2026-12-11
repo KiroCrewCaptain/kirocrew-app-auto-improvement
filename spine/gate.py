@@ -37,6 +37,7 @@ from pathlib import Path
 
 
 from ..backend.redaction import redact
+from ..backend.vendor_subprocess_utf8 import UTF8_TEXT
 from .bug_gate import BugGate
 from .contracts import (
     BUG_ERROR,
@@ -54,7 +55,6 @@ from .git_safety import (
 )
 
 rmtree_force = _host.need_sdk("rmtree_force")
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 # Module logger — the gate is Phase C, where candidates are mechanically rejected before
 # they ever reach measurement. The two highest-value signals for run analysis are the

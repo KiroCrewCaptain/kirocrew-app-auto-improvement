@@ -2,8 +2,8 @@
 
 ``clone_setup`` reads the stderr of a sandboxed ``git`` probe and must tell a launcher
 death (the sandbox did not come up) from git's own refusal, or a real launcher failure
-falls back to the misleading push-isolation refusal. It keys on the gateway's own
-``sandbox.LAUNCHER_EXIT_PREFIXES`` and on the launcher's on-disk file name. These cases
+falls back to the misleading push-isolation refusal. It keys on the app's copy of the
+gateway's ``sandbox.LAUNCHER_EXIT_PREFIXES`` and on the launcher's on-disk file name. These cases
 are ported from the auto-improvement cases of Kiro Crew's
 ``test/test_sandbox_launcher_refusal.py`` and
 ``test/test_sandbox_launcher_import_hoist.py``: each prefix is produced by a real
@@ -33,9 +33,13 @@ linux_only = pytest.mark.skipif(
 
 
 def test_the_clone_probe_classifier_reads_the_sandbox_tuple() -> None:
-    # Two spellings of what the launcher says would drift apart the first time the
-    # launcher changed; the module that generates the launcher owns the one.
-    assert clone_setup._LAUNCHER_EXIT_PREFIXES is sb.LAUNCHER_EXIT_PREFIXES
+    # The app keeps a copy of the tuple (backend/vendor_sandbox.py); it must say what the
+    # installed launcher says, in the same order.
+    assert clone_setup._LAUNCHER_EXIT_PREFIXES == sb.LAUNCHER_EXIT_PREFIXES, (
+        "clone_setup's launcher prefixes are not the installed Kiro Crew's: "
+        "re-copy from the installed Kiro Crew and update the provenance sha"
+    )
+    assert type(clone_setup._LAUNCHER_EXIT_PREFIXES) is tuple
 
 
 @linux_only

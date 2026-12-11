@@ -58,6 +58,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 
+from ..backend.vendor_llm_helpers import _extract_json_of_type
+from ..backend.vendor_subprocess_utf8 import UTF8_TEXT
 from .git_safety import (
     GIT_SAFE_CONFIG,
     hook_off_args,
@@ -65,10 +67,8 @@ from .git_safety import (
     require_pinned,
 )
 
-_extract_json_of_type = _host.need("llm_helpers", "_extract_json_of_type")
 ensure_directory = _host.need_sdk("ensure_owner_only_dir")
 owner_only_opener_for = _host.need_sdk("owner_only_opener_for")
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 # How many agent-discovered surfaces to keep per cycle. The agent is asked for a small,
 # high-signal set (not an exhaustive audit) — each surface costs a full bounded
@@ -376,7 +376,7 @@ def _array_of_objects(value: Any) -> bool:
 def _extract_json_array(text: str) -> list[dict]:
     """Pull the first JSON array of objects out of an agent reply. The agent is asked to
     emit ONLY a JSON array, but models often wrap it in prose or a ```json fence —
-    extraction delegates to the shared ``llm_helpers._extract_json_of_type`` scanner
+    extraction delegates to the ``_extract_json_of_type`` scanner copied from the host
     (fence markers are just prose to it), preferring an array that actually contains
     object records. Returns [] on any parse failure, on an object-wrapped reply (the
     tool-side forcing re-emit recovers those), or when two DIFFERENT object-bearing

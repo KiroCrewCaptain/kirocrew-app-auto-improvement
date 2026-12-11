@@ -45,10 +45,10 @@ from pathlib import Path
 
 from ..backend import _host
 from ..backend.redaction import redact
+from ..backend.vendor_subprocess_utf8 import UTF8_TEXT
 from ..spine.git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
 
 redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 logger = logging.getLogger(__name__)
 
