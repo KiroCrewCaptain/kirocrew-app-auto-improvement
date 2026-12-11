@@ -87,7 +87,7 @@ class TestProtectedBranchDenylistResistsRespelling:
     and `authorize_direct_push` said yes.
 
     Reachable, not theoretical: `branch` is in `routes._CONFIG_WRITABLE`, so a
-    `PUT /config` sets it with no shape check on write, and both `commit_finding` and the
+    `PUT /settings` sets it with no shape check on write, and both `commit_finding` and the
     driver's direct-push path feed it straight to `normalize_branch`.
 
     The first fix stripped prefixes in ONE ordered pass, which still let

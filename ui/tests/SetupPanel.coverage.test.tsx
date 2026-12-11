@@ -116,7 +116,7 @@ describe('SetupPanel repository and branch steps', () => {
     expect(await screen.findByText('owner/repo')).toBeInTheDocument()
     expect(screen.getByText(i18nT('autoImprovement.pushDisabled'))).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('checkbox', { name: AUTOCOMMIT }))
-    await waitFor(() => expect(calls).toContainEqual({ method: 'PUT', path: '/config', body: { directCommit: true } }))
+    await waitFor(() => expect(calls).toContainEqual({ method: 'PUT', path: '/settings', body: { directCommit: true } }))
   })
 
   it('puts the repo name where the language places it in the current-repo line', async () => {

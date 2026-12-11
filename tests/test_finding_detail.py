@@ -375,7 +375,7 @@ class TestCommitButton:
     async def test_retargeting_during_a_run_is_refused_with_409(
         self, data_home, monkeypatch
     ) -> None:
-        """`PUT /config` mid-run would move the workspace the loop is writing to.
+        """`PUT /settings` mid-run would move the workspace the loop is writing to.
 
         `branch` is in `_CONFIG_WRITABLE` and `store.workspace_key()` reads config FRESH,
         keying on `target_url` + `branch` — so the ruler, results, PR queue and profiles all
@@ -395,7 +395,7 @@ class TestCommitButton:
 
         client = await _client()
         try:
-            res = await client.put(f"{PREFIX}/config", json={"branch": "origin/other"})
+            res = await client.put(f"{PREFIX}/settings", json={"branch": "origin/other"})
             assert res.status == 409, "a config change during a live run was not refused"
             assert (await res.json())["code"] == "run_in_progress"
 

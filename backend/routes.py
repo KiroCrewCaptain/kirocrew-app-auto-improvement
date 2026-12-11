@@ -369,7 +369,7 @@ async def _handle_setup_clone(request: web.Request) -> web.StreamResponse:
     """Validate a GitHub URL, clone it push-disabled, and record its repository as the target.
 
     This is the ONLY path that may set ``clone``/``target_url`` in config —
-    ``PUT /config`` deliberately cannot, because these decide which repository
+    ``PUT /settings`` deliberately cannot, because these decide which repository
     the agent is turned loose on. The clone itself is a blocking git subprocess,
     so it runs off the event loop.
     """
@@ -381,7 +381,7 @@ async def _handle_setup_clone(request: web.Request) -> web.StreamResponse:
     if not url:
         return web.json_response({"code": "url_required", "error": "url is required"}, status=400)
 
-    # Refuse while a run is live — the stronger form of the `PUT /config` hazard above. This
+    # Refuse while a run is live — the stronger form of the `PUT /settings` hazard above. This
     # handler sets `clone` AND `target_url`, so it repoints the tree the loop is mid-edit on and
     # moves the workspace key at the same time.
     if busy := await _refuse_while_running("retargeting the repository now would strand it."):
@@ -1015,7 +1015,7 @@ async def _handle_draft_pr(request: web.Request) -> web.StreamResponse:
     # `clone_lock` for the length of a driver build, and a run that starts in that window is now
     # mid-cycle on this very clone when `_draft` runs its checkout/apply/reset — the exact
     # mutation-races-the-loop bug the pre-lock guard is meant to stop, reached by waiting. This
-    # is the same D-95/D-96 fix `PUT /config` and `POST /setup-clone` already carry; `_run_is_active`
+    # is the same D-95/D-96 fix `PUT /settings` and `POST /setup-clone` already carry; `_run_is_active`
     # exists precisely for this in-lock check (the async guard cannot be awaited here). A 409
     # `run_in_progress` sentinel, distinguished from a real draft failure.
     _RUN_STARTED = object()
@@ -1385,7 +1385,7 @@ async def _handle_commit(request: web.Request) -> web.StreamResponse:
     ):
         return busy
 
-    # RE-CHECK inside the lock, same reason as `PUT /config`, `POST /setup-clone` and the draft
+    # RE-CHECK inside the lock, same reason as `PUT /settings`, `POST /setup-clone` and the draft
     # route: the pre-lock `_refuse_while_running` above only proves no run was live on arrival,
     # and a request that then blocks on `clone_lock` can have a run start while it waits — which
     # would put the loop mid checkout/apply/push on this clone when `commit_finding` runs the
@@ -1591,8 +1591,10 @@ async def _handle_run_stop(request: web.Request) -> web.StreamResponse:
 #: routes, in its order.
 _ROUTE_TABLE: tuple[tuple[str, str, Handler], ...] = (
     ("GET", "/health", _handle_health),
-    ("GET", "/config", _handle_get_config),
-    ("PUT", "/config", _handle_put_config),
+    # Not `/config`: the gateway answers GET/PUT `/api/apps/{name}/config` itself, ahead of
+    # every app route, and its PUT replaces config.json whole (#101).
+    ("GET", "/settings", _handle_get_config),
+    ("PUT", "/settings", _handle_put_config),
     ("POST", "/setup-clone", _handle_setup_clone),
     ("GET", "/branches", _handle_branches),
     ("GET", "/pr-status", _handle_pr_status),

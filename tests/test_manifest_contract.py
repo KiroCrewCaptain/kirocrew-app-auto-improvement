@@ -332,10 +332,17 @@ class TestTheManifest:
         for rel in manifest["skills"]:
             assert (APP_ROOT / rel / "SKILL.md").is_file(), rel
 
-    def test_the_hooks_load_and_serve_through_the_gateway(self) -> None:
+    def test_the_hooks_load_and_serve_through_the_gateway(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
         """Through the gateway's own module loader and RouteRegistry: a synthetic package,
-        relative imports into ``spine`` and ``profiles``, and a real request answered."""
+        relative imports into ``spine`` and ``profiles``, and a real request answered.
+
+        The gateway's own app-management routes are mounted first, as on a real gateway,
+        so an app route one of them also answers (``PUT /config`` replaced config.json
+        whole and wiped the connected repository, #101) fails here instead of in use."""
         import asyncio
+        import logging
         import sys
 
         # Unloading also purges every module imported from the app's own files under
@@ -352,7 +359,8 @@ class TestTheManifest:
         # tree too, and are purged with it.
         ours = {key: module for key, module in list(sys.modules.items()) if _ours(key, module)}
         try:
-            asyncio.run(self._serve_through_the_registry())
+            with caplog.at_level(logging.WARNING, logger="kiro_crew.apps.route_registry"):
+                asyncio.run(self._serve_through_the_registry())
         finally:
             sys.modules.update(ours)
             # And each one bound on its parent package again, as an import binds it.
@@ -360,15 +368,33 @@ class TestTheManifest:
                 parent, _, leaf = key.rpartition(".")
                 if parent in ours:
                     setattr(ours[parent], leaf, module)
+        shadowed = [r.getMessage() for r in caplog.records if "is not reached" in r.getMessage()]
+        assert shadowed == []
+
+    def test_no_route_sits_under_a_segment_the_gateway_answers(self) -> None:
+        """The same collision, read off the gateway's own list of reserved first segments,
+        so it does not rest on the wording of the registry's warning."""
+        from kiro_crew.apps.manifest import CORE_APP_ROUTE_SEGMENTS
+
+        from auto_improvement.backend import routes
+
+        reserved = [
+            f"{method} {path}"
+            for method, path, _handler in routes._ROUTE_TABLE
+            if path.split("/", 2)[1] in CORE_APP_ROUTE_SEGMENTS
+        ]
+        assert reserved == []
 
     async def _serve_through_the_registry(self) -> None:
         from kiro_crew.apps import module_loader
         from kiro_crew.apps.context import AppContext
         from kiro_crew.apps.module_loader import load_app_module, unload_app_modules
         from kiro_crew.apps.route_registry import RouteRegistry
+        from kiro_crew.apps.routes import register_app_routes
 
         name = "auto-improvement-loadcheck"
         app = web.Application()
+        register_app_routes(app)
         registry = RouteRegistry(app)
         ctx = AppContext(name=name, data_dir=APP_ROOT / ".loadcheck-unused", http_app=app)
         hooks = _manifest()["backend"]["hooks"]

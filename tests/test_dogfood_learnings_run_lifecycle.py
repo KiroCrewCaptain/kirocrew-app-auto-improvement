@@ -732,7 +732,7 @@ class TestSetupCannotRetargetARunThatStartedMeanwhile:
 
 
 class TestConfigWritesCannotRaceRunStartup:
-    """`PUT /config` had the same pre-lock-only guard D-95 fixed in `POST /setup-clone`: it
+    """`PUT /settings` had the same pre-lock-only guard D-95 fixed in `POST /setup-clone`: it
     refused while a run was live, then applied the patch with no lock and no re-check.
 
     `branch` is in `_CONFIG_WRITABLE` and `store.workspace_key()` reads config FRESH on every
@@ -753,7 +753,7 @@ class TestConfigWritesCannotRaceRunStartup:
 
         src = inspect.getsource(routes_mod._handle_put_config)
         assert "clone_lock()" in src, (
-            "`PUT /config` applies its patch without the clone lock, so a run starting "
+            "`PUT /settings` applies its patch without the clone lock, so a run starting "
             "concurrently can split its artifacts across two workspaces"
         )
 
@@ -786,7 +786,7 @@ class TestDraftAndCommitRecheckRunStatusInsideTheLock:
     apply / reset / push) under `clone_lock`, and each had ONLY the pre-lock
     `_refuse_while_running` guard. That guard proves no run was live when the request ARRIVED,
     not that none started while it waited on the lock — the same not-atomic gap D-95/D-96 closed
-    for `POST /setup-clone` and `PUT /config`. A run that starts during the wait is mid
+    for `POST /setup-clone` and `PUT /settings`. A run that starts during the wait is mid
     checkout/apply/push on this very clone when the draft/commit then runs the same sequence,
     reintroducing the two-mutations-in-one-clone corruption the guard exists to prevent.
 

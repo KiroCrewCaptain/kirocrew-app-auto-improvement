@@ -302,7 +302,7 @@ export default function AutoImprovementPage() {
   const [expanded, setExpanded] = useState<string | null>(null)
   const { data: config } = useQuery({
     queryKey: ['auto-improvement-config'],
-    queryFn: () => getJson<Record<string, unknown>>(`${API}/config`),
+    queryFn: () => getJson<Record<string, unknown>>(`${API}/settings`),
   })
   const { data: ruler } = useQuery({
     queryKey: ['auto-improvement-ruler'],

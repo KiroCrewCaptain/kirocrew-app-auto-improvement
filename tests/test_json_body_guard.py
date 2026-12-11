@@ -22,7 +22,7 @@ from auto_improvement.backend import routes
 
 def _req_raising(exc: Exception):
     """A real ``web.Request`` whose ``.json()`` raises *exc*."""
-    request = make_mocked_request("PUT", "/api/apps/auto-improvement/config")
+    request = make_mocked_request("PUT", "/api/apps/auto-improvement/settings")
 
     async def _json(*_args: object, **_kwargs: object) -> object:
         raise exc
@@ -32,7 +32,7 @@ def _req_raising(exc: Exception):
 
 
 def _req_returning(value: object):
-    request = make_mocked_request("PUT", "/api/apps/auto-improvement/config")
+    request = make_mocked_request("PUT", "/api/apps/auto-improvement/settings")
 
     async def _json(*_args: object, **_kwargs: object) -> object:
         return value

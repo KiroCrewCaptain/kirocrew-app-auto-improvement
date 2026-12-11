@@ -173,7 +173,7 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
   // this cannot be used to retarget the repository.
   const saveConfig = useMutation({
     mutationFn: (patch: Record<string, unknown>) =>
-      postJson<{ error?: string }>('/config', patch, 'PUT'),
+      postJson<{ error?: string }>('/settings', patch, 'PUT'),
     // A refused write (the run-in-progress 409) leaves the stored config as it was, so the
     // picker goes back to it; `configBranch` did not change, so the effect above will not.
     // The branch is read from the cache, not this render's `configBranch`: an older write

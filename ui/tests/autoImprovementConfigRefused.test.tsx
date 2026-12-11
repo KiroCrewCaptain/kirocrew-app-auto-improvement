@@ -1,5 +1,5 @@
 /**
- * A base-branch pick or the autocommit toggle that PUT /config refuses while a run is live.
+ * A base-branch pick or the autocommit toggle that PUT /settings refuses while a run is live.
  *
  * The backend answers 409 `run_in_progress` and keeps the stored config. The Repository card
  * must then show the stored branch and say why, not keep the rejected pick on screen.
@@ -34,13 +34,13 @@ function installBackend(refusal: Refusal) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(API, '')
     const method = init?.method ?? 'GET'
-    if (path === '/config' && method === 'PUT') {
+    if (path === '/settings' && method === 'PUT') {
       if (refusal === 'lost') Object.assign(config, JSON.parse(String(init?.body)))
       if (refusal === 'network' || refusal === 'lost') throw new TypeError('Failed to fetch')
       return new Response(JSON.stringify(refusal.body), { status: refusal.status })
     }
     let body: unknown = {}
-    if (path === '/config') body = config
+    if (path === '/settings') body = config
     else if (path === '/branches') body = { branches: BRANCHES }
     else if (path === '/run') body = { status: 'running', cycle: 1, kept: 0, drafted: 0 }
     else if (path === '/findings') body = { findings: [] }
@@ -65,14 +65,14 @@ function installRacingBackend() {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(API, '')
     const method = init?.method ?? 'GET'
-    if (path === '/config' && method === 'PUT') {
+    if (path === '/settings' && method === 'PUT') {
       puts += 1
       if (puts === 1) return firstHeld
       Object.assign(config, JSON.parse(String(init?.body)))
       return new Response(JSON.stringify({ config, rejected: [] }), { status: 200 })
     }
     let body: unknown = {}
-    if (path === '/config') body = config
+    if (path === '/settings') body = config
     else if (path === '/branches') body = { branches: BRANCHES }
     else if (path === '/run') body = { status: 'idle' }
     else if (path === '/findings') body = { findings: [] }
