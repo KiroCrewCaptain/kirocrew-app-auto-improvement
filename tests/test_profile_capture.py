@@ -31,10 +31,9 @@ def _git(*args: str, cwd: Path) -> None:
 
 
 @pytest.fixture()
-def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A flat repo (no ``src/``) with a real suite, plus an isolated data home."""
-    monkeypatch.setenv("KIROCREW_HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(store, "data_dir", lambda: tmp_path / "home" / "data")
+def repo(tmp_path: Path) -> Path:
+    """A flat repo (no ``src/``) with a real suite. The data home and the app's data
+    directory are the suite's own (``tests/conftest.py``)."""
     root = tmp_path / "repo"
     (root / "tests").mkdir(parents=True)
     (root / "m.py").write_text("def work():\n    return sum(i * i for i in range(20000))\n")
@@ -92,20 +91,11 @@ class TestCaptureProfile:
         prof = build_profile({"clone": str(repo), "branch": "main"})
         assert prof.capture_profile(fp="d" * 16, worktree=repo / "nope") is not None
 
-    def test_an_empty_suite_yields_a_tree_with_no_target_frames(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_an_empty_suite_yields_a_tree_with_no_target_frames(self, tmp_path: Path) -> None:
         """With nothing to collect, cProfile still records the pytest run itself, so we
         get a VALID but essentially empty tree rather than an exception. Capture is
         observability: it must never raise into the run, and it must not fabricate
         frames that were not measured."""
-        # Pin the data home. Unlike its siblings this test does not take the `repo`
-        # fixture, so nothing pinned `store.data_dir` and it read the DEVELOPER'S real
-        # `~/.kiro/crew/.../config.json` — writing profile artifacts there, and keying the
-        # workspace off whatever repo/branch happened to be configured. Order-dependent by
-        # construction; it only surfaced when the workspace key started reflecting config.
-        monkeypatch.setenv("KIROCREW_HOME", str(tmp_path / "home"))
-        monkeypatch.setattr(store, "data_dir", lambda: tmp_path / "home" / "data")
         empty = tmp_path / "elsewhere"
         (empty / "tests").mkdir(parents=True)
         prof = build_profile({"clone": str(empty), "branch": "main"})

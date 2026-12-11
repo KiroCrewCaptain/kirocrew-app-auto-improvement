@@ -30,7 +30,7 @@ kirodotdev/KiroCrew#33449 (a tighter push destination check in
 `backend/clone_setup.py`, with its tests in `tests/test_dogfood_learnings_clone.py`). The
 wheel copy's other changes since then are test relocations into its own `tests/` and
 comment rewording (#30076, #30043), which carry no behaviour. The test suite runs
-against Kiro Crew `main` `0c80aef64ec` (App Kit level 71, `tests/requirements.txt`).
+against Kiro Crew `main` `2f15927a234` (App Kit level 80, `tests/requirements.txt`).
 
 The opt-in candidate admission check of kirodotdev/KiroCrew#32301 (#28012) is ported
 with its tests: `candidateAdmissionCommand` names a project evidence checker that both

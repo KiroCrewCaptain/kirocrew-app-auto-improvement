@@ -268,9 +268,17 @@ def _isolated_kirocrew_home(tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPat
 
 @pytest.fixture(autouse=True)
 def _isolated_app_data_home(
-    tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPatch, _isolated_kirocrew_home: Path
+    _floor_monkeypatch: pytest.MonkeyPatch, _isolated_kirocrew_home: Path
 ) -> Path:
-    """Point the app's data root, and with it the clone scratch, at this test's temp directory.
+    """Install the app's data directory in this test's data home, and point the app's data
+    root, and with it the clone scratch, at it.
+
+    The directory is where the gateway keeps it, ``app_dir(store.APP_NAME) / "data"``, named
+    by the resolver the host's own ``hide_data_home`` check uses
+    (``kiro_crew.apps.manager.app_dir``) and created owner-only the way the gateway's
+    ``app_data_dir`` creates it. A spawn given the bound context is checked against that
+    directory, which must exist (kirodotdev/KiroCrew#50630), so the context is one the
+    gateway would hand the app.
 
     Only ``data_dir`` is redirected, not ``workspace_dir``: every other path in
     :mod:`..backend.store` derives from it, so one seam covers config, the per-repo
@@ -288,14 +296,17 @@ def _isolated_app_data_home(
     every reader of the home, including the ones no fixture knows about.
 
     This is STRICTER than the rootdir conftest's own per-test pin, and the difference is what
-    it is here for: the home lands under THIS test's ``tmp_path``, beside the app's own data
-    dir, so the two coincide and a fixture path is coherent across both.
+    it is here for: the home lands under THIS test's ``tmp_path``, and the app's own data dir
+    sits inside it, as it does under the gateway, so a fixture path is coherent across both.
     ``test_data_home_isolation.py::test_the_config_home_resolver_is_the_tests_temp_dir``
     fails without it — the rootdir home is under its own isolation root, a tmp dir but not
     this one.
     """
-    data = tmp_path / "app-data-home"
-    data.mkdir(parents=True, exist_ok=True)
+    from kiro_crew.apps.manager import app_dir
+    from kiro_crew.owner_only_files import ensure_directory
+
+    data = app_dir(store.APP_NAME) / "data"
+    ensure_directory(data)
     _floor_monkeypatch.setattr(store, "data_dir", lambda: data)
     return data
 
@@ -369,23 +380,22 @@ def _no_gateway_loop_left_attached(_floor_monkeypatch: pytest.MonkeyPatch) -> No
 
 @pytest.fixture(autouse=True)
 def bound_ctx(
-    tmp_path: Path, _isolated_kirocrew_home: Path, _floor_monkeypatch: pytest.MonkeyPatch
+    _isolated_app_data_home: Path, _floor_monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[object]:
     """The context the gateway hands the hooks, bound for every test.
 
     The host's own ``AppContext`` (so ``ctx.require_owner`` is the gateway's owner
-    gate and ``ctx.sdk_level`` its level), naming the test's app data directory, with
-    the audit writer the gateway's context factory gives every app. A test that models
-    a gateway without a seam replaces it.
+    gate and ``ctx.sdk_level`` its level), naming the app data directory installed in
+    the test's data home (:func:`_isolated_app_data_home`), with the audit writer the
+    gateway's context factory gives every app. A test that models a gateway without a
+    seam replaces it.
     """
     from kiro_crew.apps.audit_sdk import AuditSDK
     from kiro_crew.apps.context import AppContext
 
-    data = tmp_path / "app-data-home"
-    data.mkdir(parents=True, exist_ok=True)
     ctx = AppContext(
         name=store.APP_NAME,
-        data_dir=data,
+        data_dir=_isolated_app_data_home,
         audit=AuditSDK(store.APP_NAME, named_by_gateway=True),
     )
     # What one test found missing from the host (a test models a stripped gateway) is
@@ -426,19 +436,17 @@ def _no_run_left_registered(bound_ctx: object) -> Iterator[None]:
 
 
 @pytest.fixture
-def shipped_data_home(bound_ctx: object, _floor_monkeypatch: pytest.MonkeyPatch) -> Path:
+def shipped_data_home(
+    bound_ctx: object, _isolated_app_data_home: Path, _floor_monkeypatch: pytest.MonkeyPatch
+) -> Path:
     """The production data layout: ``store.data_dir()`` is the shipped function again,
-    reading ``ctx.data_dir``, and the bound context names the directory the gateway
-    hands the app, ``<data home>/apps/auto-improvement/data``.
+    reading ``ctx.data_dir``, which names the directory the gateway hands the app,
+    ``<data home>/apps/auto-improvement/data`` (:func:`_isolated_app_data_home`).
 
     For a test about where files land, rather than about what is in them.
     """
-    from kiro_crew.config.paths import config_dir
-
-    data = Path(config_dir()) / "apps" / store.APP_NAME / "data"
-    _floor_monkeypatch.setattr(bound_ctx, "data_dir", data)
     _floor_monkeypatch.setattr(store, "data_dir", _SHIPPED_DATA_DIR)
-    return data
+    return _isolated_app_data_home
 
 
 @pytest.fixture
