@@ -132,16 +132,21 @@ change here.
 
 ## What carried over unchanged
 
-- `app.json` `name` (`auto-improvement`), `version` (`1.0.0`), `author`,
+- `app.json` `name` (`auto-improvement`), `version` (`1.0.13`), `author`,
   `permissions`, `dependencies`, `platform`, `defaultEnabled: false`, `agents`,
   `skills`, the MCP server's key and auto-approved tools, and every display field
   (`displayName`, `description`, `tags`, `highlights`, `useCases`, `configuration`).
   `tests/test_manifest_contract.py` compares them with the built-in's manifest
-  (`tests/fixtures/builtin-app.json`), because adoption refuses a manifest that
-  widens a grant or forces the app off. `permissions.members` (App Kit level 31: the
-  app's own Bots, created, run through `ctx.turns` and retired, never anyone else's)
-  is declared by the built-in too, so adoption sees no widening. It is kept for one
-  job: retiring the Scout and Engineer Bots an earlier version made (below).
+  (`tests/fixtures/builtin-app.json`, the copy at kirodotdev/KiroCrew@c6a006f7287),
+  because adoption refuses a manifest that widens a grant or forces the app off.
+  `permissions.members` (App Kit level 31: the app's own Bots, created, run through
+  `ctx.turns` and retired, never anyone else's) is declared by the built-in too, so
+  adoption sees no widening. It is kept for one job: retiring the Scout and Engineer
+  Bots an earlier version made (below).
+  `permissions.unattended` is declared by the built-in too (kirodotdev/KiroCrew#50818),
+  which keeps it held until the owner approves it, so it is no widening either.
+  `permissions.agentTurns` and `agents/pr-fixer.json` remain ahead of that copy, the
+  only difference `tests/test_manifest_contract.py` names (gap 15).
 - `agents/*.json` and `skills/*/SKILL.md`, byte for byte but for the Scout's and the
   Engineer's tools and prompts (below), so the materialized agent
   names (`auto-improvement-discovery`, `-pr-author`, `-scout`, `-engineer`) and skill
@@ -433,11 +438,12 @@ gets the same sink.
     (`agent_turn_unattended.unasked_tools_refusal`, keyed on `ACP_BACKEND_KAS` and
     `ACP_BACKEND_KIRO`): KAS asks before every read and search, so discovery runs there;
     Kiro CLI does not, so it is refused there, and any other engine is refused as
-    unknown, each with its own message. The adoption pin cannot move to a tree that
-    declares `permissions.unattended` until Kiro Crew's built-in copy declares it too:
-    adoption refuses an unattended grant the copy did not hold
-    (`builtin_adoption_checks.widening_refusal`), so `tests/test_manifest_contract.py`
-    names the two flags and the new agent as the only difference from that copy.
+    unknown, each with its own message. Adoption refuses an unattended grant the
+    built-in copy did not hold (`builtin_adoption_checks.widening_refusal`). Kiro Crew's
+    copy declares `permissions.unattended` as of kirodotdev/KiroCrew#50818 and holds it
+    until the owner approves it, so the adoption pin can move to this tree with the
+    release handoff (below). `permissions.agentTurns` and `agents/pr-fixer.json` remain
+    ahead of that copy, the only difference `tests/test_manifest_contract.py` names.
     The PR watcher's turn is a pooled task too, on its own `auto-improvement-pr-fixer`
     agent, which declares exactly `fs_read`, `grep` and `fs_write`. The shell steps its
     agent used to run are the app's (`backend/pr_watcher_steps.py`): the suite through the
