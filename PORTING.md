@@ -132,13 +132,16 @@ change here.
 
 ## What carried over unchanged
 
-- `app.json` `name` (`auto-improvement`), `version` (`1.0.13`), `author`,
+- `app.json` `name` (`auto-improvement`), `author`,
   `permissions`, `dependencies`, `platform`, `defaultEnabled: false`, `agents`,
   `skills`, the MCP server's key and auto-approved tools, and every display field
   (`displayName`, `description`, `tags`, `highlights`, `useCases`, `configuration`).
   `tests/test_manifest_contract.py` compares them with the built-in's manifest
   (`tests/fixtures/builtin-app.json`, the copy at kirodotdev/KiroCrew@c6a006f7287),
   because adoption refuses a manifest that widens a grant or forces the app off.
+  This tree's `version` is never below the built-in's, in
+  `tests/fixtures/builtin-app.json`, so a release here can move ahead of it
+  (`test_the_version_is_never_below_the_builtins`).
   `permissions.members` (App Kit level 31: the app's own Bots, created, run through
   `ctx.turns` and retired, never anyone else's) is declared by the built-in too, so
   adoption sees no widening. It is kept for one job: retiring the Scout and Engineer
