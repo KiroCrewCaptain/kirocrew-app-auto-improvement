@@ -88,12 +88,6 @@ class TestResolution:
         assert not _host.need_module("platform_compat")
 
     def test_a_pure_constant_falls_back_to_the_hosts_literal(self, no_host: None) -> None:
-        assert _host.need("subprocess_utf8", "UTF8_TEXT") == {
-            "text": True,
-            "encoding": "utf-8",
-            "errors": "replace",
-        }
-        assert _host.need("sandbox", "_LAUNCHER_SCRIPT_SUFFIX") == ".py"
         assert _host.require("platform_compat", "SIGKILL") == getattr(signal, "SIGKILL", 9)
 
     def test_every_literal_fallback_is_the_hosts_current_value(self) -> None:

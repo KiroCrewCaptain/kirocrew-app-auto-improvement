@@ -1,5 +1,5 @@
 """The spine's agent-reply JSON extraction, consolidated onto the shared
-``llm_helpers._extract_json_of_type`` scanner.
+``_extract_json_of_type`` scanner the app copies from Kiro Crew.
 
 Locks the call-site behaviors ``_extract_json_array`` / ``_has_json_array``
 provide to ``discover_surfaces_via_agent``: fenced replies, stray bracketed

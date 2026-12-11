@@ -21,8 +21,6 @@ NOTE: this module shells out to ``git worktree`` only. It contains no target tok
 
 from __future__ import annotations
 
-from ..backend import _host
-
 import hashlib
 import logging
 import subprocess
@@ -30,6 +28,7 @@ from pathlib import Path
 
 
 from ..backend.redaction import redact
+from ..backend.vendor_subprocess_utf8 import UTF8_TEXT
 from . import ledger as L
 from .contracts import TRACK_BUG, Candidate, Proposal, TargetProfile
 from .git_safety import (
@@ -40,8 +39,6 @@ from .git_safety import (
     payload_env,
     require_pinned,
 )
-
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 
 class DiffCaptureError(RuntimeError):

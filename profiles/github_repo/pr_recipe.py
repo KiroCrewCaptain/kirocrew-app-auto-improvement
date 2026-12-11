@@ -14,12 +14,12 @@ all and how it is narrowed.
 
 from __future__ import annotations
 
-from ...backend import _host
-
 import re
 import shutil
 import subprocess
 from pathlib import Path
+
+from ...backend.vendor_subprocess_utf8 import UTF8_TEXT
 
 # Re-exports: established importers and tests reach the shared helpers through this
 # module's historical names, and keeping them importable here means a provider-agnostic
@@ -34,8 +34,6 @@ from ..pr_recipe_base import (  # noqa: F401
     _redact_prose,
     _strip_leading_h1,
 )
-
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 #: Draft-only PR creation. ``--draft`` is load-bearing: it is the mechanical half
 #: of the draft-only policy the spine enforces. Never add ``--web`` (opens a

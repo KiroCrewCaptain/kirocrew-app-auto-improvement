@@ -20,12 +20,10 @@ silently fixing nothing.
 
 from __future__ import annotations
 
-from ..backend import _host
-
 import subprocess
 from pathlib import Path
 
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
+from ..backend.vendor_subprocess_utf8 import UTF8_TEXT
 
 
 def scoped_relpaths(clone: Path, base_ref: str, *, runner=subprocess.run) -> set[str] | None:

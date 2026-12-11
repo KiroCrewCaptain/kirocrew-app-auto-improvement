@@ -28,8 +28,6 @@ stub profile (mirrors ``autoloop.py --dry-run``).
 
 from __future__ import annotations
 
-from ..backend import _host
-
 import argparse
 import logging
 import math
@@ -42,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+from ..backend.vendor_subprocess_utf8 import UTF8_TEXT  # noqa: F401 - kept on this surface
 from . import driver_commit as _driver_commit
 from . import driver_git as _driver_git
 from . import driver_publish as _driver_publish
@@ -70,8 +69,6 @@ from .pr_pipeline import CrPipeline
 from .preflight import PreflightResult
 from .proposer import Proposer
 from .push_policy import normalize_branch  # noqa: F401
-
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 
 @dataclass
