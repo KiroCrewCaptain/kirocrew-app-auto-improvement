@@ -308,16 +308,21 @@ def handle(request: dict[str, Any]) -> dict[str, Any] | None:
         # and an unknown key was silently ignored instead of refused. The shared validator
         # is fail-closed for exactly this boundary (untrusted `tools/call`), so use it
         # rather than a local check that would drift from the schema in `_schema()`.
-        # Stays function-local, unlike `redact`/`sel` which were hoisted: this one has an
-        # explicit `except ImportError` fallback, which is the `top-level-imports` rule's
-        # documented optional-dependency exemption. Hoisting it would make an absent
-        # validator an import-time crash of the whole server instead of a skipped check.
+        # Resolved at call time, so a gateway without the check still starts the server and
+        # answers `initialize` and `tools/list`; a `tools/call` it cannot check is refused
+        # here, never let through. `_host` reports a missing check as `HostCapabilityMissing`,
+        # an `ImportError`: the module does not import, it lacks the name, or (through
+        # `require_sdk`) the SDK is below the app's level. An `ImportError` raised by the
+        # check itself means it did not run either.
         try:
             validate_mcp_tool_arguments = _host.require("validation", "validate_mcp_tool_arguments")
 
             validate_mcp_tool_arguments(args, _input_schema(name))
-        except ImportError:  # pragma: no cover - the validator ships with the package
-            pass
+        except ImportError:
+            _audit(
+                safe_name, outcome="denied", request_id=req_id, error="argument_check_unavailable"
+            )
+            return _error(req_id, _INVALID_PARAMS, "invalid arguments: argument check unavailable")
         except Exception as exc:  # noqa: BLE001 - a schema violation is a client error
             # Redacted like the other error paths: a schema validator quotes the OFFENDING
             # VALUE, which is caller-supplied, so this reaches the model too. Not named by
