@@ -104,6 +104,13 @@ IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
 run_sandboxed = _host.need_sdk("run_sandboxed")
 SandboxUnavailableError = _host.need_sdk("SandboxUnavailableError")
 
+#: The App Kit level of ``hide_kiro_home`` on ``run_sandboxed``. Beside ``hide_data_home``
+#: it hides kiro-cli's own folders whole, ``~/.kiro`` and the one ``KIRO_HOME`` names, with
+#: the four governance ceilings in them still readable and never writable. A keyword is
+#: detected by the SDK's level (:func:`_host.sdk_seam_level`), since an older
+#: ``run_sandboxed`` raises ``TypeError`` for it.
+HIDE_KIRO_HOME_LEVEL = 93
+
 logger = logging.getLogger(__name__)
 
 #: The metric's unit. Wall-clock seconds of the repo's own suite — the one number
@@ -327,6 +334,12 @@ def _run(
     # The write-protected folders outside the data home stay masked too (`~/.kiro/agents`,
     # `~/.kiro/mates` and the rest of `~/.kiro`): `write_protected_targets_beside` names
     # them without a folder that holds a ceiling, which the SDK refuses to hide.
+    # From App Kit level 93 `hide_kiro_home` hides kiro-cli's own folders whole as well:
+    # `~/.kiro` and a relocated `KIRO_HOME`, with the files directly in them and any folder
+    # the child makes there, which the folders named above leave visible. Below that level
+    # the mask is the one above, as before. A layout that keyword refuses (a `KIRO_HOME`
+    # that is or holds the home folder, or `~/.kiro/crew` linked to the data home) refuses
+    # the step like any mask that cannot apply; it is never retried with the smaller mask.
     # Belt and braces: strip credential-shaped names after layering, so neither the
     # caller's dict nor a gap in the shared scrub list can hand a token to agent-authored
     # test code. See `push_policy.CREDENTIAL_ENV_MARKERS`.
@@ -358,8 +371,11 @@ def _run(
     unmet = folders.unmet(hidden)
     if unmet:
         raise WriteProtectedFolderRefused(unmet)
+    mask: dict[str, Any] = {"extra_hidden_dirs": hidden, "hide_data_home": _host.bound() or True}
+    if _host.sdk_seam_level() >= HIDE_KIRO_HOME_LEVEL:
+        mask["hide_kiro_home"] = True
     try:
-        return _spawn(extra_hidden_dirs=hidden, hide_data_home=_host.bound() or True)
+        return _spawn(**mask)
     except SandboxUnavailableError:
         # Windows has no sandbox backend, so no mask reaches a child there, and every child
         # ran unmasked before this mask existed; it still does there, and only there. On
