@@ -38,16 +38,15 @@ keep paths ask before the provisional commit, and only a fresh, matching `admitt
 answer keeps the candidate (`spine/candidate_admission.py`, `spine/driver.py`,
 `backend/runner.py`, `docs/MANUAL.md` section 7, `tests/test_candidate_admission.py`).
 The checker runs in a `strict` sandbox like the tests', so `write_protected_targets` moved
-from `profiles/github_repo/profile.py` to `spine/push_policy.py`, which both spawns share,
-and `popen_limited` and `sandboxed_spawn_argv` resolve through `_host.need` as the other
-`kiro_crew.sandbox` names do. The tests' own spawn has since moved onto the backend SDK's
-`run_sandboxed` with `hide_data_home` (below); the checker keeps the private pair until
-its child can be stopped as a process group through the SDK. The checker leads its own process group, and when the
-check ends, by an answer or a timeout, the whole group is killed before the clone is
-checked (`platform_compat.kill_popen_tree`, `kill_process_group` and `pgroup_exists`,
-through `_host.need`). The checker is POSIX only: a configured command refuses the run
-on Windows, where a process it left running could not be stopped with it. Both as
-kirodotdev/KiroCrew#32301 does.
+from `profiles/github_repo/profile.py` to `spine/push_policy.py`, which both spawns share.
+Both now run through the backend SDK with `hide_data_home` and the rows of
+`write_protected_targets_beside` (below): the tests through `run_sandboxed`, the checker
+through `run_sandboxed_async`. The checker leads its own process group, and when the
+check ends, by an answer or a timeout, the SDK kills the whole group before the clone is
+checked (`reap_group=True`, App Kit level 82). On a gateway below level 82 the checker
+is not started and the candidate is refused as one whose checker could not run. The
+checker is POSIX only: a configured command refuses the run on Windows, where a process
+it left running could not be stopped with it, as kirodotdev/KiroCrew#32301 does.
 
 GitLab support, kirodotdev/KiroCrew#22408, is ported with its tests: a repository URL
 on gitlab.com, or on a self-managed GitLab host the operator lists in
@@ -286,7 +285,7 @@ else, from an SDK at `REQUIRED_SDK_LEVEL` or later. `_host.seam(name, level=)` r
 the App Kit level that published it, and `_host.SDK_NAMES` lists the SDK names the app
 takes. `tests/test_no_host_imports.py` holds the reach to what it is today and lets it
 only shrink: every private name handed to `_host` is on a frozen allowlist (107 names
-when it landed, 19 now), and a change that stops using one removes it from the list.
+when it landed, 14 now), and a change that stops using one removes it from the list.
 Six small pure helpers are copies in the app instead, in `backend/vendor_*.py`:
 `subprocess_utf8.UTF8_TEXT`, `llm_helpers._extract_json_of_type`,
 `platform_compat.env_key_allowed` and the sandbox launcher's `LAUNCHER_EXIT_PREFIXES`,
@@ -305,8 +304,7 @@ none is left: the member session runtime the crew runner borrowed went with it.
 | `kiro_crew.json_line` | `parse_json_object_line`, `recover_line_id` | `backend/mcp_server.py:25` | the line-delimited JSON reader contract (stdio MCP server) | no MCP server | none needed: pure, could be restated |
 | `kiro_crew.platform.context` | `redact_log_via_context` | `profiles/github_repo/pr_recipe.py:46` `spine/driver_commit.py:25` `spine/driver_publish.py:25` | `redact_log_via_context`: the active platform context's redaction for an operational log line, run whatever the owner's redaction setting says; a line it cannot scan is withheld | the log call refuses, so the step that logs stops | an always-scan form of the SDK's `scrub_outbound` |
 | `kiro_crew.platform.update_governance` | `nested_repo_exec_driver_reason` | `spine/git_safety.py:78` | `nested_repo_exec_driver_reason`: refuse a nested repository's exec drivers | no host-side git (refused) | part of the hardened host-git helper |
-| `kiro_crew.platform_compat` | `SIGKILL`, `kill_popen_tree`, `kill_process_group`, `pgroup_exists` | `spine/candidate_admission.py` (kirodotdev/KiroCrew#32301) | `SIGKILL` (a literal), and the admission checker's process-group kill | the literal falls back; the helpers refuse | none: App Kit names `platform_compat` as the module apps route platform decisions through |
-| `kiro_crew.sandbox` | `popen_limited`, `sandboxed_spawn_argv` | `spine/candidate_admission.py:36` (kirodotdev/KiroCrew#32301) | `sandboxed_spawn_argv` and `popen_limited` (the admission-check child in the gateway's OS sandbox); the measurement child moved to the SDK's `run_sandboxed`, so `run_limited` left the list | no child process at all (never an unsandboxed one) | an app-scoped sandboxed subprocess on the context |
+| `kiro_crew.platform_compat` | `SIGKILL` | `spine/candidate_admission.py:36` (kirodotdev/KiroCrew#32301) | `SIGKILL` (a literal, no longer read: the checker's process group is killed by the SDK's `reap_group`) | the literal falls back | none: App Kit names `platform_compat` as the module apps route platform decisions through |
 | `kiro_crew.sandbox_spawn` | `scrub_env` | `backend/deps.py:25` | `scrub_env`, the credential scrub of a child's environment | no dependency install (refused) | part of the sandboxed-subprocess seam |
 | `kiro_crew.security` | `write_protected_home_paths` | `spine/push_policy.py:301` | `write_protected_home_paths`, the write-protected rows the measurement and admission-check children mask | no measurement | part of a sensitive-path predicate on the context |
 | `kiro_crew.security.paths_lists` | `_KIRO_PERMISSION_RULE_LEAVES` | `spine/push_policy.py:304` | the kiro-cli permission-rule leaves on the write tier, which the write-protected mask of the tests and the checker leaves out | nothing is left out: a gateway without the list has none of them on its write tier | part of a sensitive-path predicate on the context |
@@ -432,17 +430,21 @@ until that path gets the same sink.
     member-provisioning names and the crew runner's member-execution names are gone.
     `ctx.members` stays for `ctx.members.retire`, which removes the two Bots an earlier
     version made (`backend/legacy_bots.py`).
-14. **The admission checker's sandbox.** The gate's test child runs through the backend
-    SDK's `run_sandboxed` with `hide_data_home`, but the candidate admission checker still
-    goes through the private `sandbox.sandboxed_spawn_argv` and `sandbox.popen_limited`
-    with `write_protected_targets()`, because it must lead its own process group so that
-    the whole group can be stopped when the check ends, and the SDK has no sandboxed
-    `Popen` that does that yet. Its request names no clone and its child starts in the
-    checker's own directory. Under the default data home the clones now sit inside the
-    `~/.kiro` that mask hides, so a checker that went looking for one no longer finds it;
-    under a relocated data home nothing changes for it. When the SDK grows
-    that spawn the checker moves onto it with `hide_data_home`, and the four private names
-    go.
+14. **The admission checker's sandbox (closed on App Kit level 82).** The candidate
+    admission checker runs through the backend SDK's `run_sandboxed_async` with
+    `hide_data_home` and `write_protected_targets_beside`, as the gate's test child does,
+    and `reap_group=True` stops its whole process group when the check ends, so the
+    private `sandbox.sandboxed_spawn_argv`, `sandbox.popen_limited` and the three
+    `platform_compat` kill helpers are gone. Its request names no clone and its child
+    starts in the checker's own directory. The data home is hidden from it in every
+    layout, a relocated one included, and the four governance ceilings stay readable to
+    it, as they are to the gate's tests. The gate's costs above apply to it too: each
+    write-protected folder missing from `~/.kiro` is made before it starts, a file at one
+    of those names refuses it, and a regular file directly in `~/.kiro` is no longer
+    hidden. An answer over 64 KiB still refuses the candidate, and its stderr, which was
+    discarded, is now read under the same cap, so more than 64 KiB plus one byte there
+    refuses it too. A gateway below level 82 refuses every candidate rather than start
+    the checker without the group kill.
 15. **Discovery on the gateway's turn pool (App Kit levels 38, 43, 44).** Discovery's
     read-only turn is an unattended pooled task (`spine/turn_pool.py`,
     `ctx.turns.pool().run(..., unattended=True)`) on the app's own

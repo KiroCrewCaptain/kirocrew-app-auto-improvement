@@ -79,9 +79,11 @@ APP_NAME = "auto-improvement"
 #: name used here is older (``ctx.sealed_record`` and ``SealedRecordUnreadable`` 54;
 #: ``current_process_identity`` and ``pid_identity_alive`` 27; ``ctx.data_home`` 26; the
 #: owner-only file, git-pack, GitLab-host, sandbox-tier and ``isolated_python_argv`` names
-#: 21 and 22; ``GitHookScanError`` 17; the rest of the SDK, ``run_sandboxed`` and
-#: ``SandboxUnavailableError`` among it, 7; ``ctx.lifecycle`` 2; structural route records
-#: and ``ctx.require_owner`` 1).
+#: 21 and 22; ``GitHookScanError`` 17; the rest of the SDK, ``run_sandboxed``,
+#: ``run_sandboxed_async`` and ``SandboxUnavailableError`` among it, 7; ``ctx.lifecycle`` 2;
+#: structural route records and ``ctx.require_owner`` 1). One keyword is later:
+#: ``reap_group`` on ``run_sandboxed_async`` (82), which ``spine/candidate_admission.py``
+#: checks against ``SDK_LEVEL`` itself, so below it only the admission checker refuses.
 REQUIRED_SDK_LEVEL = 71
 
 #: The App Kit level of structural route records and ``ctx.require_owner``.
@@ -318,7 +320,12 @@ _SDK_LITERALS: dict[str, Any] = {"IS_WINDOWS": sys.platform == "win32"}
 #: SDK exception classes the app names in an ``except`` clause. Without the SDK the
 #: stand-in is a fresh :class:`HostCapabilityMissing` subclass, which nothing raises.
 _SDK_EXCEPTIONS = frozenset(
-    {"GitHookScanError", "SandboxUnavailableError", "SealedRecordUnreadable"}
+    {
+        "GitHookScanError",
+        "OutputLimitExceeded",
+        "SandboxUnavailableError",
+        "SealedRecordUnreadable",
+    }
 )
 
 
@@ -367,6 +374,8 @@ def require_sdk(name: str) -> Any:
 SDK_NAMES: tuple[str, ...] = (
     "GitHookScanError",
     "IS_WINDOWS",
+    "OutputLimitExceeded",
+    "SDK_LEVEL",
     "SandboxUnavailableError",
     "SealedRecordUnreadable",
     "atomic_write",
@@ -386,6 +395,7 @@ SDK_NAMES: tuple[str, ...] = (
     "replace_with_retry",
     "rmtree_force",
     "run_sandboxed",
+    "run_sandboxed_async",
     "scrub_outbound",
 )
 

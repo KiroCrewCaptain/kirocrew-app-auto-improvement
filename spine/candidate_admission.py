@@ -9,13 +9,11 @@ object whose ``request_sha256`` is the SHA-256 of the exact request bytes and wh
 
 from __future__ import annotations
 
-import contextlib
+import asyncio
 import hashlib
 import json
 import os
 import subprocess
-import tempfile
-import time
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -23,21 +21,31 @@ from typing import TYPE_CHECKING
 from ..backend import _host
 from . import ledger as L
 from .driver_git import _git
-from .push_policy import normalize_branch, strip_credential_env, write_protected_targets
+from .push_policy import (
+    make_write_protected_folders,
+    normalize_branch,
+    strip_credential_env,
+    write_protected_targets_beside,
+)
 
 if TYPE_CHECKING:
     from .contracts import Proposal
     from .driver import Driver
 
+#: No longer read here: the checker's group is killed by the SDK (``reap_group``). The
+#: literal stays bound until the host-name allowlist takes its last literal off.
 SIGKILL = _host.need("platform_compat", "SIGKILL")
-kill_popen_tree = _host.need("platform_compat", "kill_popen_tree")
-kill_process_group = _host.need("platform_compat", "kill_process_group")
-pgroup_exists = _host.need("platform_compat", "pgroup_exists")
-popen_limited = _host.need("sandbox", "popen_limited")
-sandboxed_spawn_argv = _host.need("sandbox", "sandboxed_spawn_argv")
+OutputLimitExceeded = _host.need_sdk("OutputLimitExceeded")
+run_sandboxed_async = _host.need_sdk("run_sandboxed_async")
 
 MAX_RESPONSE_BYTES = 65536
 TIMEOUT_S = 60
+
+#: The App Kit level that publishes ``reap_group`` on ``run_sandboxed_async``: the kill of
+#: the checker's process group once the checker exits on its own, as an answer ends it.
+#: A gateway below it ends nothing the checker left running after an answer, so the
+#: checker does not run there and the keep it guards is refused.
+REAP_GROUP_LEVEL = 82
 
 #: Only POSIX gives the checker a process group that can be killed whole once the check
 #: ends. On Windows a process the checker left running would outlive the check, so a
@@ -66,79 +74,50 @@ def parse_command(value: object) -> tuple[str, ...] | None:
     return tuple(value)
 
 
-def _exited_unreaped(proc: subprocess.Popen[bytes], seconds: float) -> bool:
-    """Whether the checker exited within ``seconds``. Where ``os.waitid`` exists it is not
-    reaped, so its pid still names its process group when :func:`_stop_group` kills it."""
-    waitid = getattr(os, "waitid", None)
-    if waitid is None:
-        try:
-            proc.wait(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            return False
-        return True
-    end = time.monotonic() + seconds
-    while True:
-        try:
-            if waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
-                return True
-        except ChildProcessError:
-            return True
-        if time.monotonic() >= end:
-            return False
-        time.sleep(0.02)
-
-
-def _stop_group(proc: subprocess.Popen[bytes]) -> None:
-    """Kill whatever the check left in the checker's process group, then reap the checker.
-
-    The group is killed while the checker is unreaped, so its id cannot name another group.
-    Where the checker was already reaped, the group is killed only while a member still holds
-    its id, which keeps it from being reissued.
-    """
-    kill_popen_tree(proc)
-    proc.wait()
-    if os.name == "posix" and pgroup_exists(proc.pid):
-        with contextlib.suppress(OSError, ValueError):
-            kill_process_group(proc.pid, SIGKILL)
+def _reaps_group() -> bool:
+    """Whether the gateway's backend SDK kills the checker's group after a normal exit."""
+    level = _host.sdk("SDK_LEVEL")
+    return type(level) is int and level >= REAP_GROUP_LEVEL
 
 
 def _ask(argv: tuple[str, ...], request: bytes) -> tuple[int, bytes]:
     """Run the checker in the gate's sandbox; return its exit code and bounded stdout.
 
     The checker leads its own process group, and whatever it answers that whole group is
-    killed before this returns, so nothing it started still runs when the clone is checked.
+    killed before this returns (``reap_group``), so nothing it started still runs when the
+    clone is checked, unless it left the group. The sandbox is the one the target
+    repository's tests get: ``strict``, the whole data home hidden but its four governance
+    files, and the write-protected folders beside it hidden, each made first when missing.
+    Below :data:`REAP_GROUP_LEVEL` nothing is started.
     """
-    sandboxed, env, cleanup = sandboxed_spawn_argv(
-        list(argv), mode="strict", extra_hidden_dirs=write_protected_targets()
+    if not _reaps_group():
+        raise _host.HostCapabilityMissing(
+            "the Kiro Crew gateway does not stop the checker's process group after it answers "
+            f"(App Kit level {REAP_GROUP_LEVEL} or later), so the checker was not run"
+        )
+    data_home = _host.seam("data_home", level=26)
+    folders = make_write_protected_folders(data_home)
+    hidden = write_protected_targets_beside(data_home)
+    if folders.unmet(hidden):
+        # As the gate does: a folder the mask cannot hide is never left open beside it.
+        raise ValueError("a write-protected folder cannot be hidden from the checker")
+    done = asyncio.run(
+        run_sandboxed_async(
+            list(argv),
+            mode="strict",
+            env=strip_credential_env(dict(os.environ)),
+            input=request,
+            timeout=TIMEOUT_S,
+            cwd=str(Path(argv[0]).parent),
+            # Both pipes are capped just past the largest answer, so a runaway checker
+            # cannot fill memory.
+            max_output_bytes=MAX_RESPONSE_BYTES + 1,
+            extra_hidden_dirs=hidden,
+            hide_data_home=_host.bound() or True,
+            reap_group=True,
+        )
     )
-    try:
-        # Output goes to a file, not a pipe, so a runaway checker cannot fill memory.
-        with tempfile.TemporaryFile() as out:
-            proc = popen_limited(
-                sandboxed,
-                stdin=subprocess.PIPE,
-                stdout=out,
-                stderr=subprocess.DEVNULL,
-                cwd=str(Path(argv[0]).parent),
-                env=strip_credential_env(env),
-                start_new_session=True,
-            )
-            try:
-                # The request is a few hundred bytes, well inside a pipe buffer, so this
-                # write cannot wait on a checker that never reads it.
-                if proc.stdin is not None:
-                    with contextlib.suppress(BrokenPipeError), proc.stdin:
-                        proc.stdin.write(request)
-                exited = _exited_unreaped(proc, TIMEOUT_S)
-            finally:
-                _stop_group(proc)
-            if not exited:
-                raise subprocess.TimeoutExpired(list(argv), TIMEOUT_S)
-            out.seek(0)
-            return proc.returncode, out.read(MAX_RESPONSE_BYTES + 1)
-    finally:
-        if cleanup:
-            Path(cleanup).unlink(missing_ok=True)
+    return done.returncode, done.stdout
 
 
 def _clone_state(driver: Driver) -> tuple[str, str, str] | None:
@@ -161,7 +140,15 @@ def _verdict(argv: tuple[str, ...], request: bytes) -> str:
         code, out = _ask(argv, request)
     except subprocess.TimeoutExpired:
         return "timed out"
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+    except OutputLimitExceeded:
+        return "invalid response"
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+        subprocess.SubprocessError,
+        _host.HostCapabilityMissing,
+    ):
         return "could not run"
     if code != 0:
         return f"exit {code}"

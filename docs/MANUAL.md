@@ -292,13 +292,19 @@ a folder cannot be created, the tests do not run and the error names that path: 
 with a folder and run again. Where no sandbox can hide the data home the tests do not run,
 except on Windows, where they run unmasked as before.
 
-The checker runs in a `strict` sandbox from its
-own directory, with credential directories, credential environment variables and
-`~/.kiro` hidden. It runs in its own process group, and when the check ends, by an
-answer or at the 60-second limit, that whole group is stopped before the clone is
-checked: a process the checker left running is stopped with it unless it left the
-group. Install it outside `~/.kiro/crew`, and give it evidence it can read without
-credentials. It can only add a refusal: every built-in gate still runs.
+The checker runs in a `strict` sandbox from its own directory, with the same mask as the
+tests: credential directories and credential environment variables hidden, the data home
+and the kiro-cli folders beside it hidden, and the four governance files readable but
+never writable. The app creates the same missing folders before it starts, and a file or
+a broken link where one belongs refuses the keep. Where no sandbox can hide the data home
+the checker does not run and the keep is refused. It runs in its own process group, and
+when the check ends, by an answer or at the 60-second limit, that whole group is stopped
+before the clone is checked: a process the checker left running is stopped with it
+unless it left the group. Keep what it writes to standard error under 64 KiB too; more
+refuses the keep. The checker needs Kiro Crew with App Kit level 82 or later; on an
+earlier one every keep is refused. Install it outside `~/.kiro/crew`, and give it
+evidence it can read without credentials. It can only add a refusal: every built-in gate
+still runs.
 
 ---
 

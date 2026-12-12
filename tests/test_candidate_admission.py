@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
 import logging
-import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,9 +16,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from kiro_crew.testing.ids import UNALLOCATABLE_PID
-
 from driver_family import patch_family
+from auto_improvement.backend import _host
 from auto_improvement.spine import candidate_admission as A
 from auto_improvement.spine import driver as D
 from auto_improvement.spine import ledger as L
@@ -63,40 +63,23 @@ class ReachedCommit(Exception):
     """The candidate got as far as the provisional commit."""
 
 
-class _Stdin(io.BytesIO):
-    """A checker's stdin that keeps what was written after it is closed."""
-
-    def close(self) -> None:
-        self.request = self.getvalue()
-        super().close()
-
-
 def _fake_checker(monkeypatch, events: list[str], *, exits: bool, on_exit=None) -> None:
-    """Stand in for the checker process: record when it ends, is killed and is reaped."""
+    """Stand in for the SDK's run of the checker: record when it ends, is killed and is
+    reaped, in the order ``run_sandboxed_async`` does each with ``reap_group=True``, all
+    before the call returns."""
 
-    class Proc:
-        pid = UNALLOCATABLE_PID
-        returncode = None
+    async def run(argv, **kwargs):
+        assert kwargs["reap_group"] is True and kwargs["timeout"] == A.TIMEOUT_S
+        if not exits:
+            events.extend(["timed out", "group killed", "reaped"])
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        out = io.BytesIO()
+        if on_exit is not None:
+            on_exit(kwargs["input"], out)
+        events.extend(["exited", "reaped", "group killed"])
+        return subprocess.CompletedProcess(argv, 0, out.getvalue(), b"")
 
-        def __init__(self, argv, *, stdout, **kwargs):
-            self.kwargs, self.out, self.stdin = kwargs, stdout, _Stdin()
-
-        def wait(self, timeout=None):
-            events.append("reaped")
-            self.returncode = 0 if exits else -9
-            return self.returncode
-
-    def exited(proc, seconds):
-        assert seconds == A.TIMEOUT_S and proc.kwargs["start_new_session"] is True
-        events.append("exited" if exits else "timed out")
-        if exits and on_exit is not None:
-            on_exit(proc.stdin.request, proc.out)
-        return exits
-
-    monkeypatch.setattr(A, "popen_limited", Proc)
-    monkeypatch.setattr(A, "_exited_unreaped", exited)
-    monkeypatch.setattr(A, "kill_popen_tree", lambda proc: events.append("group killed"))
-    monkeypatch.setattr(A, "pgroup_exists", lambda pgid: False)
+    monkeypatch.setattr(A, "run_sandboxed_async", run)
 
 
 def _admit(request: bytes, stdout) -> None:
@@ -118,19 +101,35 @@ def _record_order(monkeypatch, driver: D.Driver, events: list[str]) -> None:
 
 
 @pytest.fixture
-def spawns(tmp_path, monkeypatch) -> list[dict]:
-    """Record each sandbox request and run the checker unwrapped (the sandbox is not the
-    subject here; `test/test_spawn_audit.py` pins that the spawn is routed)."""
+def spawns(monkeypatch) -> list[dict]:
+    """Record each SDK run request and run the checker unwrapped, on a gateway whose SDK
+    stops the checker's group (the sandbox and the group kill are not the subject here:
+    ``tests/test_candidate_admission_reap.py`` runs them for real). A credential-shaped
+    name in this process's environment must not reach the checker, which exits 9 on one."""
     calls: list[dict] = []
 
-    def _passthrough(argv, mode="standard", **kwargs):
-        calls.append({"mode": mode, **kwargs})
-        cleanup = tmp_path / "launcher-cleanup"
-        cleanup.touch()
-        return list(argv), {"PATH": "/usr/bin:/bin", "GITHUB_TOKEN": "t"}, str(cleanup)
+    async def _unwrapped(argv, **kwargs):
+        calls.append(kwargs)
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=kwargs["cwd"],
+            env=kwargs["env"],
+        )
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(kwargs["input"]), kwargs["timeout"])
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"]) from None
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
-    monkeypatch.setattr(A, "sandboxed_spawn_argv", _passthrough)
-    monkeypatch.setattr(A, "write_protected_targets", lambda: ("/masked",))
+    monkeypatch.setattr(A, "run_sandboxed_async", _unwrapped)
+    monkeypatch.setattr(A, "_reaps_group", lambda: True)
+    monkeypatch.setattr(A, "write_protected_targets_beside", lambda data_home: ("/masked",))
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
     return calls
 
 
@@ -199,8 +198,25 @@ def test_an_admitted_candidate_reaches_the_commit_through_the_strict_sandbox(
     driver, winner = _driver(tmp_path, monkeypatch, "admitted")
     with pytest.raises(ReachedCommit):
         _keep(driver, winner, track)
-    assert spawns == [{"mode": "strict", "extra_hidden_dirs": ("/masked",)}]
-    assert not (tmp_path / "launcher-cleanup").exists()
+    [call] = spawns
+    assert set(call) == {
+        "mode",
+        "env",
+        "input",
+        "timeout",
+        "cwd",
+        "max_output_bytes",
+        "extra_hidden_dirs",
+        "hide_data_home",
+        "reap_group",
+    }
+    assert call["mode"] == "strict" and call["extra_hidden_dirs"] == ("/masked",)
+    assert call["hide_data_home"] is _host.bound() and call["reap_group"] is True
+    assert call["timeout"] == A.TIMEOUT_S
+    assert call["max_output_bytes"] == A.MAX_RESPONSE_BYTES + 1
+    assert call["cwd"] == str(Path(sys.executable).parent)
+    assert "GITHUB_TOKEN" not in call["env"]
+    assert json.loads(call["input"])["candidate_id"] == "c1"
 
 
 @pytest.mark.parametrize("track", ["perf", "bug"])
@@ -332,9 +348,62 @@ def test_a_check_that_leaves_git_unable_to_read_the_clone_refuses(tmp_path, monk
 
 def test_a_checker_that_cannot_run_refuses(tmp_path, monkeypatch, spawns):
     driver, winner = _driver(tmp_path, monkeypatch, "admitted")
-    monkeypatch.setattr(A, "popen_limited", Mock(side_effect=RuntimeError("no sandbox backend")))
+    no_backend = Mock(side_effect=RuntimeError("no sandbox backend"))
+    monkeypatch.setattr(A, "run_sandboxed_async", no_backend)
     assert A.admit_candidate(driver, winner) is False
     assert _note(driver, winner)[1] == "candidate admission refused: could not run"
+    no_backend.assert_called_once()
+
+
+def test_output_past_the_cap_refuses_as_an_invalid_response(tmp_path, monkeypatch, spawns):
+    """The SDK stops a checker whose stdout or stderr passes the cap: no answer is read."""
+    driver, winner = _driver(tmp_path, monkeypatch, "admitted")
+
+    async def flooded(argv, **kwargs):
+        raise A.OutputLimitExceeded(argv, kwargs["max_output_bytes"], b"", b"x")
+
+    monkeypatch.setattr(A, "run_sandboxed_async", flooded)
+    assert A.admit_candidate(driver, winner) is False
+    assert _note(driver, winner)[1] == "candidate admission refused: invalid response"
+
+
+def test_the_checker_runs_only_where_the_sdk_stops_its_group(tmp_path, monkeypatch, spawns):
+    """Below App Kit level 82 nothing ends what the checker leaves running after an answer,
+    so nothing is started, no folder is made, and the keep is refused."""
+    driver, winner = _driver(tmp_path, monkeypatch, "admitted")
+    monkeypatch.setattr(A, "_reaps_group", lambda: False)
+    made = Mock()
+    monkeypatch.setattr(A, "make_write_protected_folders", made)
+    assert A.admit_candidate(driver, winner) is False
+    assert _note(driver, winner)[1] == "candidate admission refused: could not run"
+    assert spawns == []
+    made.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("level", "reaps"),
+    [(81, False), (82, True), (86, True), (True, False), ("82", False), (None, False)],
+)
+def test_the_reap_level_is_the_backend_sdks_own(monkeypatch, level, reaps):
+    asked: list[str] = []
+
+    def sdk(name):
+        asked.append(name)
+        return level
+
+    monkeypatch.setattr(_host, "sdk", sdk)
+    assert A._reaps_group() is reaps
+    assert asked == ["SDK_LEVEL"] and A.REAP_GROUP_LEVEL == 82
+
+
+def test_a_write_protected_folder_the_mask_cannot_hide_refuses(tmp_path, monkeypatch, spawns):
+    driver, winner = _driver(tmp_path, monkeypatch, "admitted")
+    unmet = Mock(return_value=("/nowhere/.kiro/hooks",))
+    monkeypatch.setattr(A, "make_write_protected_folders", lambda data_home: Mock(unmet=unmet))
+    assert A.admit_candidate(driver, winner) is False
+    assert _note(driver, winner)[1] == "candidate admission refused: could not run"
+    assert spawns == []
+    unmet.assert_called_once_with(("/masked",))
 
 
 def test_a_timed_out_checker_group_is_killed_before_the_clone_is_checked(
@@ -361,37 +430,7 @@ def test_an_admitting_checker_group_is_killed_before_the_clone_is_checked(
     _fake_checker(monkeypatch, events, exits=True, on_exit=_admit)
     _record_order(monkeypatch, driver, events)
     assert A.admit_candidate(driver, winner) is True
-    assert events == ["clone read", "exited", "group killed", "reaped", "probe", "clone read"]
-
-
-@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
-def test_a_group_left_after_the_checker_was_reaped_is_killed(monkeypatch):
-    proc = Mock(pid=UNALLOCATABLE_PID)
-    killed: list[tuple[int, int]] = []
-    monkeypatch.setattr(A, "kill_popen_tree", Mock())
-    monkeypatch.setattr(A, "pgroup_exists", lambda pgid: pgid == UNALLOCATABLE_PID)
-    monkeypatch.setattr(A, "kill_process_group", lambda pgid, sig: killed.append((pgid, sig)))
-    A._stop_group(proc)
-    proc.wait.assert_called_once_with()
-    assert killed == [(UNALLOCATABLE_PID, A.SIGKILL)]
-
-
-@pytest.mark.skipif(not hasattr(os, "waitid"), reason="needs os.waitid")
-def test_the_exit_wait_leaves_the_checker_unreaped(monkeypatch):
-    """Unreaped, the checker's pid still names its group when that group is killed."""
-    answers = iter([None, SimpleNamespace(si_pid=UNALLOCATABLE_PID)])
-    calls: list[tuple[int, int, int]] = []
-
-    def waitid(idtype, pid, options):
-        calls.append((idtype, pid, options))
-        return next(answers)
-
-    monkeypatch.setattr(A.os, "waitid", waitid)
-    proc = Mock(pid=UNALLOCATABLE_PID)
-    assert A._exited_unreaped(proc, A.TIMEOUT_S) is True
-    assert len(calls) == 2
-    assert all(c[:2] == (os.P_PID, UNALLOCATABLE_PID) and c[2] & os.WNOWAIT for c in calls)
-    proc.wait.assert_not_called()
+    assert events == ["clone read", "exited", "reaped", "group killed", "probe", "clone read"]
 
 
 def test_a_configured_checker_refuses_to_start_where_it_is_not_supported(monkeypatch):

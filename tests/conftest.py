@@ -339,14 +339,14 @@ def _earlier_clones_already_retired(_isolated_kirocrew_home: Path) -> Path:
 def _no_folder_made_in_the_machines_home(
     tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The gate makes kiro-cli's missing write-protected folders in ``~/.kiro`` before each
-    spawn (``push_policy.make_write_protected_folders``), and refuses the spawn when one is
-    still not a folder its mask hides. A test does both only in a home directory of its own
-    under ``tmp_path``: in the home of the machine running it nothing is made, and nothing
-    there decides whether the gate runs.
+    """The gate and the admission checker make kiro-cli's missing write-protected folders in
+    ``~/.kiro`` before each spawn (``push_policy.make_write_protected_folders``), and refuse
+    the spawn when one is still not a folder its mask hides. A test does both only in a home
+    directory of its own under ``tmp_path``: in the home of the machine running it nothing is
+    made, and nothing there decides whether either spawn runs.
     """
     from auto_improvement.profiles.github_repo import profile
-    from auto_improvement.spine import push_policy
+    from auto_improvement.spine import candidate_admission, push_policy
 
     make = push_policy.make_write_protected_folders
     root = os.path.realpath(tmp_path)
@@ -360,7 +360,8 @@ def _no_folder_made_in_the_machines_home(
             return make(data_home)  # type: ignore[arg-type]
         return push_policy.WriteProtectedFolders()
 
-    _floor_monkeypatch.setattr(profile, "make_write_protected_folders", in_the_tests_home_only)
+    for module in (profile, candidate_admission):
+        _floor_monkeypatch.setattr(module, "make_write_protected_folders", in_the_tests_home_only)
 
 
 @pytest.fixture(autouse=True)

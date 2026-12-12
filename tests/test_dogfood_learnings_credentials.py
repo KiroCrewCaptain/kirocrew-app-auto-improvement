@@ -206,22 +206,29 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
     def test_the_run_helper_passes_the_mask_to_the_sandbox(self) -> None:
         """Structural: resolving the mask is useless unless each spawn actually passes it.
 
-        The gate hides the whole data home and opens nothing but its working directory; the
-        candidate checker masks the write-protected parents."""
+        The gate and the candidate checker each hide the whole data home and the
+        write-protected folders beside it, and open nothing but the gate's working
+        directory."""
         import inspect
 
         from auto_improvement.profiles.github_repo import profile as G
         from auto_improvement.spine import candidate_admission as A
 
-        src = inspect.getsource(G._run)
+        spawns = {"gate": inspect.getsource(G._run), "checker": inspect.getsource(A._ask)}
+        hides = {
+            "gate": '"hide_data_home": _host.bound() or True',
+            "checker": "hide_data_home=_host.bound() or True",
+        }
+        for name, src in spawns.items():
+            assert hides[name] in src, f"the {name}'s sandbox spawn does not hide the data home"
+            assert (
+                "hidden = write_protected_targets_beside(data_home)" in src
+            ), f"the {name} does not mask Kiro Crew's write-protected folders"
+            assert "extra_visible_dirs" not in src, f"the {name} re-opens a path in the sandbox"
+        assert "_spawn(**mask)" in spawns["gate"], "the gate's sandbox spawn drops its mask"
         assert (
-            '"hide_data_home": _host.bound() or True' in src
-        ), "the gate's sandbox spawn does not hide the data home"
-        assert "_spawn(**mask)" in src, "the gate's sandbox spawn drops its mask"
-        assert "extra_visible_dirs" not in src, "the gate re-opens a path in the sandbox"
-        assert (
-            "extra_hidden_dirs=write_protected_targets()" in inspect.getsource(A)
-        ), "the candidate checker does not mask Kiro Crew's write-protected paths"
+            "extra_hidden_dirs=hidden," in spawns["checker"]
+        ), "the candidate checker does not pass its mask to the sandbox"
 
     def test_the_gate_hides_every_write_protected_path(self, tmp_path, monkeypatch) -> None:
         """Behavioural: every write-protected path whose parent the candidate checker masks is
