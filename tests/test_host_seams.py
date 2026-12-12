@@ -236,6 +236,37 @@ class TestBackendSdkAlone:
         hosts[_host.SDK] = _Sdk()
         assert _host.sdk("rmtree_force") is None
 
+    def test_the_sdk_seam_level_is_the_level_the_sdk_reports(
+        self, hosts: dict[str, Any]
+    ) -> None:
+        """What a keyword added to an SDK name later is detected by: the SDK's own number,
+        at any level, and 0 for one that is absent or cannot be read."""
+        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=93)
+        assert _host.sdk_seam_level() == 93
+        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=_host.REQUIRED_SDK_LEVEL - 1)
+        assert _host.sdk_seam_level() == _host.REQUIRED_SDK_LEVEL - 1
+        for level in (True, "99", None):
+            hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=level)
+            assert _host.sdk_seam_level() == 0, level
+        hosts[_host.SDK] = SimpleNamespace()
+        assert _host.sdk_seam_level() == 0
+        del hosts[_host.SDK]
+        assert _host.sdk_seam_level() == 0
+        assert _host.missing_names() == []
+
+    def test_an_sdk_whose_level_cannot_be_read_reports_none(
+        self, hosts: dict[str, Any]
+    ) -> None:
+        class _Sdk:
+            def __getattr__(self, name: str) -> Any:
+                raise ImportError(name)
+
+        hosts[_host.SDK] = _Sdk()
+        assert _host.sdk_seam_level() == 0
+
+    def test_on_the_pinned_host_the_sdk_level_is_the_contexts(self, bound_ctx: Any) -> None:
+        assert _host.sdk_seam_level() == _host.sdk_level(bound_ctx) >= _host.REQUIRED_SDK_LEVEL
+
     def test_require_sdk_with_a_name_alone_refuses_and_records_it(
         self, hosts: dict[str, Any]
     ) -> None:

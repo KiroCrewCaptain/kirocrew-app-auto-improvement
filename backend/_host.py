@@ -275,6 +275,23 @@ def _int_level(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
+def sdk_seam_level() -> int:
+    """The App Kit seam level the gateway's backend SDK reports (its ``SDK_LEVEL``).
+
+    0 when the gateway has no backend SDK or its level cannot be read. A keyword added
+    to an SDK name after the name itself is no attribute to look up, so the SDK's
+    reference has it detected by this level: pass it only from the level that published
+    it, since an older name raises ``TypeError`` for it.
+    """
+    module = _host_module(SDK)
+    if module is None:
+        return 0
+    try:
+        return _int_level(getattr(module, "SDK_LEVEL", 0))
+    except Exception:  # noqa: BLE001 - a level that cannot be read is no level
+        return 0
+
+
 def sdk(name: str) -> Any | None:
     """The backend SDK's *name*, or ``None`` when the gateway does not provide it.
 
