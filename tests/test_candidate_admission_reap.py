@@ -3,9 +3,10 @@
 ``tests/test_candidate_admission.py`` runs the checker unwrapped, with the SDK's run stood
 in for. These run it through the backend SDK itself, in the gateway's sandbox, and look
 for what it left: a process it started in its own group must be gone when the check
-returns, after an answer and at the time limit alike. They need a gateway whose SDK
-stops the group after a normal exit (App Kit level 82) and a sandbox backend, and read
-``/proc``, so they run on Linux alone.
+returns, after an answer and at the time limit alike, and what the checker writes to
+standard error must not change its answer. They need a gateway whose SDK stops the group
+after a normal exit (App Kit level 82) and a sandbox backend, and read ``/proc``, so they
+run on Linux alone.
 """
 
 from __future__ import annotations
@@ -22,8 +23,9 @@ from auto_improvement.spine import candidate_admission as A
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
 
-#: A checker that starts a member in its own group, then answers (``answer``) or waits
-#: past the time limit (``hang``). The member sleeps with the marker in its argv.
+#: A checker that starts a member in its own group, then answers (``answer``), answers
+#: after 200 KB on standard error (``loud``) or waits past the time limit (``hang``). The
+#: member sleeps with the marker in its argv.
 _CHECKER = """\
 import hashlib, json, os, sys, time
 raw = sys.stdin.buffer.read()
@@ -32,6 +34,9 @@ if os.fork() == 0:
     os.execv(sys.executable, [sys.executable, "-c", "import time; time.sleep(120)", marker])
 if mode == "hang":
     time.sleep(120)
+if mode == "loud":
+    sys.stderr.write("e" * 200000)
+    sys.stderr.flush()
 print(json.dumps({"request_sha256": hashlib.sha256(raw).hexdigest(), "status": "admitted"}))
 """
 
@@ -81,6 +86,13 @@ def checker(tmp_path: Path):
 
 def test_a_member_left_in_the_group_after_an_answer_is_gone_when_the_check_returns(checker):
     argv, marker = checker("answer")
+    request = json.dumps({"request_id": uuid.uuid4().hex}).encode()
+    assert A._verdict(argv, request) == ""
+    assert _gone(marker), "a process the checker left in its group outlived the check"
+
+
+def test_a_checker_loud_on_standard_error_is_still_admitted(checker):
+    argv, marker = checker("loud")
     request = json.dumps({"request_id": uuid.uuid4().hex}).encode()
     assert A._verdict(argv, request) == ""
     assert _gone(marker), "a process the checker left in its group outlived the check"

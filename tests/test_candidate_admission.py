@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -52,6 +53,9 @@ elif mode == "nonzero":
 elif mode == "deep":
     sys.stdout.write("[" * 60000)
     sys.exit(0)
+elif mode == "loud":
+    sys.stderr.write("e" * 200000)
+    sys.stderr.flush()
 print(json.dumps(answer))
 """
 
@@ -104,14 +108,21 @@ def _record_order(monkeypatch, driver: D.Driver, events: list[str]) -> None:
 def spawns(monkeypatch) -> list[dict]:
     """Record each SDK run request and run the checker unwrapped, on a gateway whose SDK
     stops the checker's group (the sandbox and the group kill are not the subject here:
-    ``tests/test_candidate_admission_reap.py`` runs them for real). A credential-shaped
-    name in this process's environment must not reach the checker, which exits 9 on one."""
+    ``tests/test_candidate_admission_reap.py`` runs them for real). Each pipe is capped as
+    the SDK caps it. A credential-shaped name in this process's environment must not reach
+    the checker, which exits 9 on one."""
     calls: list[dict] = []
 
     async def _unwrapped(argv, **kwargs):
         calls.append(kwargs)
+        prefix = list(A.STDERR_TO_NULL)
+        assert argv[: len(prefix)] == prefix
+        # The shell is what keeps standard error out of the pipes. The checker never runs
+        # on Windows (parse_command refuses), which has no such shell, so there the rest of
+        # the argv runs alone.
+        run = argv if os.name == "posix" else argv[len(prefix) :]
         proc = await asyncio.create_subprocess_exec(
-            *argv,
+            *run,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -124,6 +135,9 @@ def spawns(monkeypatch) -> list[dict]:
             proc.kill()
             await proc.wait()
             raise subprocess.TimeoutExpired(argv, kwargs["timeout"]) from None
+        cap = kwargs["max_output_bytes"]
+        if len(out) > cap or len(err) > cap:
+            raise A.OutputLimitExceeded(argv, cap, out[:cap], err[:cap])
         return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
     monkeypatch.setattr(A, "run_sandboxed_async", _unwrapped)
@@ -355,8 +369,32 @@ def test_a_checker_that_cannot_run_refuses(tmp_path, monkeypatch, spawns):
     no_backend.assert_called_once()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="the checker runs on POSIX only")
+def test_what_the_checker_writes_to_standard_error_never_changes_its_answer(
+    tmp_path, monkeypatch, spawns
+):
+    """200 KB on standard error, past the cap on each pipe, and the answer still admits:
+    standard error goes to the null device, as it did before the SDK ran the checker."""
+    driver, winner = _driver(tmp_path, monkeypatch, "loud")
+    with pytest.raises(ReachedCommit):
+        _keep(driver, winner, "perf")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the checker runs on POSIX only")
+def test_the_stderr_prefix_keeps_the_checkers_output_and_exit_code(tmp_path):
+    script = tmp_path / "loud.py"
+    script.write_text(
+        "import sys\nsys.stderr.write('e' * 200000)\nsys.stdout.write('answer')\nsys.exit(4)\n",
+        encoding="utf-8",
+    )
+    done = subprocess.run(
+        [*A.STDERR_TO_NULL, sys.executable, "-I", str(script)], capture_output=True, timeout=60
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (4, b"answer", b"")
+
+
 def test_output_past_the_cap_refuses_as_an_invalid_response(tmp_path, monkeypatch, spawns):
-    """The SDK stops a checker whose stdout or stderr passes the cap: no answer is read."""
+    """The SDK stops a checker whose stdout passes the cap: no answer is read."""
     driver, winner = _driver(tmp_path, monkeypatch, "admitted")
 
     async def flooded(argv, **kwargs):

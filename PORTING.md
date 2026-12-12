@@ -441,10 +441,15 @@ until that path gets the same sink.
     it, as they are to the gate's tests. The gate's costs above apply to it too: each
     write-protected folder missing from `~/.kiro` is made before it starts, a file at one
     of those names refuses it, and a regular file directly in `~/.kiro` is no longer
-    hidden. An answer over 64 KiB still refuses the candidate, and its stderr, which was
-    discarded, is now read under the same cap, so more than 64 KiB plus one byte there
-    refuses it too. A gateway below level 82 refuses every candidate rather than start
-    the checker without the group kill.
+    hidden. An answer over 64 KiB still refuses the candidate. Its stderr is still
+    discarded: the SDK reads both pipes under one cap and has no keyword for stderr, so
+    the checker is started inside the sandbox through `/bin/sh -c 'exec "$@" 2>/dev/null'`
+    (`candidate_admission.STDERR_TO_NULL`), which keeps its process and group. Two cases
+    now refuse where the old spawn admitted: a process the checker moved into a session
+    of its own that keeps its stdout open holds the read to the time limit, so the check
+    times out; and a Linux or macOS host with no sandbox backend that opted into
+    unsandboxed runs no longer runs the checker unsandboxed. A gateway below level 82
+    refuses every candidate rather than start the checker without the group kill.
 15. **Discovery on the gateway's turn pool (App Kit levels 38, 43, 44).** Discovery's
     read-only turn is an unattended pooled task (`spine/turn_pool.py`,
     `ctx.turns.pool().run(..., unattended=True)`) on the app's own

@@ -297,14 +297,15 @@ tests: credential directories and credential environment variables hidden, the d
 and the kiro-cli folders beside it hidden, and the four governance files readable but
 never writable. The app creates the same missing folders before it starts, and a file or
 a broken link where one belongs refuses the keep. Where no sandbox can hide the data home
-the checker does not run and the keep is refused. It runs in its own process group, and
-when the check ends, by an answer or at the 60-second limit, that whole group is stopped
-before the clone is checked: a process the checker left running is stopped with it
-unless it left the group. Keep what it writes to standard error under 64 KiB too; more
-refuses the keep. The checker needs Kiro Crew with App Kit level 82 or later; on an
-earlier one every keep is refused. Install it outside `~/.kiro/crew`, and give it
-evidence it can read without credentials. It can only add a refusal: every built-in gate
-still runs.
+the checker does not run and the keep is refused, even where unsandboxed runs are allowed.
+It runs in its own process group, and when the check ends, by an answer or at the
+60-second limit, that whole group is stopped before the clone is checked: a process the
+checker left running is stopped with it unless it left the group. A process that left
+the group and keeps the checker's output open makes the check run to the 60-second limit,
+and the keep is refused. What the checker writes to standard error is discarded. The
+checker needs Kiro Crew with App Kit level 82 or later; on an earlier one every keep is
+refused. Install it outside `~/.kiro/crew`, and give it evidence it can read without
+credentials. It can only add a refusal: every built-in gate still runs.
 
 ---
 

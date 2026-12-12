@@ -41,6 +41,13 @@ run_sandboxed_async = _host.need_sdk("run_sandboxed_async")
 MAX_RESPONSE_BYTES = 65536
 TIMEOUT_S = 60
 
+#: Put in front of the checker's argv, inside the sandbox: the checker's standard error
+#: goes to the null device, as it did before the SDK ran it. The SDK reads both pipes
+#: under one cap and takes no keyword for standard error alone, so without this a
+#: checker that writes a lot there would be refused for it. ``exec`` keeps the checker's
+#: process, and so its process group.
+STDERR_TO_NULL = ("/bin/sh", "-c", 'exec "$@" 2>/dev/null', "sh")
+
 #: The App Kit level that publishes ``reap_group`` on ``run_sandboxed_async``: the kill of
 #: the checker's process group once the checker exits on its own, as an answer ends it.
 #: A gateway below it ends nothing the checker left running after an answer, so the
@@ -88,7 +95,8 @@ def _ask(argv: tuple[str, ...], request: bytes) -> tuple[int, bytes]:
     clone is checked, unless it left the group. The sandbox is the one the target
     repository's tests get: ``strict``, the whole data home hidden but its four governance
     files, and the write-protected folders beside it hidden, each made first when missing.
-    Below :data:`REAP_GROUP_LEVEL` nothing is started.
+    Its standard error goes nowhere (:data:`STDERR_TO_NULL`). Below
+    :data:`REAP_GROUP_LEVEL` nothing is started.
     """
     if not _reaps_group():
         raise _host.HostCapabilityMissing(
@@ -103,14 +111,14 @@ def _ask(argv: tuple[str, ...], request: bytes) -> tuple[int, bytes]:
         raise ValueError("a write-protected folder cannot be hidden from the checker")
     done = asyncio.run(
         run_sandboxed_async(
-            list(argv),
+            [*STDERR_TO_NULL, *argv],
             mode="strict",
             env=strip_credential_env(dict(os.environ)),
             input=request,
             timeout=TIMEOUT_S,
             cwd=str(Path(argv[0]).parent),
             # Both pipes are capped just past the largest answer, so a runaway checker
-            # cannot fill memory.
+            # cannot fill memory; standard error is empty (STDERR_TO_NULL).
             max_output_bytes=MAX_RESPONSE_BYTES + 1,
             extra_hidden_dirs=hidden,
             hide_data_home=_host.bound() or True,
