@@ -85,7 +85,7 @@ def _at_level(monkeypatch, level: int) -> None:
 
 
 def _sdk_stand_in(calls: list[dict], answer):
-    """``run_sandboxed_async`` as the pinned SDK (App Kit level 94) takes it, parameter for
+    """``run_sandboxed_async`` as the pinned SDK takes it (as at App Kit level 94), parameter for
     parameter and with no catch-all, so a keyword it does not know fails here as it would
     there: record every argument of each call, then let ``answer(argv, call)`` run it."""
 
