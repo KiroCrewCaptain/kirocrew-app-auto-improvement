@@ -215,23 +215,37 @@ class TestBackendSdkAlone:
         del hosts[_host.SDK]
         assert _host.sdk("rmtree_force") is None
 
-    def test_an_sdk_at_level_93_gives_the_app_no_spawn(self, hosts: dict[str, Any]) -> None:
-        """The floor is level 94, where ``hide_kiro_home`` is published: an SDK one level
-        older gives neither spawn the gate and the admission checker run through, so both
-        refuse, and no private spawn is taken in their place."""
-        assert _host.REQUIRED_SDK_LEVEL == 94
-        spawns = {"run_sandboxed": object(), "run_sandboxed_async": object()}
+    def test_an_sdk_at_level_97_gives_the_app_no_spawn_and_no_host_git_check(
+        self, hosts: dict[str, Any]
+    ) -> None:
+        """The floor is level 98, where the hook listing and the nested-repository check for
+        a git this process runs itself are published: an SDK below it, one level older
+        included, gives neither of them, nor the spawns the gate and the admission checker
+        run through, so every host-side git call and both spawns refuse, and no private
+        name is taken in their place."""
+        assert _host.REQUIRED_SDK_LEVEL == 98
+        taken = {
+            "run_sandboxed": object(),
+            "run_sandboxed_async": object(),
+            "git_hook_disable_args_unsandboxed": object(),
+            "nested_repo_driver_reason_unsandboxed": object(),
+        }
         hosts["kiro_crew.sandbox"] = SimpleNamespace(
             sandboxed_spawn_argv=object(), popen_limited=object()
         )
-        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=93, **spawns)
-        for name in spawns:
-            assert _host.sdk(name) is None, name
-            with pytest.raises(_host.HostCapabilityMissing, match=name):
-                _host.need_sdk(name)()
-        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=94, **spawns)
-        for name, spawn in spawns.items():
-            assert _host.sdk(name) is spawn, name
+        hosts["kiro_crew.git_config_hooks"] = SimpleNamespace(config_hook_disable_args=object())
+        hosts["kiro_crew.platform.update_governance"] = SimpleNamespace(
+            nested_repo_exec_driver_reason=object()
+        )
+        for level in (93, 94, 97):
+            hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=level, **taken)
+            for name in taken:
+                assert _host.sdk(name) is None, (level, name)
+                with pytest.raises(_host.HostCapabilityMissing, match=name):
+                    _host.need_sdk(name)()
+        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=98, **taken)
+        for name, value in taken.items():
+            assert _host.sdk(name) is value, name
 
     def test_an_sdk_that_cannot_load_provides_nothing(self, hosts: dict[str, Any]) -> None:
         class _Sdk:
@@ -375,18 +389,18 @@ class TestCapabilityReport:
             "names this app takes are not provided, and the operations that need them refuse"
         ]
 
-    def test_a_gateway_at_level_93_is_named_with_the_floor_message(self, bound_ctx: Any) -> None:
-        """The words an owner reads on a gateway one level below the floor: level 93 is
-        below 94, and the operations that need the SDK refuse."""
+    def test_a_gateway_at_level_97_is_named_with_the_floor_message(self, bound_ctx: Any) -> None:
+        """The words an owner reads on a gateway one level below the floor: level 97 is
+        below 98, and the operations that need the SDK refuse."""
         old = SimpleNamespace(
-            sdk_level=93,
+            sdk_level=97,
             require_owner=bound_ctx.require_owner,
             audit=bound_ctx.audit,
             lifecycle=_LIFECYCLE,
             turns=_TURNS,
         )
         assert _host.capability_issues(old) == [
-            "App Kit level 93 is below 94: the backend SDK names this app takes are not "
+            "App Kit level 97 is below 98: the backend SDK names this app takes are not "
             "provided, and the operations that need them refuse"
         ]
 

@@ -72,11 +72,14 @@ logger = logging.getLogger("kirocrew.app.auto-improvement")
 APP_NAME = "auto-improvement"
 
 #: The App Kit level that publishes every backend SDK name, keyword and context seam this
-#: app takes. Level 94 added ``hide_kiro_home`` on ``run_sandboxed`` and
-#: ``run_sandboxed_async``, which hides kiro-cli's own folders whole, ``~/.kiro`` and the one
-#: ``KIRO_HOME`` names, with the four governance ceilings in them still readable and never
-#: writable; the gate's test child and the admission checker both pass it beside
-#: ``hide_data_home``. Every other name used here is older (``write_tier_home_paths`` and
+#: app takes. Level 98 added ``git_hook_disable_args_unsandboxed`` and
+#: ``nested_repo_driver_reason_unsandboxed``, the hook listing and the nested-repository
+#: check for a git this process runs itself, which every host-side git call passes
+#: (``spine/git_safety.py``). Every other name used here is older (``hide_kiro_home`` on
+#: ``run_sandboxed`` and ``run_sandboxed_async`` 94, which hides kiro-cli's own folders
+#: whole, ``~/.kiro`` and the one ``KIRO_HOME`` names, with the four governance ceilings in
+#: them still readable and never writable; the gate's test child and the admission checker
+#: both pass it beside ``hide_data_home``; ``write_tier_home_paths`` and
 #: ``harness_permission_leaves`` 89, the write-only tier the gate's test child and the
 #: admission checker hide and the rows that mask leaves out; ``reap_group`` on
 #: ``run_sandboxed_async`` 82; ``hide_data_home`` on ``run_sandboxed`` 71, the mask that
@@ -88,7 +91,7 @@ APP_NAME = "auto-improvement"
 #: and ``SandboxUnavailableError`` among it, 7; ``ctx.lifecycle`` 2; structural route
 #: records and ``ctx.require_owner`` 1). Below this level every SDK name is the refusing
 #: stand-in, so each operation that needs one refuses, and :func:`capability_issues` says so.
-REQUIRED_SDK_LEVEL = 94
+REQUIRED_SDK_LEVEL = 98
 
 #: The App Kit level of structural route records and ``ctx.require_owner``.
 OWNER_GATE_LEVEL = 1
@@ -356,11 +359,13 @@ SDK_NAMES: tuple[str, ...] = (
     "effective_sandbox_mode",
     "ensure_owner_only_dir",
     "first_linked_ancestor",
+    "git_hook_disable_args_unsandboxed",
     "gitlab_ambient_token_allowed",
     "gitlab_hosts",
     "harness_permission_leaves",
     "is_link_or_junction",
     "isolated_python_argv",
+    "nested_repo_driver_reason_unsandboxed",
     "owner_only_opener_for",
     "pid_identity_alive",
     "read_json_or",

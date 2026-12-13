@@ -10,7 +10,7 @@ is made first, empty and owner-only, and never through a link below that folder,
 child cannot plant a file there; a linked ``~/.kiro`` is followed at that one level, and a
 folder is named where its link resolves. One that is still not a folder the mask hides (a
 file or a broken link at its name) refuses the step. No visible-dir lift is ever passed.
-The spawn also passes ``hide_kiro_home=True`` (App Kit level 94, the app's level), which
+The spawn also passes ``hide_kiro_home=True`` (App Kit level 94), which
 hides kiro-cli's own folders whole. A refusal of that mask refuses the step and is never
 retried with the smaller mask.
 Only on Windows, where no mask reaches any child, does a mask that cannot apply fall back
