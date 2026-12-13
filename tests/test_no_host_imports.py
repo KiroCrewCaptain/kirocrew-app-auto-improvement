@@ -68,7 +68,6 @@ HOST_NAME_ALLOWLIST = frozenset(
         "git_config_hooks.config_hook_disable_args",
         "platform.context.redact_log_via_context",
         "platform.update_governance.nested_repo_exec_driver_reason",
-        "sandbox_spawn.scrub_env",
         "sel.sel",
         "validation.validate_mcp_tool_arguments",
     }
@@ -76,7 +75,7 @@ HOST_NAME_ALLOWLIST = frozenset(
 
 #: The size :data:`HOST_NAME_ALLOWLIST` has shrunk to (107 when it was frozen). It never
 #: goes up: a change that takes names off the list lowers it to the new size.
-_ALLOWLIST_CEILING = 8
+_ALLOWLIST_CEILING = 7
 
 #: A read of the gateway's dashboard state or its aiohttp Application, in code.
 _STATE_READS = re.compile(

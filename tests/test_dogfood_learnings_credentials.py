@@ -212,8 +212,16 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
 
         from auto_improvement.profiles.github_repo import profile as G
         from auto_improvement.spine import candidate_admission as A
+        from auto_improvement.spine import gate_child
 
-        spawns = {"gate": inspect.getsource(G._run), "checker": inspect.getsource(A._ask_sdk)}
+        routed = inspect.getsource(G._run)
+        assert (
+            "return run_gate_child(" in routed
+        ), "a gate step does not run through the gate's child"
+        spawns = {
+            "gate": inspect.getsource(gate_child.run_gate_child),
+            "checker": inspect.getsource(A._ask_sdk),
+        }
         hides = {
             "gate": '"hide_data_home": _host.bound() or True',
             "checker": "hide_data_home=_host.bound() or True",

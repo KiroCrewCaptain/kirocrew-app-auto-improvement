@@ -27,9 +27,9 @@ import pytest
 
 from driver_family import patch_family
 from auto_improvement.backend import _host
-from auto_improvement.profiles.github_repo import profile as prof
 from auto_improvement.spine import candidate_admission as A
 from auto_improvement.spine import driver as D
+from auto_improvement.spine import gate_child
 from auto_improvement.spine import ledger as L
 from auto_improvement.spine.contracts import BugGateResult, Candidate, Proposal
 from auto_improvement.spine.driver_git import _git
@@ -515,7 +515,7 @@ def test_the_checker_hides_kiro_clis_folders_too(tmp_path, monkeypatch, spawns):
 @pytest.mark.parametrize(
     "refusal",
     [
-        lambda: prof.SandboxUnavailableError("kiro home", kind="no_backend", detail="probe"),
+        lambda: gate_child.SandboxUnavailableError("kiro home", kind="no_backend", detail="probe"),
         lambda: ValueError("hide_kiro_home=True needs hide_data_home"),
     ],
     ids=["sandbox-unavailable", "value-error"],

@@ -81,7 +81,7 @@ import sys
 import time
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 
 from ...backend.redaction import redact
@@ -98,11 +98,10 @@ from ...spine.contracts import (
     Measurement,
     StageBreakdown,
 )
+from ...spine.gate_child import run_gate_child
 from ...spine.profile import CalibrationParams, ProfileFieldAliases
 
 IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
-run_sandboxed = _host.need_sdk("run_sandboxed")
-SandboxUnavailableError = _host.need_sdk("SandboxUnavailableError")
 
 logger = logging.getLogger(__name__)
 
@@ -306,78 +305,11 @@ def _run(
     scrubs it, so measurement determinism survives the scrub.
 
     It runs in the gateway's own process (the run's worker thread, or a route's), so the
-    app is named by its context: ``hide_data_home=ctx``.
+    app is named by its context: ``hide_data_home=ctx``. The spawn and its masks are
+    ``spine/gate_child.py`` ``run_gate_child``, which the dependency report's pytest probe
+    shares.
     """
-    root = str(Path(cwd).resolve())
-    # STRICT, not the default "standard": "standard" deliberately leaves ~/.aws visible so
-    # a test suite can use the AWS CLI. But the code running here is agent-authored — a
-    # candidate's own conftest/reproducing test — which is precisely who must not see the
-    # operator's credentials. Measured on the author's host: under "standard" the child saw
-    # all 7 ~/.aws entries; under "strict", 0. The agent SPAWN was already switched to
-    # strict; this is the gate, the other place untrusted code executes.
-    #
-    # And the whole data home is hidden (`hide_data_home`, App Kit level 71). `mode="strict"`
-    # hides credential paths so agent-authored code cannot READ secrets, but it does not make
-    # the rest of the filesystem read-only — measured on this host: a strict-mode child
-    # appended to `~/.kiro/crew/config.json` and exited 0. The clones and worktrees live in
-    # this app's data directory, so the mask keeps exactly one folder open, read and write:
-    # the working directory, which the SDK resolves once and pins. Its ancestors and siblings
-    # stay hidden (the rest of the data directory, and for a worktree the clone's `.git` it
-    # points at), and the four governance ceilings stay readable, never writable.
-    # The write-protected folders outside the data home stay masked too (`~/.kiro/agents`,
-    # `~/.kiro/mates` and the rest of `~/.kiro`): `write_protected_targets_beside` names
-    # them without a folder that holds a ceiling, which the SDK refuses to hide.
-    # `hide_kiro_home` (App Kit level 94) hides kiro-cli's own folders whole as well:
-    # `~/.kiro` and a relocated `KIRO_HOME`, with the files directly in them and any folder
-    # the child makes there, which the folders named above leave visible. A layout that
-    # keyword refuses (a `KIRO_HOME` that is or holds the home folder, or `~/.kiro/crew`
-    # linked to the data home) refuses the step like any mask that cannot apply; it is
-    # never retried with the smaller mask.
-    # Belt and braces: strip credential-shaped names after layering, so neither the
-    # caller's dict nor a gap in the shared scrub list can hand a token to agent-authored
-    # test code. See `push_policy.CREDENTIAL_ENV_MARKERS`.
-    base_env = strip_credential_env({**os.environ, **(env or {})})
-
-    def _spawn(**mask: Any) -> subprocess.CompletedProcess[str]:
-        # Kernel RLIMIT ceiling (NPROC/NOFILE/CPU/AS) on top of the sandbox: a runaway
-        # conftest or a fork bomb in the agent's own test cannot exhaust the host running
-        # the gateway.
-        return run_sandboxed(
-            list(argv),
-            mode="strict",
-            env=base_env,
-            cwd=root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=timeout,
-            **mask,
-        )
-
-    data_home = _host.seam("data_home", level=26)
-    # A write-protected folder missing beside the data home is made first, empty and
-    # owner-only, so the mask hides it and the child cannot make it with a hook inside.
-    # One that is still not a folder the mask hides (it could not be made, or a file or a
-    # broken link sits at its name) refuses the step, with no unmasked fallback.
-    folders = make_write_protected_folders(data_home)
-    hidden = write_protected_targets_beside(data_home)
-    unmet = folders.unmet(hidden)
-    if unmet:
-        raise WriteProtectedFolderRefused(unmet)
-    mask: dict[str, Any] = {
-        "extra_hidden_dirs": hidden,
-        "hide_data_home": _host.bound() or True,
-        "hide_kiro_home": True,
-    }
-    try:
-        return _spawn(**mask)
-    except SandboxUnavailableError:
-        # Windows has no sandbox backend, so no mask reaches a child there, and every child
-        # ran unmasked before this mask existed; it still does there, and only there. On
-        # every other host a mask that cannot apply refuses the step.
-        if not IS_WINDOWS:
-            raise
-        return _spawn()
+    return run_gate_child(argv, cwd=cwd, timeout=timeout, env=env)
 
 
 #: Host variables the measurement subprocess genuinely needs. An ALLOWLIST, so adding a
@@ -454,17 +386,6 @@ def _measure_env(tree: Path) -> dict[str, str]:
     # replacement — that is done with ``-o addopts=`` in :func:`_pytest_argv`.
     env["PYTEST_ADDOPTS"] = ""
     return env
-
-
-# The credential-env strip lives in ``spine/push_policy`` — ONE definition shared with the
-# agent spawn. It was duplicated here and there, and a duplicated security decision is how
-# the empty-allowlist inversion survived in one copy after being fixed in the other.
-from ...spine.push_policy import (  # noqa: E402
-    WriteProtectedFolderRefused,
-    make_write_protected_folders,
-    strip_credential_env,
-    write_protected_targets_beside,
-)
 
 
 def _xdist_argv() -> tuple[str, ...]:

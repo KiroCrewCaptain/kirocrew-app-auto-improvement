@@ -23,19 +23,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from typing import Any
 
 
 from ..profiles import target_provider
 from ..profiles.gitlab_repo.glab_cli import gitlab_url_host, glab_env
-from ..spine.push_policy import strip_credential_env
+from ..spine.gate_child import SandboxUnavailableError, run_gate_child
 from .clone_setup import PROVIDER_GITHUB, PROVIDER_GITLAB
 from .redaction import redact
-from .store import config_path, read_json
+from .store import config_path, read_json, scratch_dir
 from .vendor_subprocess_utf8 import UTF8_TEXT
 
 isolated_python_argv = _host.need_sdk("isolated_python_argv")
-scrub_env = _host.need("sandbox_spawn", "scrub_env")
 
 logger = logging.getLogger(__name__)
 
@@ -84,28 +84,39 @@ def _forge_cli_authenticated(
     return True, "authenticated"
 
 
+def _empty_probe_folder() -> "tempfile.TemporaryDirectory[str]":
+    """A new, empty, owner-only folder in the scratch root, removed after the probe.
+
+    The scratch root holds every gate step's worktree, strictly inside this app's data
+    folder, so the strict sandbox opens this folder to the child, read and write, as it
+    opens a worktree. A scratch root that is refused raises ``ScratchRootRefused``.
+    """
+    return tempfile.TemporaryDirectory(dir=scratch_dir(), prefix=".pytest-probe-")
+
+
 def gate_pytest_problem() -> str:
     """Why the gate's interpreter cannot run pytest, or ``""`` when it can.
 
     Every gate step runs ``sys.executable -m pytest``. A packaged app's bundled
     interpreter ships without pytest, so without this probe each candidate fails
     "reproducing test does not collect" and the harness fault is reported as the
-    agent's. Run from an empty directory so no target conftest is loaded, with the
-    environment the gate's own runs get: the scrubbed host environment (so a
-    user-site pytest stays importable) with ``PYTEST_ADDOPTS`` cleared.
+    agent's. Run from an empty folder so no target conftest is loaded, through the
+    gate's own child (``spine/gate_child.py``): the same sandbox, masks and environment
+    a gate step gets (so a user-site pytest stays importable), with ``PYTEST_ADDOPTS``
+    cleared. A mask that cannot apply, or a working folder the sandbox refuses, is
+    reported as the gate step would report it, never as a missing pytest.
     """
-    env = strip_credential_env(scrub_env())
-    env["PYTEST_ADDOPTS"] = ""
     try:
-        with tempfile.TemporaryDirectory() as empty:
-            proc = subprocess.run(
+        with _empty_probe_folder() as empty:
+            proc = run_gate_child(
                 [sys.executable, "-m", "pytest", "--version"],
-                cwd=empty,
-                env=env,
-                capture_output=True,
+                cwd=Path(empty),
                 timeout=_PROBE_TIMEOUT_S,
-                **UTF8_TEXT,
+                env={"PYTEST_ADDOPTS": ""},
             )
+    except (SandboxUnavailableError, ValueError) as exc:
+        # The gate step's own refusal, spelled as a step's failure is recorded.
+        return f"{type(exc).__name__}: {exc}"
     except (OSError, subprocess.SubprocessError) as exc:
         return f"could not run {sys.executable} -m pytest: {exc}"
     if proc.returncode != 0:

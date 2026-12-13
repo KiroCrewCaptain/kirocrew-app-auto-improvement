@@ -3,6 +3,13 @@
 Every gate step runs ``sys.executable -m pytest``. The packaged app's bundled interpreter
 has no pytest, so without a preflight each candidate fails T2 "reproducing test does not
 collect" while no test runs. The run must refuse up front and say why.
+
+The probe runs through the gate's own child (``spine/gate_child.py``), so it meets the
+sandbox, masks and environment a gate step meets, and a mask that cannot apply reads as
+the step's own refusal, never as a missing pytest. The suite's floor runs the probe as a
+plain child (``tests/conftest.py``); the tests here that name ``gate_child_for_the_probe``
+put the gate's child back. What a real sandbox shows the probe is pinned with the gate's
+other children, in ``tests/test_gate_data_home_mask.py``.
 """
 
 from __future__ import annotations
@@ -11,11 +18,16 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from auto_improvement.backend import deps
+from auto_improvement.backend import deps, store
 from auto_improvement.backend import runner as R
+from auto_improvement.profiles.github_repo import profile as prof
+from auto_improvement.spine import gate_child, push_policy
+
+_MASK = ("extra_hidden_dirs", "hide_data_home", "hide_kiro_home")
 
 _IMPORT_PATH_OVERRIDES = ("PYTHONPATH", "PYTHONHOME")
 
@@ -58,29 +70,121 @@ def _isolated_store(tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPatch) -> N
     _floor_monkeypatch.setattr(store, "scratch_dir", lambda: tmp_path / "scratch")
 
 
+@pytest.fixture
+def gate_child_for_the_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The probe through the gate's own child, as it runs in the app."""
+    monkeypatch.setattr(deps, "run_gate_child", gate_child.run_gate_child)
+
+
+def _no_backend() -> Exception:
+    return gate_child.SandboxUnavailableError("no backend", kind="no_backend", detail="probe")
+
+
+def _refused(error: Exception, calls: list[dict[str, Any]]):
+    """``run_sandboxed`` that records each call and raises *error* for a masked one."""
+
+    def fake(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append({"argv": list(argv), **kwargs})
+        if "hide_data_home" in kwargs:
+            raise error
+        return subprocess.CompletedProcess(argv, 0, "pytest 9", "")
+
+    return fake
+
+
 def test_the_probe_passes_with_an_interpreter_that_has_pytest() -> None:
     assert deps.gate_pytest_problem() == ""
 
 
-def test_the_probe_gets_the_gates_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_probe_gets_the_gates_environment(
+    gate_child_for_the_probe: None, bound_ctx: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Host variables survive (a user-site pytest needs APPDATA/PYTHONUSERBASE),
-    inherited pytest options are cleared, and credentials are dropped."""
-    seen: dict[str, str] = {}
+    inherited pytest options are cleared, and credentials are dropped. The child is the
+    gate's: strict, the gate's mask, from an empty folder of its own in the scratch root."""
+    seen: list[dict[str, Any]] = []
 
-    def _fake_run(
-        argv: list[str], *, env: dict[str, str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        seen.update(env)
+    def _fake(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append({"argv": list(argv), "listed": os.listdir(kwargs["cwd"]), **kwargs})
         return subprocess.CompletedProcess(argv, 0, "pytest 9", "")
 
     monkeypatch.setenv("APPDATA", "appdata-for-user-site")
     monkeypatch.setenv("PYTEST_ADDOPTS", "-p no_such_plugin_for_this_probe")
     monkeypatch.setenv("GITHUB_TOKEN", "not-a-real-token")
-    monkeypatch.setattr(deps.subprocess, "run", _fake_run)
+    monkeypatch.setattr(gate_child, "run_sandboxed", _fake)
     assert deps.gate_pytest_problem() == ""
-    assert seen["APPDATA"] == "appdata-for-user-site"
-    assert seen["PYTEST_ADDOPTS"] == ""
-    assert "GITHUB_TOKEN" not in seen
+    (call,) = seen
+    assert call["argv"] == [sys.executable, "-m", "pytest", "--version"]
+    assert call["env"]["APPDATA"] == "appdata-for-user-site"
+    assert call["env"]["PYTEST_ADDOPTS"] == ""
+    assert "GITHUB_TOKEN" not in call["env"]
+    assert call["mode"] == "strict"
+    assert call["hide_data_home"] is bound_ctx and call["hide_kiro_home"] is True
+    assert call["extra_hidden_dirs"] == push_policy.write_protected_targets_beside(
+        bound_ctx.data_home
+    )
+    assert call["timeout"] == deps._PROBE_TIMEOUT_S
+    probe = Path(call["cwd"])
+    assert probe.parent == Path(store.scratch_path()).resolve()
+    assert probe.name.startswith(".pytest-probe-") and call["listed"] == []
+    assert not probe.exists(), "the probe's folder outlives it"
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        pytest.param(lambda: (_no_backend(), None), id="no-backend"),
+        pytest.param(lambda: (ValueError("cwd refused"), None), id="cwd-refused"),
+        pytest.param(
+            lambda: (None, push_policy.WriteProtectedFolders(unlisted=("/nowhere/.kiro",))),
+            id="write-protected-folder",
+        ),
+    ],
+)
+def test_a_mask_that_cannot_apply_is_reported_as_the_steps_own_refusal(
+    refusal: Any, gate_child_for_the_probe: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report carries what a gate step raises for the same refusal, as a step's
+    failure is recorded, and never reads as a missing pytest."""
+    error, folders = refusal()
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", False)
+    monkeypatch.setattr(gate_child, "run_sandboxed", _refused(error or _no_backend(), calls))
+    if folders is not None:
+        monkeypatch.setattr(gate_child, "make_write_protected_folders", lambda _home: folders)
+    with pytest.raises(Exception) as step:
+        prof._run(["pytest"], cwd=tmp_path, timeout=5)
+    problem = deps.gate_pytest_problem()
+    assert problem == f"{type(step.value).__name__}: {step.value}"
+    assert "pytest is not installed" not in problem
+    assert all("hide_data_home" in call for call in calls), "nothing ran unmasked"
+
+
+def test_on_windows_the_probe_runs_unmasked_as_a_gate_step_does(
+    gate_child_for_the_probe: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows has no sandbox backend, so the masked probe refuses and the same argv runs
+    again with the mask keywords dropped and every other argument kept, as a step does."""
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", True)
+    monkeypatch.setattr(gate_child, "run_sandboxed", _refused(_no_backend(), calls))
+    assert deps.gate_pytest_problem() == ""
+    masked, unmasked = calls
+    assert {name: value for name, value in masked.items() if name not in _MASK} == unmasked
+    assert all(name in masked and name not in unmasked for name in _MASK)
+
+
+def test_on_windows_an_unmasked_probe_without_pytest_still_says_so(
+    gate_child_for_the_probe: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if "hide_data_home" in kwargs:
+            raise _no_backend()
+        return subprocess.CompletedProcess(argv, 1, "", "No module named pytest")
+
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", True)
+    monkeypatch.setattr(gate_child, "run_sandboxed", fake)
+    assert "pytest is not installed" in deps.gate_pytest_problem()
 
 
 def test_check_deps_blocks_when_the_gate_interpreter_has_no_pytest(
