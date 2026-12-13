@@ -10,6 +10,10 @@ the step's own refusal, never as a missing pytest. The suite's floor runs the pr
 plain child (``tests/conftest.py``); the tests here that name ``gate_child_for_the_probe``
 put the gate's child back. What a real sandbox shows the probe is pinned with the gate's
 other children, in ``tests/test_gate_data_home_mask.py``.
+
+The stdio MCP server's report starts no gate step and says so (``check_deps_for_chat``): its
+pytest row asks the backend SDK's ``run_sandboxed``, in ``standard`` mode with no mask,
+whether pytest is there.
 """
 
 from __future__ import annotations
@@ -17,17 +21,28 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from auto_improvement.backend import deps, store
+from auto_improvement.backend import deps, mcp_server, store
 from auto_improvement.backend import runner as R
 from auto_improvement.profiles.github_repo import profile as prof
 from auto_improvement.spine import gate_child, push_policy
 
 _MASK = ("extra_hidden_dirs", "hide_data_home", "hide_kiro_home")
+
+#: Every mask keyword the backend SDK's ``run_sandboxed`` takes.
+_SDK_MASK_KEYWORDS = (
+    "extra_hidden_dirs",
+    "hide_data_home_secrets",
+    "hide_data_home",
+    "hide_kiro_home",
+)
+
+_INSTALL_PYTEST_FIX = "run Kiro Crew from a Python environment that has pytest installed"
 
 _IMPORT_PATH_OVERRIDES = ("PYTHONPATH", "PYTHONHOME")
 
@@ -78,6 +93,15 @@ def gate_child_for_the_probe(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _no_backend() -> Exception:
     return gate_child.SandboxUnavailableError("no backend", kind="no_backend", detail="probe")
+
+
+def _inside_a_sandbox() -> Exception:
+    """What the backend SDK raises for a masked spawn from a process inside its sandbox."""
+    return gate_child.SandboxUnavailableError(
+        "the hidden paths cannot be applied to a child on this host, so no child was started",
+        kind="no_backend",
+        detail="the sandbox would not carry the hidden paths for this spawn",
+    )
 
 
 def _refused(error: Exception, calls: list[dict[str, Any]]):
@@ -185,6 +209,128 @@ def test_on_windows_an_unmasked_probe_without_pytest_still_says_so(
     monkeypatch.setattr(gate_child, "IS_WINDOWS", True)
     monkeypatch.setattr(gate_child, "run_sandboxed", fake)
     assert "pytest is not installed" in deps.gate_pytest_problem()
+
+
+@pytest.mark.parametrize(
+    "returncode", [pytest.param(0, id="present"), pytest.param(1, id="absent")]
+)
+def test_chats_get_deps_asks_only_whether_pytest_is_there_from_inside_a_sandbox(
+    returncode: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stdio MCP server runs inside the agent's sandbox, where every masked spawn is
+    refused. Its ``get_deps`` names itself (``check_deps_for_chat``), never reaches the gate's
+    child, and asks ``run_sandboxed`` in ``standard`` mode with no mask keyword, so its
+    pytest row reads as the plain probe's did: the interpreter when pytest is there, a
+    missing pytest when not."""
+    monkeypatch.setenv("KIROCREW_SANDBOX_ACTIVE", "1")
+    monkeypatch.setenv("KIROCREW_SANDBOX_LEVEL", "strict")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-p no_such_plugin_for_this_probe")
+    monkeypatch.setenv("GITHUB_TOKEN", "not-a-real-token")
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    gate: list[dict[str, Any]] = []
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", False)
+    monkeypatch.setattr(gate_child, "run_sandboxed", _refused(_inside_a_sandbox(), gate))
+    seen: list[dict[str, Any]] = []
+
+    def _presence(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append({"argv": list(argv), "listed": os.listdir(kwargs["cwd"]), **kwargs})
+        return subprocess.CompletedProcess(argv, returncode, "", "")
+
+    monkeypatch.setattr(deps, "run_sandboxed", _presence)
+    asked: list[str] = []
+    for_chat = deps.check_deps_for_chat
+
+    def _check_deps_for_chat() -> dict[str, Any]:
+        asked.append("check_deps_for_chat")
+        return for_chat()
+
+    monkeypatch.setattr(deps, "check_deps_for_chat", _check_deps_for_chat)
+    monkeypatch.setattr(deps, "check_deps", lambda: pytest.fail("chat asked for the gate's report"))
+    monkeypatch.setattr(deps, "_gh_authenticated", lambda: (True, "authenticated"))
+    get_deps, _description, _schema = mcp_server.TOOLS["get_deps"]
+    report = get_deps({})
+    assert asked == ["check_deps_for_chat"]
+    assert gate == [], "chat's get_deps reached the gate's masked child"
+    (call,) = seen
+    assert not set(call) & set(_SDK_MASK_KEYWORDS)
+    assert call["argv"] == [sys.executable, "-m", "pytest", "--version"]
+    assert call["mode"] == "standard" and call["timeout"] == deps._PROBE_TIMEOUT_S
+    assert call["env"]["PYTEST_ADDOPTS"] == "" and "GITHUB_TOKEN" not in call["env"]
+    probe = Path(call["cwd"])
+    assert probe.parent == tmp_path / "tmp" and call["listed"] == []
+    assert not probe.exists(), "the probe's folder outlives it"
+    row = next(d for d in report["deps"] if d["id"] == "pytest")
+    if returncode == 0:
+        assert row == {
+            "id": "pytest",
+            "name": "pytest (runs the target's tests)",
+            "required": True,
+            "ok": True,
+            "detail": sys.executable,
+            "fix": _INSTALL_PYTEST_FIX,
+            "installable": False,
+        }
+        assert "pytest" not in report["blocking"]
+    else:
+        assert row["ok"] is False and "pytest is not installed" in row["detail"]
+        assert row["fix"] == _INSTALL_PYTEST_FIX and "pytest" in report["blocking"]
+
+
+@pytest.mark.parametrize(
+    ("report", "refusal", "kind"),
+    [
+        pytest.param(
+            "gateway",
+            lambda: (_no_backend(), None),
+            "SandboxUnavailableError",
+            id="gateway-no-backend",
+        ),
+        pytest.param(
+            "gateway",
+            lambda: (ValueError("cwd refused"), None),
+            "ValueError",
+            id="gateway-cwd-refused",
+        ),
+        pytest.param(
+            "gateway",
+            lambda: (None, push_policy.WriteProtectedFolders(unlisted=("/nowhere/.kiro",))),
+            "WriteProtectedFolderRefused",
+            id="gateway-write-protected-folder",
+        ),
+        pytest.param(
+            "chat", lambda: (_no_backend(), None), "SandboxUnavailableError", id="chat-no-backend"
+        ),
+    ],
+)
+def test_a_refusal_never_carries_the_install_pytest_fix(
+    report: str,
+    refusal: Any,
+    kind: str,
+    gate_child_for_the_probe: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Where the sandbox refuses the probe's child, on the gateway's report or on chat's, the
+    pytest row carries the refusal and a fix of its own, never the install-pytest one."""
+    error, folders = refusal()
+    error = error or _no_backend()
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", False)
+    monkeypatch.setattr(gate_child, "run_sandboxed", _refused(error, []))
+    if folders is not None:
+        monkeypatch.setattr(gate_child, "make_write_protected_folders", lambda _home: folders)
+
+    def _refusing(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        raise error
+
+    monkeypatch.setattr(deps, "run_sandboxed", _refusing)
+    monkeypatch.setattr(deps, "_gh_authenticated", lambda: (True, "authenticated"))
+    out = deps.check_deps() if report == "gateway" else deps.check_deps_for_chat()
+    row = next(d for d in out["deps"] if d["id"] == "pytest")
+    assert row["ok"] is False and "pytest" in out["blocking"]
+    assert row["detail"].startswith(f"{kind}: ")
+    assert "pytest is not installed" not in row["detail"]
+    assert row["fix"] == deps._SANDBOX_REFUSED_FIX
+    assert row["fix"] != _INSTALL_PYTEST_FIX
 
 
 def test_check_deps_blocks_when_the_gate_interpreter_has_no_pytest(

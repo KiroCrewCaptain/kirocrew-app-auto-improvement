@@ -24,22 +24,41 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, NamedTuple
 
 
 from ..profiles import target_provider
 from ..profiles.gitlab_repo.glab_cli import gitlab_url_host, glab_env
 from ..spine.gate_child import SandboxUnavailableError, run_gate_child
+from ..spine.push_policy import strip_credential_env
 from .clone_setup import PROVIDER_GITHUB, PROVIDER_GITLAB
 from .redaction import redact
 from .store import config_path, read_json, scratch_dir
 from .vendor_subprocess_utf8 import UTF8_TEXT
 
 isolated_python_argv = _host.need_sdk("isolated_python_argv")
+run_sandboxed = _host.need_sdk("run_sandboxed")
 
 logger = logging.getLogger(__name__)
 
 _PROBE_TIMEOUT_S = 15.0
+
+#: The pytest row's fix when the interpreter cannot run pytest.
+_INSTALL_PYTEST_FIX = "run Kiro Crew from a Python environment that has pytest installed"
+
+#: The pytest row's fix when the sandbox refused the probe's child. The refusal says nothing
+#: about pytest, so the row never asks for an install that may not be needed.
+_SANDBOX_REFUSED_FIX = (
+    "fix what the detail names so the sandbox can start a child here; "
+    "the refusal says nothing about pytest"
+)
+
+
+class _PytestCheck(NamedTuple):
+    """One pytest probe's answer: *problem* is ``""`` when pytest runs; *fix* is the row's."""
+
+    problem: str
+    fix: str
 
 
 def _which(binary: str) -> str:
@@ -94,6 +113,42 @@ def _empty_probe_folder() -> "tempfile.TemporaryDirectory[str]":
     return tempfile.TemporaryDirectory(dir=scratch_dir(), prefix=".pytest-probe-")
 
 
+def _probe_pytest(
+    folder: Callable[[], "tempfile.TemporaryDirectory[str]"],
+    run: Callable[[list[str], Path], "subprocess.CompletedProcess[str]"],
+) -> _PytestCheck:
+    """Run ``sys.executable -m pytest --version`` through *run* from a new empty *folder*.
+
+    Empty, so no target conftest is loaded. A refusal of the child (``SandboxUnavailableError``,
+    or a ``ValueError`` for a working folder the sandbox refuses) is reported as a gate step's
+    failure is recorded, ``<type>: <message>``, with its own fix, never as a missing pytest.
+    """
+    try:
+        with folder() as empty:
+            proc = run([sys.executable, "-m", "pytest", "--version"], Path(empty))
+    except (SandboxUnavailableError, ValueError) as exc:
+        return _PytestCheck(f"{type(exc).__name__}: {exc}", _SANDBOX_REFUSED_FIX)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return _PytestCheck(f"could not run {sys.executable} -m pytest: {exc}", _INSTALL_PYTEST_FIX)
+    if proc.returncode != 0:
+        return _PytestCheck(
+            f"pytest is not installed in the interpreter the test gate uses ({sys.executable}), "
+            "so no test can run",
+            _INSTALL_PYTEST_FIX,
+        )
+    return _PytestCheck("", _INSTALL_PYTEST_FIX)
+
+
+def _gate_pytest_check() -> _PytestCheck:
+    """:func:`gate_pytest_problem`'s answer, with the pytest row's fix."""
+    return _probe_pytest(
+        _empty_probe_folder,
+        lambda argv, cwd: run_gate_child(
+            argv, cwd=cwd, timeout=_PROBE_TIMEOUT_S, env={"PYTEST_ADDOPTS": ""}
+        ),
+    )
+
+
 def gate_pytest_problem() -> str:
     """Why the gate's interpreter cannot run pytest, or ``""`` when it can.
 
@@ -105,26 +160,39 @@ def gate_pytest_problem() -> str:
     a gate step gets (so a user-site pytest stays importable), with ``PYTEST_ADDOPTS``
     cleared. A mask that cannot apply, or a working folder the sandbox refuses, is
     reported as the gate step would report it, never as a missing pytest.
+
+    It answers where gate steps start: a run start and a calibration
+    (``runner._refuse_without_gate_pytest``) and ``GET /deps`` (:func:`check_deps`).
     """
-    try:
-        with _empty_probe_folder() as empty:
-            proc = run_gate_child(
-                [sys.executable, "-m", "pytest", "--version"],
-                cwd=Path(empty),
-                timeout=_PROBE_TIMEOUT_S,
-                env={"PYTEST_ADDOPTS": ""},
-            )
-    except (SandboxUnavailableError, ValueError) as exc:
-        # The gate step's own refusal, spelled as a step's failure is recorded.
-        return f"{type(exc).__name__}: {exc}"
-    except (OSError, subprocess.SubprocessError) as exc:
-        return f"could not run {sys.executable} -m pytest: {exc}"
-    if proc.returncode != 0:
-        return (
-            f"pytest is not installed in the interpreter the test gate uses ({sys.executable}), "
-            "so no test can run"
-        )
-    return ""
+    return _gate_pytest_check().problem
+
+
+def _pytest_presence_check() -> _PytestCheck:
+    """Whether the gate's interpreter has pytest, for a caller that starts no gate step.
+
+    The stdio MCP server's ``get_deps`` (:func:`check_deps_for_chat`) runs as the agent's
+    child, so inside the agent's sandbox whenever the agent is sandboxed, and from inside a
+    sandbox the gate's masked child is always refused. So this asks only whether pytest is
+    there, through the backend SDK's ``run_sandboxed`` in ``standard`` mode with no mask
+    keyword: outside a sandbox the child is wrapped at that tier, and inside one it runs in
+    the sandbox it is in, which holds ``standard`` whatever its tier, so the request never
+    asks for more than that sandbox gives. It runs from a new empty folder in the temporary
+    folder, as the probe did before it went through the gate's child, with credential-shaped
+    names dropped and ``PYTEST_ADDOPTS`` cleared; ``run_sandboxed`` scrubs the rest.
+    """
+    env = strip_credential_env({**os.environ, "PYTEST_ADDOPTS": ""})
+    return _probe_pytest(
+        tempfile.TemporaryDirectory,
+        lambda argv, cwd: run_sandboxed(
+            argv,
+            mode="standard",
+            env=env,
+            cwd=str(cwd),
+            capture_output=True,
+            timeout=_PROBE_TIMEOUT_S,
+            **UTF8_TEXT,
+        ),
+    )
 
 
 def _gh_authenticated() -> tuple[bool, str]:
@@ -162,7 +230,24 @@ def check_deps() -> dict[str, Any]:
     ``required`` entries block a run; an unsatisfied optional entry only narrows
     what discovery can find. Only the forge CLI matching the configured target is
     required - with no target configured yet, neither CLI can block setup.
+
+    For ``GET /deps`` in the gateway, where gate steps start: the pytest row is the
+    gate's own probe (:func:`gate_pytest_problem`).
     """
+    return _deps_report(_gate_pytest_check)
+
+
+def check_deps_for_chat() -> dict[str, Any]:
+    """:func:`check_deps` for the stdio MCP server's ``get_deps``, which starts no gate step.
+
+    Every row is the same but pytest's, which asks only whether pytest is there
+    (:func:`_pytest_presence_check`).
+    """
+    return _deps_report(_pytest_presence_check)
+
+
+def _deps_report(pytest_check: Callable[[], _PytestCheck]) -> dict[str, Any]:
+    """The dependency report, with *pytest_check* answering the pytest row."""
     provider = _configured_provider()
     git_path = _which("git")
     gh_ok, gh_detail = _gh_authenticated()
@@ -173,7 +258,7 @@ def check_deps() -> dict[str, Any]:
         glab_path = _which("glab")
         glab_ok, glab_detail = bool(glab_path), glab_path or "glab is not on PATH"
     ruff_path = _which("ruff")
-    pytest_problem = gate_pytest_problem()
+    pytest_problem, pytest_fix = pytest_check()
 
     deps: list[dict[str, Any]] = [
         {
@@ -200,7 +285,7 @@ def check_deps() -> dict[str, Any]:
             "required": True,
             "ok": not pytest_problem,
             "detail": pytest_problem or sys.executable,
-            "fix": "run Kiro Crew from a Python environment that has pytest installed",
+            "fix": pytest_fix,
             "installable": False,
         },
         {

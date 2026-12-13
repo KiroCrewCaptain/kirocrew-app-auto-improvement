@@ -1,9 +1,11 @@
-"""The gate's test child: one spawn, shared by every gate step and the pytest probe.
+"""The gate's test child: one spawn, shared by every gate step and the gate's pytest probe.
 
 The gate runs code an agent wrote (the target repository's tests, its conftest, the
 reproducing test), so the child runs in the backend SDK's sandbox with the gate's masks.
-The dependency report asks the same spawn whether the gate's interpreter can run pytest
-(``backend/deps.py``), so its answer is the one a gate step would get.
+Where gate steps start (a run start, a calibration, ``GET /deps``), the dependency report
+asks the same spawn whether the gate's interpreter can run pytest (``backend/deps.py``
+``gate_pytest_problem``), so its answer is the one a gate step would get. The stdio MCP
+server's report starts no gate step and never comes here (``deps.check_deps_for_chat``).
 """
 
 from __future__ import annotations

@@ -190,9 +190,13 @@ def _tool_get_progress(_args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tool_get_deps(_args: dict[str, Any]) -> dict[str, Any]:
-    """Which external tools a run needs and whether they are present."""
+    """Which external tools a run needs and whether they are present.
 
-    return deps.check_deps()
+    This server starts no gate step, so it asks for the report that says so
+    (``deps.check_deps_for_chat``), whose pytest row asks only whether pytest is there.
+    """
+
+    return deps.check_deps_for_chat()
 
 
 #: Read-only tools, with the minimal schema ``tools/list`` needs. Every one is
