@@ -207,7 +207,7 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
 
         The gate and the candidate checker each hide the whole data home, the
         write-protected folders beside it and kiro-cli's own folders, and open nothing but
-        the gate's working directory."""
+        the gate's working directory, with the one mask ``gate_child.gate_mask`` builds."""
         import inspect
 
         from auto_improvement.profiles.github_repo import profile as G
@@ -218,30 +218,29 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
         assert (
             "return run_gate_child(" in routed
         ), "a gate step does not run through the gate's child"
+        mask = inspect.getsource(gate_child.gate_mask)
         spawns = {
             "gate": inspect.getsource(gate_child.run_gate_child),
             "checker": inspect.getsource(A._ask_sdk),
         }
-        hides = {
-            "gate": '"hide_data_home": _host.bound() or True',
-            "checker": "hide_data_home=_host.bound() or True",
-        }
+        assert (
+            '"hide_data_home": _host.bound() or True' in mask
+        ), "the gate's mask does not hide the data home"
+        assert (
+            "hidden = write_protected_targets_beside(data_home)" in mask
+            and '"extra_hidden_dirs": hidden,' in mask
+        ), "the gate's mask does not mask Kiro Crew's write-protected folders"
+        assert (
+            '"hide_kiro_home": True,' in mask
+        ), "the gate's mask does not hide kiro-cli's own folders"
+        assert "extra_visible_dirs" not in mask, "the gate's mask re-opens a path in the sandbox"
         for name, src in spawns.items():
-            assert hides[name] in src, f"the {name}'s sandbox spawn does not hide the data home"
-            assert (
-                "hidden = write_protected_targets_beside(data_home)" in src
-            ), f"the {name} does not mask Kiro Crew's write-protected folders"
+            assert "mask = gate_mask()" in src, f"the {name} does not take the gate's mask"
             assert "extra_visible_dirs" not in src, f"the {name} re-opens a path in the sandbox"
         assert "_spawn(**mask)" in spawns["gate"], "the gate's sandbox spawn drops its mask"
         assert (
-            '"hide_kiro_home": True,' in spawns["gate"]
-        ), "the gate does not hide kiro-cli's own folders"
-        assert (
-            "extra_hidden_dirs=hidden," in spawns["checker"]
+            "**mask," in spawns["checker"]
         ), "the candidate checker does not pass its mask to the sandbox"
-        assert (
-            "hide_kiro_home=True," in spawns["checker"]
-        ), "the candidate checker does not hide kiro-cli's own folders"
 
     def test_the_gate_hides_every_write_protected_path(self, tmp_path, monkeypatch) -> None:
         """Behavioural: every write-protected path whose parent `write_protected_targets` names

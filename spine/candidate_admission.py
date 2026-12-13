@@ -21,12 +21,8 @@ from typing import TYPE_CHECKING
 from ..backend import _host
 from . import ledger as L
 from .driver_git import _git
-from .push_policy import (
-    make_write_protected_folders,
-    normalize_branch,
-    strip_credential_env,
-    write_protected_targets_beside,
-)
+from .gate_child import gate_mask
+from .push_policy import normalize_branch, strip_credential_env
 
 if TYPE_CHECKING:
     from .contracts import Proposal
@@ -80,20 +76,16 @@ def _ask_sdk(argv: tuple[str, ...], request: bytes) -> tuple[int, bytes]:
     group, and ``reap_group`` (level 82) kills that whole group once it answers, times out
     or is cancelled, before this returns, so nothing it started still runs when the clone
     is checked, unless it left the group. The sandbox is the one the target repository's
-    tests get:
+    tests get, with the gate's own masks (``spine/gate_child.py`` ``gate_mask``):
     ``strict``, the whole data home hidden but its four governance files, the
     write-protected folders beside it hidden, each made first when missing, and
     ``hide_kiro_home`` (level 94), which hides kiro-cli's own folders whole, ``~/.kiro`` and
     the one ``KIRO_HOME`` names, with the governance files in them still readable and never
     writable. Its standard error goes nowhere (:data:`STDERR_TO_NULL`). A mask the SDK
-    refuses refuses the check.
+    refuses refuses the check, and so does a write-protected folder the mask cannot hide
+    (``WriteProtectedFolderRefused``, a ``ValueError``).
     """
-    data_home = _host.seam("data_home", level=26)
-    folders = make_write_protected_folders(data_home)
-    hidden = write_protected_targets_beside(data_home)
-    if folders.unmet(hidden):
-        # As the gate does: a folder the mask cannot hide is never left open beside it.
-        raise ValueError("a write-protected folder cannot be hidden from the checker")
+    mask = gate_mask()
     done = asyncio.run(
         run_sandboxed_async(
             [*STDERR_TO_NULL, *argv],
@@ -105,9 +97,7 @@ def _ask_sdk(argv: tuple[str, ...], request: bytes) -> tuple[int, bytes]:
             # Both pipes are capped just past the largest answer, so a runaway checker
             # cannot fill memory; standard error is empty (STDERR_TO_NULL).
             max_output_bytes=MAX_RESPONSE_BYTES + 1,
-            extra_hidden_dirs=hidden,
-            hide_data_home=_host.bound() or True,
-            hide_kiro_home=True,
+            **mask,
             reap_group=True,
         )
     )

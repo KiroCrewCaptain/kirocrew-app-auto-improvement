@@ -202,7 +202,9 @@ def spawns(monkeypatch) -> list[dict]:
         return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
     monkeypatch.setattr(A, "run_sandboxed_async", _sdk_stand_in(calls, unwrapped))
-    monkeypatch.setattr(A, "write_protected_targets_beside", lambda data_home: ("/masked",))
+    monkeypatch.setattr(
+        gate_child, "write_protected_targets_beside", lambda data_home: ("/masked",)
+    )
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     return calls
 
@@ -541,7 +543,7 @@ def test_on_windows_a_configured_checker_refuses_before_anything_starts(monkeypa
     sdk: list[dict] = []
     made = Mock()
     monkeypatch.setattr(A, "run_sandboxed_async", _sdk_stand_in(sdk, _never))
-    monkeypatch.setattr(A, "make_write_protected_folders", made)
+    monkeypatch.setattr(gate_child, "make_write_protected_folders", made)
     monkeypatch.setattr(A, "SUPPORTED", False)
     with pytest.raises(ValueError, match="not supported on Windows"):
         A.parse_command([str(Path(sys.executable).resolve())])
@@ -564,11 +566,48 @@ def test_the_stand_in_takes_exactly_what_the_pinned_host_takes():
 def test_a_write_protected_folder_the_mask_cannot_hide_refuses(tmp_path, monkeypatch, spawns):
     driver, winner = _driver(tmp_path, monkeypatch, "admitted")
     unmet = Mock(return_value=("/nowhere/.kiro/hooks",))
-    monkeypatch.setattr(A, "make_write_protected_folders", lambda data_home: Mock(unmet=unmet))
+    monkeypatch.setattr(
+        gate_child, "make_write_protected_folders", lambda data_home: Mock(unmet=unmet)
+    )
     assert A.admit_candidate(driver, winner) is False
     assert _note(driver, winner)[1] == "candidate admission refused: could not run"
     assert spawns == []
     unmet.assert_called_once_with(("/masked",))
+
+
+# ── one mask for both spawns ────────────────────────────────────────────────
+
+
+def test_the_checker_and_the_gate_take_their_mask_from_one_place(tmp_path, monkeypatch, spawns):
+    """``gate_child.gate_mask`` is the one place the mask is built: the checker binds none
+    of its pieces, and each spawn passes what it returns as it is. Every keyword of each
+    call is pinned apart: the checker's above (the strict sandbox test), the gate's in
+    ``tests/test_gate_data_home_mask.py``."""
+    assert A.gate_mask is gate_child.gate_mask
+    pieces = ("make_write_protected_folders", "write_protected_targets_beside")
+    assert [name for name in pieces if hasattr(A, name)] == []
+    mask = {"extra_hidden_dirs": ("/one",), "hide_data_home": object(), "hide_kiro_home": True}
+    asked: list[str] = []
+    for module in (A, gate_child):
+        monkeypatch.setattr(module, "gate_mask", lambda: asked.append("mask") or dict(mask))
+
+    async def answered(argv: list[str], call: dict) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    gate: list[dict] = []
+
+    def run_sandboxed(argv: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        gate.append(kw)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(A, "run_sandboxed_async", _sdk_stand_in(spawns, answered))
+    monkeypatch.setattr(gate_child, "run_sandboxed", run_sandboxed)
+    A._ask_sdk((str(tmp_path / "check"),), b"{}")
+    gate_child.run_gate_child(["/bin/true"], cwd=tmp_path, timeout=5)
+    assert asked == ["mask", "mask"]
+    assert len(spawns) == len(gate) == 1
+    for call in (*spawns, *gate):
+        assert {key: call[key] for key in mask} == mask
 
 
 def test_a_timed_out_checker_group_is_killed_before_the_clone_is_checked(

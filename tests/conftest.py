@@ -345,9 +345,10 @@ def _no_folder_made_in_the_machines_home(
     (``push_policy.make_write_protected_folders``), and refuse the spawn when one is still
     not a folder its mask hides. A test does both only in a home directory of its own under
     ``tmp_path``: in the home of the machine running it nothing is made, and nothing there
-    decides whether either spawn runs.
+    decides whether either spawn runs. Both spawns take their mask from
+    ``gate_child.gate_mask``, so the name is replaced there alone.
     """
-    from auto_improvement.spine import candidate_admission, gate_child, push_policy
+    from auto_improvement.spine import gate_child, push_policy
 
     make = push_policy.make_write_protected_folders
     root = os.path.realpath(tmp_path)
@@ -361,8 +362,7 @@ def _no_folder_made_in_the_machines_home(
             return make(data_home)  # type: ignore[arg-type]
         return push_policy.WriteProtectedFolders()
 
-    for module in (gate_child, candidate_admission):
-        _floor_monkeypatch.setattr(module, "make_write_protected_folders", in_the_tests_home_only)
+    _floor_monkeypatch.setattr(gate_child, "make_write_protected_folders", in_the_tests_home_only)
 
 
 @pytest.fixture(autouse=True)

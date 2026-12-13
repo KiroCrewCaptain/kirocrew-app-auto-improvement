@@ -231,6 +231,30 @@ def test_the_gate_hides_kiro_clis_folders_too(
     assert call["mode"] == "strict"
 
 
+def test_the_gates_child_passes_every_argument_it_passed_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every keyword of the gate's sandbox call, its mask from ``gate_child.gate_mask``
+    spread in as it is: the call the gate made when it built the mask itself."""
+    calls: list[dict] = []
+    monkeypatch.setattr(gate_child, "run_sandboxed", _sdk_run(calls))
+    assert prof._run(["tool"], cwd=tmp_path, timeout=5, env={"A": "1"}).returncode == 0
+    (call,) = calls
+    data_home = _host.seam("data_home", level=26)
+    assert call == {
+        "mode": "strict",
+        "env": push_policy.strip_credential_env({**os.environ, "A": "1"}),
+        "cwd": str(tmp_path.resolve()),
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "timeout": 5,
+        "extra_hidden_dirs": push_policy.write_protected_targets_beside(data_home),
+        "hide_data_home": _host.bound(),
+        "hide_kiro_home": True,
+    }
+
+
 def test_a_refused_kiro_folder_mask_refuses_the_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
