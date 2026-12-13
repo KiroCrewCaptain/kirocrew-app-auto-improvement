@@ -215,8 +215,9 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
 
         src = inspect.getsource(G._run)
         assert (
-            "hide_data_home=_host.bound() or True" in src
+            '"hide_data_home": _host.bound() or True' in src
         ), "the gate's sandbox spawn does not hide the data home"
+        assert "_spawn(**mask)" in src, "the gate's sandbox spawn drops its mask"
         assert "extra_visible_dirs" not in src, "the gate re-opens a path in the sandbox"
         assert (
             "extra_hidden_dirs=write_protected_targets()" in inspect.getsource(A)
