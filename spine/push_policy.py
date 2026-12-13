@@ -273,7 +273,7 @@ def strip_credential_env(env: dict[str, str]) -> dict[str, str]:
 def write_protected_targets() -> tuple[str, ...]:
     """Directories to bind-mount empty so agent-authored tests cannot write Kiro Crew's config.
 
-    Derived from ``security.write_protected_home_paths()`` rather than hardcoded, so a path
+    Derived from the SDK's ``write_tier_home_paths()`` rather than hardcoded, so a path
     added to the platform list is covered automatically instead of drifting. Two details that
     were wrong in the first attempt, both found by measuring rather than reasoning:
 
@@ -293,11 +293,12 @@ def write_protected_targets() -> tuple[str, ...]:
     interpreter. The gate's test child and the admission checker hide the whole data home
     through the SDK and take this list through :func:`write_protected_targets_beside`.
 
-    Each harness's own permission files (``native_allow_stores``) are left out: they are on
-    the write tier only to refuse the agent's file-edit tools, and masking their parents
-    would hide whole harness config directories (``~/.claude``, ``~/.codex`` ...) from the
-    child, reads included. The kiro-cli permission-rule leaves are left out for the same
-    reason: masking their parents would hide all of ``~/.kiro``.
+    The rows the SDK's ``harness_permission_leaves()`` names are left out. Each harness's
+    own permission files are on the write tier only to refuse the agent's file-edit tools,
+    and masking their parents would hide whole harness config directories (``~/.claude``,
+    ``~/.codex`` ...) from the child, reads included. The kiro-cli permission-rule leaves
+    in that list are left out for the same reason: masking their parents would hide all
+    of ``~/.kiro``.
 
     Fail-soft: if the helper is unavailable the sandbox is still applied without the extra
     masking, which beats refusing to run any test at all.
@@ -313,18 +314,17 @@ def write_protected_targets() -> tuple[str, ...]:
 def _masked_rows() -> tuple[Path, ...]:
     """The write-protected rows :func:`write_protected_targets` masks, under the home directory.
 
-    Every row of ``security.write_protected_home_paths()`` but the ones it leaves out (its
-    docstring). Raises when the gateway has no such list.
+    Every row of the backend SDK's ``write_tier_home_paths()``, in its order and with its
+    repeats, but the ones ``harness_permission_leaves()`` names (see
+    :func:`write_protected_targets`). Both are read from the gateway at call time. Raises
+    when the gateway does not provide them.
     """
-    home_leaves = _host.require("agent_sdk.native_allow_stores", "home_leaves")
-    write_protected_home_paths = _host.require("security", "write_protected_home_paths")
-    # A gateway without this list puts no kiro-cli permission-rule leaf on its write
-    # tier, so there is nothing of its own to leave out: the stand-in is falsy.
-    rule_leaves = _host.fallback("security.paths_lists", "_KIRO_PERMISSION_RULE_LEAVES")
+    harness_permission_leaves = _host.require_sdk("harness_permission_leaves")
+    write_tier_home_paths = _host.require_sdk("write_tier_home_paths")
 
     home = Path.home()
-    write_only_leaves = set(home_leaves()) | set(rule_leaves or ())
-    return tuple(home / rel for rel in write_protected_home_paths() if rel not in write_only_leaves)
+    write_only_leaves = set(harness_permission_leaves())
+    return tuple(home / rel for rel in write_tier_home_paths() if rel not in write_only_leaves)
 
 
 #: Where Kiro Crew keeps a data home under ``$HOME`` by default, the two spellings the

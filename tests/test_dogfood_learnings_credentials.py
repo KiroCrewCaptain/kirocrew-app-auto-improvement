@@ -253,6 +253,9 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
             for rel in write_protected_home_paths()
             if rel not in set(home_leaves()) | set(_KIRO_PERMISSION_RULE_LEAVES)
         ]
+        # The rows the app masks, read through the backend SDK, are these: in this order,
+        # repeats kept, on the pinned host as it is.
+        assert P._masked_rows() == tuple(tmp_path / rel for rel in rows)
         for rel in rows:
             path = tmp_path / rel
             # A folder row is made as one, so the folder that holds the data home has it in.
@@ -312,13 +315,13 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
 
     def test_a_broken_helper_still_runs_the_suite(self, monkeypatch) -> None:
         """Fail-soft: masking is defense-in-depth. Refusing to run any test would be worse."""
-        import kiro_crew.security as security_mod
+        from kiro_crew.apps import backend_sdk
         from auto_improvement.spine import push_policy as P
 
         def _boom():
             raise RuntimeError("unavailable")
 
-        monkeypatch.setattr(security_mod, "write_protected_home_paths", _boom)
+        monkeypatch.setattr(backend_sdk, "write_tier_home_paths", _boom)
         assert P.write_protected_targets() == ()
 
 

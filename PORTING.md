@@ -96,9 +96,9 @@ places the repository name where its word order puts it.
 kirodotdev/KiroCrew#36083 is ported with its tests: the tests' sandbox mask leaves out
 the kiro-cli permission-rule leaves the gateway puts on its write tier, as it leaves out
 each harness's own permission files, so the mask never hides all of `~/.kiro` from the
-target repository's pytest or the admission checker (`spine/push_policy.py`). The leaves
-come from the gateway's own list (`_host.fallback`); a gateway without that list has none
-of them on its write tier, and the mask is what it was. kirodotdev/KiroCrew#31863
+target repository's pytest or the admission checker (`spine/push_policy.py`). Both come
+from the backend SDK's `harness_permission_leaves()` (App Kit level 89), the gateway's
+own lists read at each call. kirodotdev/KiroCrew#31863
 (synthetic credentials in four test fixtures, from a test helper the pinned test host
 does not have) and kirodotdev/KiroCrew#35994 (a test docstring this copy never carried)
 change no behaviour and are not ported.
@@ -247,8 +247,11 @@ in place of `write_text_owner_only_in_home`; `reap_stale_tmp_packs`; `IS_WINDOWS
 quarantine record's unreadable state; `gitlab_hosts` and
 `gitlab_ambient_token_allowed`; `current_process_identity` and `pid_identity_alive`;
 `configured_sandbox_mode` and `effective_sandbox_mode`, the run start's strict-or-consent
-check; `isolated_python_argv`, the dependency install's pip argv; and `run_sandboxed` and
-`SandboxUnavailableError`, the gate's test child and the refusal when its mask cannot apply. The do-not-pollute
+check; `isolated_python_argv`, the dependency install's pip argv; `run_sandboxed` and
+`SandboxUnavailableError`, the gate's test child and the refusal when its mask cannot apply;
+and `write_tier_home_paths` and `harness_permission_leaves` (level 89), the write-only tier
+whose folders the gate's test child and the admission checker hide, and the rows that mask
+leaves out (`spine/push_policy._masked_rows`). The do-not-pollute
 snapshot covers the home `ctx.data_home` names (level 26, read through `_host.seam`). The
 table below no longer lists any of them.
 
@@ -283,7 +286,7 @@ else, from an SDK at `REQUIRED_SDK_LEVEL` or later. `_host.seam(name, level=)` r
 the App Kit level that published it, and `_host.SDK_NAMES` lists the SDK names the app
 takes. `tests/test_no_host_imports.py` holds the reach to what it is today and lets it
 only shrink: every private name handed to `_host` is on a frozen allowlist (107 names
-when it landed, 13 now), and a change that stops using one removes it from the list.
+when it landed, 10 now), and a change that stops using one removes it from the list.
 Six small pure helpers are copies in the app instead, in `backend/vendor_*.py`:
 `subprocess_utf8.UTF8_TEXT`, `llm_helpers._extract_json_of_type`,
 `platform_compat.env_key_allowed` and the sandbox launcher's `LAUNCHER_EXIT_PREFIXES`,
@@ -293,7 +296,6 @@ none is left: the member session runtime the crew runner borrowed went with it.
 
 | Kiro Crew module | Names | Built-in call sites | What it does for the app | Without it | Seam Kiro Crew needs |
 |---|---|---|---|---|---|
-| `kiro_crew.agent_sdk.native_allow_stores` | `home_leaves` | `spine/push_policy.py:300` | each harness's own permission files, which the write-protected mask of the measurement and admission-check children leaves out | no measurement (refused) | a sensitive-path predicate on the context |
 | `kiro_crew.apps` | `teardown` | `backend/routes.py:26` | `teardown.register_app_disable_hook` | not used: `on_shutdown` replaces it | none |
 | `kiro_crew.apps.manager` | `app_data_dir` | `backend/store.py:31` | `app_data_dir` (only for the stdio MCP server, which has no context). The run-start admission that disable races goes through `ctx.lifecycle.admit` alone: the fallback to `app_lifecycle_lock` and `is_app_enabled` for a gateway below App Kit level 2 is gone, since the app requires a far later level | the MCP server has no data root (its tools refuse); without `ctx.lifecycle` a run start is refused (reported through `ctx.health`) | the data directory as an environment variable for an app's own child processes; the lifecycle read is `ctx.lifecycle` (#32648) |
 | `kiro_crew.dashboard.handlers` | `source_providers` | `backend/pr_checks.py:187` | `source_providers.fetch_pull_request{,_checks}`, the gateway's own GitHub client | no PR status (the page shows Unavailable) | a source-provider read API on the context |
@@ -303,8 +305,6 @@ none is left: the member session runtime the crew runner borrowed went with it.
 | `kiro_crew.platform.context` | `redact_log_via_context` | `profiles/github_repo/pr_recipe.py:46` `spine/driver_commit.py:25` `spine/driver_publish.py:25` | `redact_log_via_context`: the active platform context's redaction for an operational log line, run whatever the owner's redaction setting says; a line it cannot scan is withheld | the log call refuses, so the step that logs stops | an always-scan form of the SDK's `scrub_outbound` |
 | `kiro_crew.platform.update_governance` | `nested_repo_exec_driver_reason` | `spine/git_safety.py:78` | `nested_repo_exec_driver_reason`: refuse a nested repository's exec drivers | no host-side git (refused) | part of the hardened host-git helper |
 | `kiro_crew.sandbox_spawn` | `scrub_env` | `backend/deps.py:25` | `scrub_env`, the credential scrub of a child's environment | no dependency install (refused) | part of the sandboxed-subprocess seam |
-| `kiro_crew.security` | `write_protected_home_paths` | `spine/push_policy.py:301` | `write_protected_home_paths`, the write-protected rows the measurement and admission-check children mask | no measurement | part of a sensitive-path predicate on the context |
-| `kiro_crew.security.paths_lists` | `_KIRO_PERMISSION_RULE_LEAVES` | `spine/push_policy.py:304` | the kiro-cli permission-rule leaves on the write tier, which the write-protected mask of the tests and the checker leaves out | nothing is left out: a gateway without the list has none of them on its write tier | part of a sensitive-path predicate on the context |
 | `kiro_crew.sel` | `sel` | `backend/mcp_server.py:27` | `sel()`: the Security Event Log rows the stdio MCP server writes for its tool calls (the owner-route allows go through `ctx.audit`, below; the pooled turns' rows are the gateway's own) | the audit write fails, and a tool call it cannot record is refused | `ctx.audit` covers in-gateway rows; the stdio server needs the same sink |
 | `kiro_crew.validation` | `validate_mcp_tool_arguments` | `backend/mcp_server.py:318` | `validate_mcp_tool_arguments` for the stdio server's tool calls | the call is refused before its tool runs: `INVALID_PARAMS` and a `denied` row | none needed: pure |
 

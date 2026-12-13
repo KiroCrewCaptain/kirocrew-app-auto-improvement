@@ -63,7 +63,6 @@ _BINDERS = _NAME_BINDERS | _MODULE_BINDERS | _SDK_BINDERS
 #: leaves this list in the same change; a name is never added here.
 HOST_NAME_ALLOWLIST = frozenset(
     {
-        "agent_sdk.native_allow_stores.home_leaves",
         "apps.manager.app_data_dir",
         "dashboard.handlers.source_providers",
         "git_config_hooks.config_hook_disable_args",
@@ -72,8 +71,6 @@ HOST_NAME_ALLOWLIST = frozenset(
         "platform.context.redact_log_via_context",
         "platform.update_governance.nested_repo_exec_driver_reason",
         "sandbox_spawn.scrub_env",
-        "security.paths_lists._KIRO_PERMISSION_RULE_LEAVES",
-        "security.write_protected_home_paths",
         "sel.sel",
         "validation.validate_mcp_tool_arguments",
     }
@@ -81,7 +78,7 @@ HOST_NAME_ALLOWLIST = frozenset(
 
 #: The size :data:`HOST_NAME_ALLOWLIST` has shrunk to (107 when it was frozen). It never
 #: goes up: a change that takes names off the list lowers it to the new size.
-_ALLOWLIST_CEILING = 13
+_ALLOWLIST_CEILING = 10
 
 #: A read of the gateway's dashboard state or its aiohttp Application, in code.
 _STATE_READS = re.compile(

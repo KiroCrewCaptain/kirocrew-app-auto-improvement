@@ -76,7 +76,9 @@ APP_NAME = "auto-improvement"
 #: ``run_sandboxed_async``, which hides kiro-cli's own folders whole, ``~/.kiro`` and the one
 #: ``KIRO_HOME`` names, with the four governance ceilings in them still readable and never
 #: writable; the gate's test child and the admission checker both pass it beside
-#: ``hide_data_home``. Every other name used here is older (``reap_group`` on
+#: ``hide_data_home``. Every other name used here is older (``write_tier_home_paths`` and
+#: ``harness_permission_leaves`` 89, the write-only tier the gate's test child and the
+#: admission checker hide and the rows that mask leaves out; ``reap_group`` on
 #: ``run_sandboxed_async`` 82; ``hide_data_home`` on ``run_sandboxed`` 71, the mask that
 #: keeps a clone or worktree in the data directory open to the gate's own test run;
 #: ``ctx.sealed_record`` and ``SealedRecordUnreadable`` 54; ``current_process_identity`` and
@@ -241,19 +243,6 @@ def require_module(module: str) -> Any:
     )
 
 
-def fallback(module: str, name: str) -> Any:
-    """The gateway's ``kiro_crew.<module>.<name>`` for an older host, or a stand-in.
-
-    For a name the app uses only on a gateway that lacks the public seam replacing
-    it, or reads only when the gateway still has it.
-    The stand-in refuses like :func:`need`'s, but a missing name is NOT recorded:
-    a host that moved it also has the seam, so it is no capability gap there.
-    :func:`capability_issues` reports the case where neither is present.
-    """
-    value = _host_attr(_qualify(module), name)
-    return value if value is not None else Unavailable(f"{_qualify(module)}.{name}")
-
-
 # ── the public backend SDK ──────────────────────────────────────────────────
 
 
@@ -369,6 +358,7 @@ SDK_NAMES: tuple[str, ...] = (
     "first_linked_ancestor",
     "gitlab_ambient_token_allowed",
     "gitlab_hosts",
+    "harness_permission_leaves",
     "is_link_or_junction",
     "isolated_python_argv",
     "owner_only_opener_for",
@@ -380,6 +370,7 @@ SDK_NAMES: tuple[str, ...] = (
     "run_sandboxed",
     "run_sandboxed_async",
     "scrub_outbound",
+    "write_tier_home_paths",
 )
 
 

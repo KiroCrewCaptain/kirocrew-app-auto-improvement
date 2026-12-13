@@ -30,7 +30,7 @@ from pathlib import Path
 import pytest
 
 from kiro_crew import security
-from kiro_crew.security import paths_lists
+from kiro_crew.apps import backend_sdk
 from auto_improvement.backend import clone_setup
 from auto_improvement.backend import profile_normalize as PN
 from auto_improvement.backend import store
@@ -171,46 +171,87 @@ def test_write_protected_targets_masks_existing_parent_dirs(tmp_path, monkeypatc
     (fake_home / ".kiro" / "workspace-roots").touch()
     monkeypatch.setattr(push_policy.Path, "home", staticmethod(lambda: fake_home))
     monkeypatch.setattr(
-        security,
-        "write_protected_home_paths",
+        backend_sdk,
+        "write_tier_home_paths",
         lambda: (
             ".kiro/crew/config.json",
             ".kiro/workspace-roots",
             ".absent/dir/file.json",
         ),
     )
-    # The gateway's own list of these leaves, set here so the case holds on a test
-    # host that predates it as well.
     monkeypatch.setattr(
-        paths_lists, "_KIRO_PERMISSION_RULE_LEAVES", (".kiro/workspace-roots",), raising=False
+        backend_sdk, "harness_permission_leaves", lambda: (".kiro/workspace-roots",)
     )
     out = push_policy.write_protected_targets()
     assert str(fake_home / ".kiro") not in out
     assert out == (str(fake_home / ".kiro" / "crew"),)
 
 
-def test_a_gateway_without_permission_rule_leaves_still_masks(tmp_path, monkeypatch):
-    """A gateway with no such list leaves nothing of its own out, and the mask holds."""
+def test_a_tier_with_nothing_left_out_still_masks(tmp_path, monkeypatch):
+    """With no harness leaf listed nothing is left out, and the mask holds."""
     fake_home = tmp_path / "h"
     (fake_home / ".kiro" / "crew").mkdir(parents=True)
     monkeypatch.setattr(push_policy.Path, "home", staticmethod(lambda: fake_home))
     monkeypatch.setattr(
-        security,
-        "write_protected_home_paths",
+        backend_sdk,
+        "write_tier_home_paths",
         lambda: (".kiro/crew/config.json", ".absent/dir/file.json"),
     )
-    monkeypatch.delattr(paths_lists, "_KIRO_PERMISSION_RULE_LEAVES", raising=False)
+    monkeypatch.setattr(backend_sdk, "harness_permission_leaves", lambda: ())
     assert push_policy.write_protected_targets() == (str(fake_home / ".kiro" / "crew"),)
 
 
-def test_write_protected_targets_fails_soft(monkeypatch):
+def test_the_masked_rows_are_the_gateways_lists_read_at_call_time(tmp_path, monkeypatch):
+    """By reference: what the gateway's own lists hold when the mask is built is what the
+    mask takes. A rule leaf the gateway adds is left out with no change here, and the
+    write tier's rows keep their order and their repeats."""
+    from kiro_crew.agent_sdk import native_allow_stores
+    from kiro_crew.security import paths as security_paths
+
+    fake_home = tmp_path / "h"
+    monkeypatch.setattr(push_policy.Path, "home", staticmethod(lambda: fake_home))
+    monkeypatch.setattr(native_allow_stores, "home_leaves", lambda: (".h/settings.json",))
+    # Through the facade, as Kiro Crew's own tests patch it, so every module holding the
+    # list sees the row.
+    monkeypatch.setattr(security_paths, "_KIRO_PERMISSION_RULE_LEAVES", (".kiro/rules/new.yaml",))
+    monkeypatch.setattr(
+        security,
+        "write_protected_home_paths",
+        lambda: (
+            ".kiro/crew/config.json",
+            ".h/settings.json",
+            ".kiro/rules/new.yaml",
+            ".kiro/crew/config.json",
+        ),
+    )
+    assert backend_sdk.harness_permission_leaves() == (".h/settings.json", ".kiro/rules/new.yaml")
+    assert push_policy._masked_rows() == (
+        fake_home / ".kiro" / "crew" / "config.json",
+        fake_home / ".kiro" / "crew" / "config.json",
+    )
+
+
+@pytest.mark.parametrize("name", ["write_tier_home_paths", "harness_permission_leaves"])
+def test_write_protected_targets_fails_soft(name, monkeypatch):
     """Masking is defense in depth -- an unavailable helper must not refuse the run."""
 
     def _boom():
         raise RuntimeError("no platform list")
 
-    monkeypatch.setattr(security, "write_protected_home_paths", _boom)
+    monkeypatch.setattr(backend_sdk, name, _boom)
     assert push_policy.write_protected_targets() == ()
+    assert push_policy.make_write_protected_folders(None) == push_policy.WriteProtectedFolders()
+
+
+def test_a_gateway_without_the_tier_names_masks_nothing_and_still_runs(monkeypatch):
+    """A backend SDK that does not provide the two names, as the resolver reads it, gives
+    the same fail-soft answer, and the capability report names what is missing."""
+    from auto_improvement.backend import _host
+
+    monkeypatch.setattr(_host, "sdk", lambda _name: None)
+    assert push_policy.write_protected_targets() == ()
+    assert push_policy.make_write_protected_folders(None) == push_policy.WriteProtectedFolders()
+    assert f"{_host.SDK}.harness_permission_leaves" in _host.missing_names()
 
 
 # ── _measure_env ─────────────────────────────────────────────────────────────
