@@ -744,6 +744,24 @@ with open("landed.txt", "w") as out:
 print("ran")
 """
 
+#: The name ``_PLANT`` writes in each folder it can make.
+_PLANTED = "planted.json"
+
+
+def _child_plants(kiro: Path) -> list[str]:
+    """What ``_PLANT`` left under *kiro*, relative to it.
+
+    Only the child's own writes count: its planted file anywhere, and the nested
+    ``mates/agents`` folder it tries to make. Kiro Crew itself may make files in these
+    folders while it seals them for the child (an empty Bot-move ledger in ``mates``),
+    so a folder is never required to be empty.
+    """
+    root = Path(os.path.realpath(kiro))
+    found = sorted(path.relative_to(root).as_posix() for path in root.rglob(_PLANTED))
+    if (root / "mates" / "agents").exists():
+        found.append("mates/agents")
+    return found
+
 
 @pytest.mark.skipif(not _masks_reach_a_child(), reason="no sandbox backend reaches a child here")
 @pytest.mark.parametrize("layout", ["relocated", "default folder", "linked kiro folder"])
@@ -775,7 +793,28 @@ def test_a_real_child_cannot_plant_a_file_in_a_folder_that_was_missing(
     assert (worktree / "landed.txt").read_text(encoding="utf-8") == "ok"
     for name in ("agents", "hooks", "mates", "settings", "crew"):
         assert (kiro / name).is_dir(), name
-        assert list((kiro / name).iterdir()) == [], f"the child planted something in {name}"
-    assert not list(Path(os.path.realpath(kiro)).rglob("planted.json"))
+    assert _child_plants(kiro) == [], "the child planted something"
     if layout == "linked kiro folder":
         assert kiro.is_symlink(), "the folders were made where the link points"
+
+
+def test_the_plant_check_sees_each_child_write_and_no_other_file(tmp_path: Path) -> None:
+    """The narrowed check still turns red on a child plant, and only on one."""
+    kiro = tmp_path / ".kiro"
+    for name in ("agents", "hooks", "mates", "settings"):
+        (kiro / name).mkdir(parents=True)
+    (kiro / "mates" / "migrated.json").write_text("{}", encoding="utf-8")
+    assert _child_plants(kiro) == []
+
+    (kiro / "hooks" / _PLANTED).write_text("{}", encoding="utf-8")
+    assert _child_plants(kiro) == ["hooks/planted.json"]
+
+    (kiro / "mates" / "agents").mkdir()
+    assert _child_plants(kiro) == ["hooks/planted.json", "mates/agents"]
+
+    (kiro / "mates" / "agents" / _PLANTED).write_text("{}", encoding="utf-8")
+    assert _child_plants(kiro) == [
+        "hooks/planted.json",
+        "mates/agents/planted.json",
+        "mates/agents",
+    ]
