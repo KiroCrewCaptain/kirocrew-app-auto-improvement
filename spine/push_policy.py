@@ -290,8 +290,9 @@ def write_protected_targets() -> tuple[str, ...]:
     child is the TARGET REPOSITORY's pytest or the candidate admission checker, and neither
     has a legitimate reason to read Kiro Crew's own configuration. It is a superset of the 18
     per-file entries ``strict`` already hides there, and measured not to disturb the
-    interpreter. Both children now hide the whole data home through the SDK and take this
-    list through :func:`write_protected_targets_beside`.
+    interpreter. Below App Kit level 94 the admission checker takes this list as it is; the
+    gate's test child, and the checker from that level, hide the whole data home through the
+    SDK and take it through :func:`write_protected_targets_beside`.
 
     Each harness's own permission files (``native_allow_stores``) are left out: they are on
     the write tier only to refuse the agent's file-edit tools, and masking their parents

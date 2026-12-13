@@ -81,13 +81,24 @@ APP_NAME = "auto-improvement"
 #: owner-only file, git-pack, GitLab-host, sandbox-tier and ``isolated_python_argv`` names
 #: 21 and 22; ``GitHookScanError`` 17; the rest of the SDK, ``run_sandboxed``,
 #: ``run_sandboxed_async`` and ``SandboxUnavailableError`` among it, 7; ``ctx.lifecycle`` 2;
-#: structural route records and ``ctx.require_owner`` 1). One keyword is later:
-#: ``reap_group`` on ``run_sandboxed_async`` (82), which ``spine/candidate_admission.py``
-#: checks against ``SDK_LEVEL`` itself, so below it only the admission checker refuses.
+#: structural route records and ``ctx.require_owner`` 1). Two keywords are later:
+#: ``reap_group`` on ``run_sandboxed_async`` (82) and ``hide_kiro_home`` (94). Both are
+#: passed only from :data:`HIDE_KIRO_HOME_LEVEL`, read through :func:`sdk_seam_level`: the
+#: gate's test child adds ``hide_kiro_home`` there, and the admission checker runs through
+#: ``run_sandboxed_async`` only there, so below it each spawn is the one it was.
 REQUIRED_SDK_LEVEL = 71
 
 #: The App Kit level of structural route records and ``ctx.require_owner``.
 OWNER_GATE_LEVEL = 1
+
+#: The App Kit level of ``hide_kiro_home`` on ``run_sandboxed`` and ``run_sandboxed_async``.
+#: Beside ``hide_data_home`` it hides kiro-cli's own folders whole, ``~/.kiro`` and the one
+#: ``KIRO_HOME`` names, with the four governance ceilings in them still readable and never
+#: writable. A keyword is detected by the SDK's level (:func:`sdk_seam_level`), since an
+#: older name raises ``TypeError`` for it. The gate's test child
+#: (``profiles/github_repo/profile.py``) and the admission checker
+#: (``spine/candidate_admission.py``) both read it here.
+HIDE_KIRO_HOME_LEVEL = 94
 
 #: The gateway's public backend SDK package: the one host name this app spells out.
 SDK = "kiro_crew.apps.backend_sdk"
@@ -375,7 +386,6 @@ SDK_NAMES: tuple[str, ...] = (
     "GitHookScanError",
     "IS_WINDOWS",
     "OutputLimitExceeded",
-    "SDK_LEVEL",
     "SandboxUnavailableError",
     "SealedRecordUnreadable",
     "atomic_write",

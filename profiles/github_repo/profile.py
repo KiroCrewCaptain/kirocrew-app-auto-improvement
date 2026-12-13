@@ -108,8 +108,9 @@ SandboxUnavailableError = _host.need_sdk("SandboxUnavailableError")
 #: it hides kiro-cli's own folders whole, ``~/.kiro`` and the one ``KIRO_HOME`` names, with
 #: the four governance ceilings in them still readable and never writable. A keyword is
 #: detected by the SDK's level (:func:`_host.sdk_seam_level`), since an older
-#: ``run_sandboxed`` raises ``TypeError`` for it.
-HIDE_KIRO_HOME_LEVEL = 94
+#: ``run_sandboxed`` raises ``TypeError`` for it. The admission checker reads the same
+#: level, so it lives in ``_host``.
+HIDE_KIRO_HOME_LEVEL = _host.HIDE_KIRO_HOME_LEVEL
 
 logger = logging.getLogger(__name__)
 

@@ -206,15 +206,16 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
     def test_the_run_helper_passes_the_mask_to_the_sandbox(self) -> None:
         """Structural: resolving the mask is useless unless each spawn actually passes it.
 
-        The gate and the candidate checker each hide the whole data home and the
-        write-protected folders beside it, and open nothing but the gate's working
-        directory."""
+        The gate, and the candidate checker from App Kit level 94, each hide the whole data
+        home and the write-protected folders beside it, and open nothing but the gate's
+        working directory; below that level the checker masks the write-protected parents,
+        as it did."""
         import inspect
 
         from auto_improvement.profiles.github_repo import profile as G
         from auto_improvement.spine import candidate_admission as A
 
-        spawns = {"gate": inspect.getsource(G._run), "checker": inspect.getsource(A._ask)}
+        spawns = {"gate": inspect.getsource(G._run), "checker": inspect.getsource(A._ask_sdk)}
         hides = {
             "gate": '"hide_data_home": _host.bound() or True',
             "checker": "hide_data_home=_host.bound() or True",
@@ -229,6 +230,12 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
         assert (
             "extra_hidden_dirs=hidden," in spawns["checker"]
         ), "the candidate checker does not pass its mask to the sandbox"
+        assert (
+            "hide_kiro_home=True," in spawns["checker"]
+        ), "the candidate checker does not hide kiro-cli's own folders"
+        assert (
+            "extra_hidden_dirs=write_protected_targets()" in inspect.getsource(A._ask_private)
+        ), "below level 94 the candidate checker does not mask Kiro Crew's write-protected paths"
 
     def test_the_gate_hides_every_write_protected_path(self, tmp_path, monkeypatch) -> None:
         """Behavioural: every write-protected path whose parent the candidate checker masks is

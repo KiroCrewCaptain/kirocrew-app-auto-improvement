@@ -4,9 +4,9 @@
 in for. These run it through the backend SDK itself, in the gateway's sandbox, and look
 for what it left: a process it started in its own group must be gone when the check
 returns, after an answer and at the time limit alike, and what the checker writes to
-standard error must not change its answer. They need a gateway whose SDK stops the group
-after a normal exit (App Kit level 82) and a sandbox backend, and read ``/proc``, so they
-run on Linux alone.
+standard error must not change its answer. They need a gateway at App Kit level 94, where
+the SDK runs the checker, and a sandbox backend, and read ``/proc``, so they run on Linux
+alone.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_improvement.backend import _host
 from auto_improvement.spine import candidate_admission as A
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
@@ -67,8 +68,8 @@ def _gone(marker: str, within: float = 5.0) -> bool:
 
 @pytest.fixture
 def checker(tmp_path: Path):
-    if not A._reaps_group():
-        pytest.skip("the pinned Kiro Crew's SDK does not stop the group (App Kit level 82)")
+    if _host.sdk_seam_level() < _host.HIDE_KIRO_HOME_LEVEL:
+        pytest.skip("the pinned Kiro Crew's SDK does not run the checker (App Kit level 94)")
     from kiro_crew import sandbox
 
     if sandbox.detect_backend() != "namespace":
