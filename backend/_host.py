@@ -37,9 +37,8 @@ needs two kinds of host surface:
    entering it raises :class:`HostCapabilityMissing`, so the operation that
    needed it stops instead of running some other way (a missing sandbox never
    becomes an unsandboxed spawn, a missing redactor never becomes unredacted
-   text). A pure literal constant (a signal number) falls back to the host's
-   current literal, which carries no policy. :func:`capability_issues` names
-   every missing one, and ``register_routes`` reports them through ``ctx.health``.
+   text). :func:`capability_issues` names every missing one, and
+   ``register_routes`` reports them through ``ctx.health``.
 
    A helper the gateway's public backend SDK (:data:`SDK`) publishes is taken
    from that SDK alone, under its SDK name, from an SDK at
@@ -62,7 +61,6 @@ from __future__ import annotations
 
 import importlib
 import logging
-import signal
 import sys
 import threading
 from dataclasses import dataclass
@@ -73,32 +71,25 @@ logger = logging.getLogger("kirocrew.app.auto-improvement")
 
 APP_NAME = "auto-improvement"
 
-#: The App Kit level that publishes every backend SDK name and context seam this app
-#: takes. Level 71 added ``hide_data_home`` on ``run_sandboxed``, the mask that keeps a
-#: clone or worktree in the data directory open to the gate's own test run; every other
-#: name used here is older (``ctx.sealed_record`` and ``SealedRecordUnreadable`` 54;
-#: ``current_process_identity`` and ``pid_identity_alive`` 27; ``ctx.data_home`` 26; the
-#: owner-only file, git-pack, GitLab-host, sandbox-tier and ``isolated_python_argv`` names
-#: 21 and 22; ``GitHookScanError`` 17; the rest of the SDK, ``run_sandboxed``,
-#: ``run_sandboxed_async`` and ``SandboxUnavailableError`` among it, 7; ``ctx.lifecycle`` 2;
-#: structural route records and ``ctx.require_owner`` 1). Two keywords are later:
-#: ``reap_group`` on ``run_sandboxed_async`` (82) and ``hide_kiro_home`` (94). Both are
-#: passed only from :data:`HIDE_KIRO_HOME_LEVEL`, read through :func:`sdk_seam_level`: the
-#: gate's test child adds ``hide_kiro_home`` there, and the admission checker runs through
-#: ``run_sandboxed_async`` only there, so below it each spawn is the one it was.
-REQUIRED_SDK_LEVEL = 71
+#: The App Kit level that publishes every backend SDK name, keyword and context seam this
+#: app takes. Level 94 added ``hide_kiro_home`` on ``run_sandboxed`` and
+#: ``run_sandboxed_async``, which hides kiro-cli's own folders whole, ``~/.kiro`` and the one
+#: ``KIRO_HOME`` names, with the four governance ceilings in them still readable and never
+#: writable; the gate's test child and the admission checker both pass it beside
+#: ``hide_data_home``. Every other name used here is older (``reap_group`` on
+#: ``run_sandboxed_async`` 82; ``hide_data_home`` on ``run_sandboxed`` 71, the mask that
+#: keeps a clone or worktree in the data directory open to the gate's own test run;
+#: ``ctx.sealed_record`` and ``SealedRecordUnreadable`` 54; ``current_process_identity`` and
+#: ``pid_identity_alive`` 27; ``ctx.data_home`` 26; the owner-only file, git-pack,
+#: GitLab-host, sandbox-tier and ``isolated_python_argv`` names 21 and 22;
+#: ``GitHookScanError`` 17; the rest of the SDK, ``run_sandboxed``, ``run_sandboxed_async``
+#: and ``SandboxUnavailableError`` among it, 7; ``ctx.lifecycle`` 2; structural route
+#: records and ``ctx.require_owner`` 1). Below this level every SDK name is the refusing
+#: stand-in, so each operation that needs one refuses, and :func:`capability_issues` says so.
+REQUIRED_SDK_LEVEL = 94
 
 #: The App Kit level of structural route records and ``ctx.require_owner``.
 OWNER_GATE_LEVEL = 1
-
-#: The App Kit level of ``hide_kiro_home`` on ``run_sandboxed`` and ``run_sandboxed_async``.
-#: Beside ``hide_data_home`` it hides kiro-cli's own folders whole, ``~/.kiro`` and the one
-#: ``KIRO_HOME`` names, with the four governance ceilings in them still readable and never
-#: writable. A keyword is detected by the SDK's level (:func:`sdk_seam_level`), since an
-#: older name raises ``TypeError`` for it. The gate's test child
-#: (``profiles/github_repo/profile.py``) and the admission checker
-#: (``spine/candidate_admission.py``) both read it here.
-HIDE_KIRO_HOME_LEVEL = 94
 
 #: The gateway's public backend SDK package: the one host name this app spells out.
 SDK = "kiro_crew.apps.backend_sdk"
@@ -197,29 +188,14 @@ class Unavailable:
         return f"<unavailable host name {self._qualified}>"
 
 
-#: Pure constants the app reads from the gateway, with the host's current literal
-#: as the fallback. Each is a platform fact, never a policy, so a gateway that
-#: moved one still runs with the value it had. Each key is a name on
-#: ``tests/test_no_host_imports.py``'s allowlist, so the table shrinks with it.
-_LITERALS: dict[str, Any] = {
-    "platform_compat.SIGKILL": getattr(signal, "SIGKILL", 9),
-}
-
-
 def need(module: str, name: str) -> Any:
-    """The gateway's ``kiro_crew.<module>.<name>``, or a stand-in.
-
-    The stand-in refuses every use (:class:`Unavailable`), except for the pure
-    constants in :data:`_LITERALS` (the host's current literal).
-    """
-    key = f"{module}.{name}"
+    """The gateway's ``kiro_crew.<module>.<name>``, or a stand-in that refuses every use
+    (:class:`Unavailable`)."""
     qualified = f"{_qualify(module)}.{name}"
     value = _host_attr(_qualify(module), name)
     if value is not None:
         return value
     _note_missing(qualified)
-    if key in _LITERALS:
-        return _LITERALS[key]
     return Unavailable(qualified)
 
 
@@ -229,16 +205,13 @@ def require(module: str, name: str) -> Any:
     For a name resolved at CALL time (the built-in's function-local imports): the
     caller's own ``try``/``except`` around the import is its fail-closed branch, so
     a missing name raises :class:`HostCapabilityMissing` there, as the failed
-    import did. A pure constant still falls back to the host's literal.
+    import did.
     """
-    key = f"{module}.{name}"
     qualified = f"{_qualify(module)}.{name}"
     value = _host_attr(_qualify(module), name)
     if value is not None:
         return value
     _note_missing(qualified)
-    if key in _LITERALS:
-        return _LITERALS[key]
     raise HostCapabilityMissing(
         f"the Kiro Crew gateway does not provide {qualified}, which {APP_NAME} needs "
         "for this operation"

@@ -1,7 +1,7 @@
 """Every place the app reaches the gateway, and what it does when the gateway lacks it.
 
 * ``_host.need`` binds the gateway's own object when it has one; otherwise a stand-in
-  that REFUSES every use (and is falsy), or a pure constant's host literal.
+  that REFUSES every use (and is falsy).
   ``_host.require`` (a call-time lookup) raises ``HostCapabilityMissing``, an
   ``ImportError``, as the built-in's failed import did. Every missing name is reported
   through ``ctx.health``.
@@ -24,7 +24,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -86,18 +85,6 @@ class TestResolution:
         with pytest.raises(ImportError):
             _host.require_module("acp")
         assert not _host.need_module("platform_compat")
-
-    def test_a_pure_constant_falls_back_to_the_hosts_literal(self, no_host: None) -> None:
-        assert _host.require("platform_compat", "SIGKILL") == getattr(signal, "SIGKILL", 9)
-
-    def test_every_literal_fallback_is_the_hosts_current_value(self) -> None:
-        """The fallbacks restate the pinned host; a host that changed one fails here."""
-        import importlib
-
-        for key, literal in _host._LITERALS.items():
-            module, _, name = key.rpartition(".")
-            with pytest.MonkeyPatch.context():
-                assert getattr(importlib.import_module(f"kiro_crew.{module}"), name) == literal, key
 
 
 @pytest.fixture
@@ -227,6 +214,24 @@ class TestBackendSdkAlone:
         assert _host.sdk("rmtree_force") is None
         del hosts[_host.SDK]
         assert _host.sdk("rmtree_force") is None
+
+    def test_an_sdk_at_level_93_gives_the_app_no_spawn(self, hosts: dict[str, Any]) -> None:
+        """The floor is level 94, where ``hide_kiro_home`` is published: an SDK one level
+        older gives neither spawn the gate and the admission checker run through, so both
+        refuse, and no private spawn is taken in their place."""
+        assert _host.REQUIRED_SDK_LEVEL == 94
+        spawns = {"run_sandboxed": object(), "run_sandboxed_async": object()}
+        hosts["kiro_crew.sandbox"] = SimpleNamespace(
+            sandboxed_spawn_argv=object(), popen_limited=object()
+        )
+        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=93, **spawns)
+        for name in spawns:
+            assert _host.sdk(name) is None, name
+            with pytest.raises(_host.HostCapabilityMissing, match=name):
+                _host.need_sdk(name)()
+        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=94, **spawns)
+        for name, spawn in spawns.items():
+            assert _host.sdk(name) is spawn, name
 
     def test_an_sdk_that_cannot_load_provides_nothing(self, hosts: dict[str, Any]) -> None:
         class _Sdk:
@@ -368,6 +373,21 @@ class TestCapabilityReport:
         assert _host.capability_issues(old) == [
             f"App Kit level {below} is below {_host.REQUIRED_SDK_LEVEL}: the backend SDK "
             "names this app takes are not provided, and the operations that need them refuse"
+        ]
+
+    def test_a_gateway_at_level_93_is_named_with_the_floor_message(self, bound_ctx: Any) -> None:
+        """The words an owner reads on a gateway one level below the floor: level 93 is
+        below 94, and the operations that need the SDK refuse."""
+        old = SimpleNamespace(
+            sdk_level=93,
+            require_owner=bound_ctx.require_owner,
+            audit=bound_ctx.audit,
+            lifecycle=_LIFECYCLE,
+            turns=_TURNS,
+        )
+        assert _host.capability_issues(old) == [
+            "App Kit level 93 is below 94: the backend SDK names this app takes are not "
+            "provided, and the operations that need them refuse"
         ]
 
     def test_register_routes_reports_the_issues_through_health(self, bound_ctx: Any) -> None:

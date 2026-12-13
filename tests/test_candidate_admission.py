@@ -1,10 +1,9 @@
 """The opt-in evidence checker is consulted on both keep paths before anything is committed.
 
-From App Kit level 94 the checker runs through the backend SDK's ``run_sandboxed_async``
-with ``hide_kiro_home=True`` beside ``hide_data_home``; below that level its spawn is the one
-it was, the private sandbox pair with ``write_protected_targets()``. Most cases here run on
-a level 94 gateway; the ``below_level_94`` ones pin the older spawn, argument for argument.
-Every spawn stand-in takes the parameters of the name it replaces, with no catch-all.
+The checker runs through the backend SDK's ``run_sandboxed_async`` with
+``hide_kiro_home=True`` beside ``hide_data_home``, at every level the app runs on; it
+binds no private spawn. The spawn stand-in takes the parameters of the name it replaces,
+with no catch-all.
 """
 
 from __future__ import annotations
@@ -25,8 +24,6 @@ from typing import cast
 from unittest.mock import Mock
 
 import pytest
-
-from kiro_crew.testing.ids import UNALLOCATABLE_PID
 
 from driver_family import patch_family
 from auto_improvement.backend import _host
@@ -132,91 +129,6 @@ async def _never(argv: list[str], call: dict) -> subprocess.CompletedProcess[byt
     raise AssertionError("the backend SDK ran the checker")
 
 
-def _private_pair(monkeypatch, tmp_path: Path, popen=None) -> SimpleNamespace:
-    """The checker's spawn below App Kit level 94, recorded: ``sandboxed_spawn_argv`` and
-    ``popen_limited`` as the pinned host takes them, parameter for parameter, with the
-    ``subprocess.Popen`` keywords ``popen_limited`` passes on named one by one, so a keyword
-    the old call did not pass fails here. The sandbox is not the subject: the argv runs
-    unwrapped (or through *popen*), with a credential-shaped name in the environment the
-    spawn hands back."""
-    seen = SimpleNamespace(spawn=[], popen=[], cleanup=tmp_path / "launcher-cleanup")
-
-    def sandboxed_spawn_argv(
-        argv: list[str],
-        mode: str = "standard",
-        *,
-        env: dict[str, str] | None = None,
-        strip_python_env: bool = False,
-        extra_hidden_dirs: tuple[str, ...] = (),
-        extra_visible_dirs: tuple[str, ...] = (),
-        extra_private_dirs: tuple[str, ...] = (),
-        extra_private_dir_ids: tuple[tuple[str, int, int], ...] = (),
-        extra_readonly_windows: tuple[str, ...] = (),
-        extra_expose_files: tuple[str, ...] = (),
-        extra_writable_dirs: tuple[str, ...] = (),
-        first_party_fixed_argv: bool = False,
-        is_kiro_cli: bool | None = None,
-        keep_session_services: bool = False,
-    ) -> tuple[list[str], dict[str, str], str | None]:
-        seen.spawn.append(
-            {
-                "argv": argv,
-                "mode": mode,
-                "env": env,
-                "strip_python_env": strip_python_env,
-                "extra_hidden_dirs": extra_hidden_dirs,
-                "extra_visible_dirs": extra_visible_dirs,
-                "extra_private_dirs": extra_private_dirs,
-                "extra_private_dir_ids": extra_private_dir_ids,
-                "extra_readonly_windows": extra_readonly_windows,
-                "extra_expose_files": extra_expose_files,
-                "extra_writable_dirs": extra_writable_dirs,
-                "first_party_fixed_argv": first_party_fixed_argv,
-                "is_kiro_cli": is_kiro_cli,
-                "keep_session_services": keep_session_services,
-            }
-        )
-        seen.cleanup.touch()
-        return list(argv), {"PATH": "/usr/bin:/bin", "GITHUB_TOKEN": "t"}, str(seen.cleanup)
-
-    def popen_limited(
-        argv,
-        *,
-        profile: str = "tool",
-        abort_retry=None,
-        stdin=None,
-        stdout=None,
-        stderr=None,
-        cwd=None,
-        env=None,
-        start_new_session: bool = False,
-    ):
-        keywords = {
-            "stdin": stdin,
-            "stdout": stdout,
-            "stderr": stderr,
-            "cwd": cwd,
-            "env": env,
-            "start_new_session": start_new_session,
-        }
-        seen.popen.append(
-            {"argv": argv, "profile": profile, "abort_retry": abort_retry, **keywords}
-        )
-        return (popen or subprocess.Popen)(list(argv), **keywords)
-
-    monkeypatch.setattr(A, "sandboxed_spawn_argv", sandboxed_spawn_argv)
-    monkeypatch.setattr(A, "popen_limited", popen_limited)
-    return seen
-
-
-class _Stdin(io.BytesIO):
-    """A checker's stdin that keeps what was written after it is closed."""
-
-    def close(self) -> None:
-        self.request = self.getvalue()
-        super().close()
-
-
 def _fake_checker(monkeypatch, events: list[str], *, exits: bool, on_exit=None) -> None:
     """Stand in for the SDK's run of the checker: record when it ends, is killed and is
     reaped, in the order ``run_sandboxed_async`` does each with ``reap_group=True``, all
@@ -234,37 +146,6 @@ def _fake_checker(monkeypatch, events: list[str], *, exits: bool, on_exit=None) 
         return subprocess.CompletedProcess(argv, 0, out.getvalue(), b"")
 
     monkeypatch.setattr(A, "run_sandboxed_async", _sdk_stand_in([], answer))
-
-
-def _fake_private_checker(
-    monkeypatch, tmp_path: Path, events: list[str], *, exits: bool, on_exit=None
-) -> None:
-    """Stand in for the checker process below App Kit level 94: record when it ends, is
-    killed and is reaped."""
-
-    class Proc:
-        pid = UNALLOCATABLE_PID
-        returncode = None
-
-        def __init__(self, argv, *, stdin, stdout, stderr, cwd, env, start_new_session):
-            self.start_new_session, self.out, self.stdin = start_new_session, stdout, _Stdin()
-
-        def wait(self, timeout=None):
-            events.append("reaped")
-            self.returncode = 0 if exits else -9
-            return self.returncode
-
-    def exited(proc, seconds):
-        assert seconds == A.TIMEOUT_S and proc.start_new_session is True
-        events.append("exited" if exits else "timed out")
-        if exits and on_exit is not None:
-            on_exit(proc.stdin.request, proc.out)
-        return exits
-
-    _private_pair(monkeypatch, tmp_path, popen=Proc)
-    monkeypatch.setattr(A, "_exited_unreaped", exited)
-    monkeypatch.setattr(A, "kill_popen_tree", lambda proc: events.append("group killed"))
-    monkeypatch.setattr(A, "pgroup_exists", lambda pgid: False)
 
 
 def _admit(request: bytes, stdout) -> None:
@@ -287,9 +168,9 @@ def _record_order(monkeypatch, driver: D.Driver, events: list[str]) -> None:
 
 @pytest.fixture
 def spawns(monkeypatch) -> list[dict]:
-    """Record each SDK run request and run the checker unwrapped, on a gateway at App Kit
-    level 94 (the sandbox and the group kill are not the subject here:
-    ``tests/test_candidate_admission_reap.py`` runs them for real). Each pipe is capped as
+    """Record each SDK run request and run the checker unwrapped (the sandbox and the group
+    kill are not the subject here: ``tests/test_candidate_admission_reap.py`` runs them for
+    real). Each pipe is capped as
     the SDK caps it. A credential-shaped name in this process's environment must not reach
     the checker, which exits 9 on one."""
     calls: list[dict] = []
@@ -320,28 +201,10 @@ def spawns(monkeypatch) -> list[dict]:
             raise A.OutputLimitExceeded(argv, cap, out[:cap], err[:cap])
         return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
-    _at_level(monkeypatch, _host.HIDE_KIRO_HOME_LEVEL)
     monkeypatch.setattr(A, "run_sandboxed_async", _sdk_stand_in(calls, unwrapped))
     monkeypatch.setattr(A, "write_protected_targets_beside", lambda data_home: ("/masked",))
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     return calls
-
-
-@pytest.fixture
-def before_94(tmp_path, monkeypatch) -> SimpleNamespace:
-    """A gateway at App Kit level 93: the checker's spawn is the private pair, recorded,
-    with ``write_protected_targets()`` standing in as ``("/masked",)``. The SDK's run, the
-    folders made before its spawn and its mask are recorded too, and must not be reached."""
-    _at_level(monkeypatch, _host.HIDE_KIRO_HOME_LEVEL - 1)
-    seen = _private_pair(monkeypatch, tmp_path)
-    seen.sdk = []
-    seen.made = Mock()
-    seen.beside = Mock()
-    monkeypatch.setattr(A, "run_sandboxed_async", _sdk_stand_in(seen.sdk, _never))
-    monkeypatch.setattr(A, "make_write_protected_folders", seen.made)
-    monkeypatch.setattr(A, "write_protected_targets_beside", seen.beside)
-    monkeypatch.setattr(A, "write_protected_targets", lambda: ("/masked",))
-    return seen
 
 
 def _driver(tmp_path: Path, monkeypatch, mode: str | None) -> tuple[D.Driver, Proposal]:
@@ -607,27 +470,39 @@ def test_output_past_the_cap_refuses_as_an_invalid_response(tmp_path, monkeypatc
 # ── kiro-cli's own folders (App Kit level 94) ───────────────────────────────
 
 
-@pytest.mark.parametrize(
-    ("level", "spawn"), [(0, "private"), (93, "private"), (94, "sdk"), (95, "sdk")]
-)
-def test_the_checker_reads_the_level_the_gate_reads(monkeypatch, level, spawn):
-    """One level and one reader for both spawns: ``_host.HIDE_KIRO_HOME_LEVEL``, through
-    ``_host.sdk_seam_level``; the checker reads no ``SDK_LEVEL`` of its own."""
-    assert prof.HIDE_KIRO_HOME_LEVEL == _host.HIDE_KIRO_HOME_LEVEL == 94
-    assert "SDK_LEVEL" not in inspect.getsource(A)
+@pytest.mark.parametrize("level", [0, 93, 94, 95])
+def test_the_checker_takes_the_sdk_spawn_at_every_level(monkeypatch, level):
+    """No level picks the spawn: the checker reads no level of its own, and a gateway below
+    the app's level gives it the SDK's refusing stand-in, never another spawn."""
+    source = inspect.getsource(A)
+    assert "SDK_LEVEL" not in source and "sdk_seam_level" not in source
     _at_level(monkeypatch, level)
     taken: list[str] = []
     monkeypatch.setattr(A, "_ask_sdk", lambda argv, request: taken.append("sdk") or (0, b""))
-    monkeypatch.setattr(
-        A, "_ask_private", lambda argv, request: taken.append("private") or (0, b"")
+    assert A._verdict(("/bin/check",), b"{}") == "invalid response"
+    assert taken == ["sdk"]
+
+
+def test_the_checker_binds_no_private_spawn():
+    """The private sandbox pair, the process-group kill helpers and the spawn built on
+    them are gone from the module, so no path can reach them."""
+    gone = (
+        "SIGKILL",
+        "kill_popen_tree",
+        "kill_process_group",
+        "pgroup_exists",
+        "popen_limited",
+        "sandboxed_spawn_argv",
+        "_ask",
+        "_ask_private",
+        "_stop_group",
+        "_exited_unreaped",
     )
-    assert A._ask(("/bin/check",), b"{}") == (0, b"")
-    assert taken == [spawn]
+    assert [name for name in gone if hasattr(A, name)] == []
 
 
-def test_from_level_94_the_checker_hides_kiro_clis_folders_too(tmp_path, monkeypatch, spawns):
+def test_the_checker_hides_kiro_clis_folders_too(tmp_path, monkeypatch, spawns):
     driver, winner = _driver(tmp_path, monkeypatch, "admitted")
-    private = _private_pair(monkeypatch, tmp_path)
     with pytest.raises(ReachedCommit):
         _keep(driver, winner, "perf")
     (call,) = spawns
@@ -635,89 +510,6 @@ def test_from_level_94_the_checker_hides_kiro_clis_folders_too(tmp_path, monkeyp
     assert call["hide_data_home"] is _host.bound(), "the keyword goes beside hide_data_home"
     assert call["extra_hidden_dirs"] == ("/masked",) and call["reap_group"] is True
     assert call["mode"] == "strict"
-    assert private.spawn == [] and private.popen == []
-
-
-@pytest.mark.parametrize("track", ["perf", "bug"])
-def test_below_level_94_the_checker_makes_the_call_it_made_before(
-    tmp_path, monkeypatch, before_94, track
-):
-    """Argument for argument the spawn of the checker before the SDK ran it: the private
-    pair, ``strict`` with ``write_protected_targets()``, which hides ``~/.kiro`` whole,
-    stdout to a file, standard error to the null device and a session of its own; no
-    folder made first, no SDK call and no standard error prefix."""
-    driver, winner = _driver(tmp_path, monkeypatch, "admitted")
-    with pytest.raises(ReachedCommit):
-        _keep(driver, winner, track)
-    argv = list(cast(tuple, driver.candidate_admission))
-    assert before_94.spawn == [
-        {
-            "argv": argv,
-            "mode": "strict",
-            "env": None,
-            "strip_python_env": False,
-            "extra_hidden_dirs": ("/masked",),
-            "extra_visible_dirs": (),
-            "extra_private_dirs": (),
-            "extra_private_dir_ids": (),
-            "extra_readonly_windows": (),
-            "extra_expose_files": (),
-            "extra_writable_dirs": (),
-            "first_party_fixed_argv": False,
-            "is_kiro_cli": None,
-            "keep_session_services": False,
-        }
-    ]
-    [popen] = before_94.popen
-    stdout = popen.pop("stdout")
-    assert stdout is not subprocess.PIPE and hasattr(stdout, "fileno"), "stdout is a file"
-    assert popen == {
-        "argv": argv,
-        "profile": "tool",
-        "abort_retry": None,
-        "stdin": subprocess.PIPE,
-        "stderr": subprocess.DEVNULL,
-        "cwd": str(Path(sys.executable).parent),
-        "env": {"PATH": "/usr/bin:/bin"},
-        "start_new_session": True,
-    }
-    assert before_94.sdk == []
-    before_94.made.assert_not_called()
-    before_94.beside.assert_not_called()
-    assert not before_94.cleanup.exists()
-
-
-@pytest.mark.parametrize(
-    ("mode", "why"),
-    [
-        ("rejected", "rejected"),
-        ("cached", "invalid response"),
-        ("bad_json", "invalid response"),
-        ("oversize", "invalid response"),
-        ("nonzero", "exit 3"),
-        ("deep", "invalid response"),
-    ],
-)
-def test_below_level_94_a_refusal_never_reaches_the_commit(
-    tmp_path, monkeypatch, before_94, mode, why
-):
-    driver, winner = _driver(tmp_path, monkeypatch, mode)
-    _keep(driver, winner, "perf")
-    cast(Mock, driver._commit_winner_provisional).assert_not_called()
-    assert _note(driver, winner) == (L.STATUS_FAILED_VERIFY, f"candidate admission refused: {why}")
-    assert len(before_94.spawn) == 1 and before_94.sdk == []
-
-
-def test_below_level_94_a_checker_that_cannot_run_refuses(tmp_path, monkeypatch, before_94):
-    driver, winner = _driver(tmp_path, monkeypatch, "admitted")
-
-    def no_backend(argv, *, stdin, stdout, stderr, cwd, env, start_new_session):
-        raise RuntimeError("no sandbox backend")
-
-    _private_pair(monkeypatch, tmp_path, popen=no_backend)
-    assert A.admit_candidate(driver, winner) is False
-    assert _note(driver, winner)[1] == "candidate admission refused: could not run"
-    assert before_94.sdk == []
 
 
 @pytest.mark.parametrize(
@@ -728,13 +520,10 @@ def test_below_level_94_a_checker_that_cannot_run_refuses(tmp_path, monkeypatch,
     ],
     ids=["sandbox-unavailable", "value-error"],
 )
-def test_from_level_94_a_refused_kiro_folder_mask_refuses_the_check(
-    tmp_path, monkeypatch, spawns, refusal
-):
+def test_a_refused_kiro_folder_mask_refuses_the_check(tmp_path, monkeypatch, spawns, refusal):
     """A layout the keyword refuses (a ``KIRO_HOME`` that holds the home folder, say)
-    refuses the check; it is never retried with a smaller mask or the older spawn."""
+    refuses the check; it is never retried with a smaller mask."""
     driver, winner = _driver(tmp_path, monkeypatch, "admitted")
-    private = _private_pair(monkeypatch, tmp_path)
 
     async def refused(argv: list[str], call: dict) -> subprocess.CompletedProcess[bytes]:
         raise refusal()
@@ -744,17 +533,11 @@ def test_from_level_94_a_refused_kiro_folder_mask_refuses_the_check(
     assert _note(driver, winner)[1] == "candidate admission refused: could not run"
     (call,) = spawns
     assert call["hide_kiro_home"] is True and call["hide_data_home"] is _host.bound()
-    assert private.spawn == [] and private.popen == []
 
 
-@pytest.mark.parametrize("level", [93, 94])
-def test_on_windows_a_configured_checker_still_refuses_at_every_level(
-    tmp_path, monkeypatch, level
-):
-    """The checker has no unmasked fallback at either level: where it is not supported a
-    configured checker refuses the run before anything is made or started, as before."""
-    _at_level(monkeypatch, level)
-    private = _private_pair(monkeypatch, tmp_path)
+def test_on_windows_a_configured_checker_refuses_before_anything_starts(monkeypatch):
+    """The checker has no unmasked fallback: where it is not supported a configured
+    checker refuses the run before anything is made or started, as before."""
     sdk: list[dict] = []
     made = Mock()
     monkeypatch.setattr(A, "run_sandboxed_async", _sdk_stand_in(sdk, _never))
@@ -762,33 +545,20 @@ def test_on_windows_a_configured_checker_still_refuses_at_every_level(
     monkeypatch.setattr(A, "SUPPORTED", False)
     with pytest.raises(ValueError, match="not supported on Windows"):
         A.parse_command([str(Path(sys.executable).resolve())])
-    assert sdk == [] and private.spawn == [] and private.popen == []
+    assert sdk == []
     made.assert_not_called()
 
 
-def test_the_stand_ins_take_exactly_what_the_pinned_host_takes(tmp_path, monkeypatch):
-    """Each stand-in takes the parameters of the name it replaces (name, kind and default)
-    and no catch-all, so a keyword the host does not know fails here as it would there.
-    ``popen_limited`` passes its ``subprocess.Popen`` keywords on unnamed; its stand-in
-    names the six the older spawn passes, each with ``Popen``'s own default."""
-    if _host.sdk_seam_level() < _host.HIDE_KIRO_HOME_LEVEL:
-        pytest.skip("the pinned Kiro Crew predates hide_kiro_home (App Kit level 94)")
+def test_the_stand_in_takes_exactly_what_the_pinned_host_takes():
+    """The stand-in takes the parameters of ``run_sandboxed_async`` (name, kind and default)
+    and no catch-all, so a keyword the host does not know fails here as it would there."""
+    if _host.sdk_seam_level() < _host.REQUIRED_SDK_LEVEL:
+        pytest.skip("the pinned Kiro Crew predates the app's App Kit level")
 
     def shape(fn) -> list[tuple]:
         return [(p.name, p.kind, p.default) for p in inspect.signature(fn).parameters.values()]
 
-    real_run = A.run_sandboxed_async
-    real_spawn, real_popen = A.sandboxed_spawn_argv, A.popen_limited
-    assert shape(_sdk_stand_in([], _never)) == shape(real_run)
-    _private_pair(monkeypatch, tmp_path)
-    assert shape(A.sandboxed_spawn_argv) == shape(real_spawn)
-    named = [p for p in shape(real_popen) if p[1] is not inspect.Parameter.VAR_KEYWORD]
-    assert len(named) == len(shape(real_popen)) - 1, "popen_limited passes Popen keywords on"
-    stand_in = shape(A.popen_limited)
-    assert stand_in[: len(named)] == named
-    popen = inspect.signature(subprocess.Popen).parameters
-    for name, kind, default in stand_in[len(named) :]:
-        assert kind is inspect.Parameter.KEYWORD_ONLY and default == popen[name].default, name
+    assert shape(_sdk_stand_in([], _never)) == shape(A.run_sandboxed_async)
 
 
 def test_a_write_protected_folder_the_mask_cannot_hide_refuses(tmp_path, monkeypatch, spawns):
@@ -826,61 +596,6 @@ def test_an_admitting_checker_group_is_killed_before_the_clone_is_checked(
     _record_order(monkeypatch, driver, events)
     assert A.admit_candidate(driver, winner) is True
     assert events == ["clone read", "exited", "reaped", "group killed", "probe", "clone read"]
-
-
-def test_below_level_94_a_timed_out_checker_group_is_killed_before_the_clone_is_checked(
-    tmp_path, monkeypatch, before_94
-):
-    driver, winner = _driver(tmp_path, monkeypatch, "admitted")
-    events: list[str] = []
-    _fake_private_checker(monkeypatch, tmp_path, events, exits=False)
-    _record_order(monkeypatch, driver, events)
-    assert A.admit_candidate(driver, winner) is False
-    assert _note(driver, winner)[1] == "candidate admission refused: timed out"
-    assert events == ["clone read", "timed out", "group killed", "reaped", "probe", "clone read"]
-    assert before_94.sdk == []
-
-
-def test_below_level_94_an_admitting_checker_group_is_killed_before_the_clone_is_checked(
-    tmp_path, monkeypatch, before_94
-):
-    driver, winner = _driver(tmp_path, monkeypatch, "admitted")
-    events: list[str] = []
-    _fake_private_checker(monkeypatch, tmp_path, events, exits=True, on_exit=_admit)
-    _record_order(monkeypatch, driver, events)
-    assert A.admit_candidate(driver, winner) is True
-    assert events == ["clone read", "exited", "group killed", "reaped", "probe", "clone read"]
-    assert before_94.sdk == []
-
-
-@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
-def test_a_group_left_after_the_checker_was_reaped_is_killed(monkeypatch):
-    proc = Mock(pid=UNALLOCATABLE_PID)
-    killed: list[tuple[int, int]] = []
-    monkeypatch.setattr(A, "kill_popen_tree", Mock())
-    monkeypatch.setattr(A, "pgroup_exists", lambda pgid: pgid == UNALLOCATABLE_PID)
-    monkeypatch.setattr(A, "kill_process_group", lambda pgid, sig: killed.append((pgid, sig)))
-    A._stop_group(proc)
-    proc.wait.assert_called_once_with()
-    assert killed == [(UNALLOCATABLE_PID, A.SIGKILL)]
-
-
-@pytest.mark.skipif(not hasattr(os, "waitid"), reason="needs os.waitid")
-def test_the_exit_wait_leaves_the_checker_unreaped(monkeypatch):
-    """Unreaped, the checker's pid still names its group when that group is killed."""
-    answers = iter([None, SimpleNamespace(si_pid=UNALLOCATABLE_PID)])
-    calls: list[tuple[int, int, int]] = []
-
-    def waitid(idtype, pid, options):
-        calls.append((idtype, pid, options))
-        return next(answers)
-
-    monkeypatch.setattr(A.os, "waitid", waitid)
-    proc = Mock(pid=UNALLOCATABLE_PID)
-    assert A._exited_unreaped(proc, A.TIMEOUT_S) is True
-    assert len(calls) == 2
-    assert all(c[:2] == (os.P_PID, UNALLOCATABLE_PID) and c[2] & os.WNOWAIT for c in calls)
-    proc.wait.assert_not_called()
 
 
 def test_a_configured_checker_refuses_to_start_where_it_is_not_supported(monkeypatch):

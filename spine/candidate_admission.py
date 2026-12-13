@@ -10,13 +10,10 @@ object whose ``request_sha256`` is the SHA-256 of the exact request bytes and wh
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
 import os
 import subprocess
-import tempfile
-import time
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -28,7 +25,6 @@ from .push_policy import (
     make_write_protected_folders,
     normalize_branch,
     strip_credential_env,
-    write_protected_targets,
     write_protected_targets_beside,
 )
 
@@ -36,15 +32,7 @@ if TYPE_CHECKING:
     from .contracts import Proposal
     from .driver import Driver
 
-#: The checker's spawn below App Kit level 94 (:func:`_ask_private`), as before: the
-#: sandbox spawn pair and the process-group kill, until the app requires that level.
-SIGKILL = _host.need("platform_compat", "SIGKILL")
-kill_popen_tree = _host.need("platform_compat", "kill_popen_tree")
-kill_process_group = _host.need("platform_compat", "kill_process_group")
-pgroup_exists = _host.need("platform_compat", "pgroup_exists")
-popen_limited = _host.need("sandbox", "popen_limited")
-sandboxed_spawn_argv = _host.need("sandbox", "sandboxed_spawn_argv")
-#: The checker's spawn from App Kit level 94 (:func:`_ask_sdk`).
+#: The checker's spawn (:func:`_ask_sdk`).
 OutputLimitExceeded = _host.need_sdk("OutputLimitExceeded")
 run_sandboxed_async = _host.need_sdk("run_sandboxed_async")
 
@@ -85,68 +73,20 @@ def parse_command(value: object) -> tuple[str, ...] | None:
     return tuple(value)
 
 
-def _exited_unreaped(proc: subprocess.Popen[bytes], seconds: float) -> bool:
-    """Whether the checker exited within ``seconds``. Where ``os.waitid`` exists it is not
-    reaped, so its pid still names its process group when :func:`_stop_group` kills it."""
-    waitid = getattr(os, "waitid", None)
-    if waitid is None:
-        try:
-            proc.wait(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            return False
-        return True
-    end = time.monotonic() + seconds
-    while True:
-        try:
-            if waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
-                return True
-        except ChildProcessError:
-            return True
-        if time.monotonic() >= end:
-            return False
-        time.sleep(0.02)
-
-
-def _stop_group(proc: subprocess.Popen[bytes]) -> None:
-    """Kill whatever the check left in the checker's process group, then reap the checker.
-
-    The group is killed while the checker is unreaped, so its id cannot name another group.
-    Where the checker was already reaped, the group is killed only while a member still holds
-    its id, which keeps it from being reissued.
-    """
-    kill_popen_tree(proc)
-    proc.wait()
-    if os.name == "posix" and pgroup_exists(proc.pid):
-        with contextlib.suppress(OSError, ValueError):
-            kill_process_group(proc.pid, SIGKILL)
-
-
-def _ask(argv: tuple[str, ...], request: bytes) -> tuple[int, bytes]:
+def _ask_sdk(argv: tuple[str, ...], request: bytes) -> tuple[int, bytes]:
     """Run the checker in a strict sandbox; return its exit code and bounded stdout.
 
-    The checker leads its own process group, and whatever it answers that whole group is
-    killed before this returns, so nothing it started still runs when the clone is checked,
-    unless it left the group. From App Kit level 94 (:data:`_host.HIDE_KIRO_HOME_LEVEL`,
-    read through :func:`_host.sdk_seam_level`, as the gate reads it) the backend SDK runs
-    it (:func:`_ask_sdk`); below that level the spawn is the one it was
-    (:func:`_ask_private`), so its view is unchanged there. A mask the SDK refuses refuses
-    the check; it is never retried with the older spawn.
-    """
-    if _host.sdk_seam_level() >= _host.HIDE_KIRO_HOME_LEVEL:
-        return _ask_sdk(argv, request)
-    return _ask_private(argv, request)
-
-
-def _ask_sdk(argv: tuple[str, ...], request: bytes) -> tuple[int, bytes]:
-    """The checker through the backend SDK's ``run_sandboxed_async``, from App Kit level 94.
-
-    ``reap_group`` (level 82) kills the checker's group once it answers, times out or is
-    cancelled. The sandbox is the one the target repository's tests get at that level:
+    The backend SDK's ``run_sandboxed_async`` runs it. The checker leads its own process
+    group, and ``reap_group`` (level 82) kills that whole group once it answers, times out
+    or is cancelled, before this returns, so nothing it started still runs when the clone
+    is checked, unless it left the group. The sandbox is the one the target repository's
+    tests get:
     ``strict``, the whole data home hidden but its four governance files, the
     write-protected folders beside it hidden, each made first when missing, and
     ``hide_kiro_home`` (level 94), which hides kiro-cli's own folders whole, ``~/.kiro`` and
     the one ``KIRO_HOME`` names, with the governance files in them still readable and never
-    writable. Its standard error goes nowhere (:data:`STDERR_TO_NULL`).
+    writable. Its standard error goes nowhere (:data:`STDERR_TO_NULL`). A mask the SDK
+    refuses refuses the check.
     """
     data_home = _host.seam("data_home", level=26)
     folders = make_write_protected_folders(data_home)
@@ -174,43 +114,6 @@ def _ask_sdk(argv: tuple[str, ...], request: bytes) -> tuple[int, bytes]:
     return done.returncode, done.stdout
 
 
-def _ask_private(argv: tuple[str, ...], request: bytes) -> tuple[int, bytes]:
-    """The checker below App Kit level 94, exactly as before: the sandbox spawn pair with
-    ``write_protected_targets()``, which hides ``~/.kiro`` whole, its standard error sent to
-    the null device, and its group killed by :func:`_stop_group`."""
-    sandboxed, env, cleanup = sandboxed_spawn_argv(
-        list(argv), mode="strict", extra_hidden_dirs=write_protected_targets()
-    )
-    try:
-        # Output goes to a file, not a pipe, so a runaway checker cannot fill memory.
-        with tempfile.TemporaryFile() as out:
-            proc = popen_limited(
-                sandboxed,
-                stdin=subprocess.PIPE,
-                stdout=out,
-                stderr=subprocess.DEVNULL,
-                cwd=str(Path(argv[0]).parent),
-                env=strip_credential_env(env),
-                start_new_session=True,
-            )
-            try:
-                # The request is a few hundred bytes, well inside a pipe buffer, so this
-                # write cannot wait on a checker that never reads it.
-                if proc.stdin is not None:
-                    with contextlib.suppress(BrokenPipeError), proc.stdin:
-                        proc.stdin.write(request)
-                exited = _exited_unreaped(proc, TIMEOUT_S)
-            finally:
-                _stop_group(proc)
-            if not exited:
-                raise subprocess.TimeoutExpired(list(argv), TIMEOUT_S)
-            out.seek(0)
-            return proc.returncode, out.read(MAX_RESPONSE_BYTES + 1)
-    finally:
-        if cleanup:
-            Path(cleanup).unlink(missing_ok=True)
-
-
 def _clone_state(driver: Driver) -> tuple[str, str, str] | None:
     """HEAD, the branch tip and the worktree status, or ``None`` when git cannot read the tip
     or the status, which counts as neither clean nor unchanged. The keep checks the branch out
@@ -228,7 +131,7 @@ def _clone_state(driver: Driver) -> tuple[str, str, str] | None:
 def _verdict(argv: tuple[str, ...], request: bytes) -> str:
     """The checker's answer to ``request``: ``""`` admits, anything else names the refusal."""
     try:
-        code, out = _ask(argv, request)
+        code, out = _ask_sdk(argv, request)
     except subprocess.TimeoutExpired:
         return "timed out"
     except OutputLimitExceeded:

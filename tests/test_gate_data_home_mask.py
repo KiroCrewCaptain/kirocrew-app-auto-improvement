@@ -10,10 +10,9 @@ never through a link below that folder, so a real child cannot plant a file ther
 ``~/.kiro`` is followed at that one level, and a folder is named where its link resolves.
 One that is still not a folder the mask hides (a file or a broken link at its name)
 refuses the step. No visible-dir lift is ever passed.
-On a gateway whose backend SDK is at App Kit level 94 or later the spawn also passes
-``hide_kiro_home=True``, which hides kiro-cli's own folders whole; below it the call is
-the one it was, since an older ``run_sandboxed`` raises ``TypeError`` for the keyword. A
-refusal of that mask refuses the step and is never retried with the smaller mask.
+The spawn also passes ``hide_kiro_home=True`` (App Kit level 94, the app's level), which
+hides kiro-cli's own folders whole. A refusal of that mask refuses the step and is never
+retried with the smaller mask.
 Only on Windows, where no mask reaches any child, does a mask that cannot apply fall back
 to an unmasked run; a refused working directory or folder never does.
 """
@@ -207,17 +206,10 @@ def test_a_refused_working_directory_is_never_run_unmasked(
 # ── kiro-cli's own folders (App Kit level 94) ───────────────────────────────
 
 
-def _at_level(monkeypatch: pytest.MonkeyPatch, level: int) -> None:
-    """A gateway whose backend SDK reports *level*."""
-    monkeypatch.setattr(_host, "sdk_seam_level", lambda: level)
-
-
-def _sdk_run(calls: list[dict], level: int, error: Exception | None = None):
-    """``run_sandboxed`` as an SDK at *level* takes it: below 94 the keyword is unknown."""
+def _sdk_run(calls: list[dict], error: Exception | None = None):
+    """``run_sandboxed``, recording each call; *error* is raised for a masked one."""
 
     def fake(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        if "hide_kiro_home" in kwargs and level < prof.HIDE_KIRO_HOME_LEVEL:
-            raise TypeError("run_sandboxed() got an unexpected keyword argument 'hide_kiro_home'")
         calls.append(kwargs)
         if error is not None and "hide_kiro_home" in kwargs:
             raise error
@@ -226,13 +218,11 @@ def _sdk_run(calls: list[dict], level: int, error: Exception | None = None):
     return fake
 
 
-def test_from_level_94_the_gate_hides_kiro_clis_folders_too(
+def test_the_gate_hides_kiro_clis_folders_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[dict] = []
-    level = prof.HIDE_KIRO_HOME_LEVEL
-    _at_level(monkeypatch, level)
-    monkeypatch.setattr(prof, "run_sandboxed", _sdk_run(calls, level))
+    monkeypatch.setattr(prof, "run_sandboxed", _sdk_run(calls))
     assert prof._run(["tool"], cwd=tmp_path, timeout=5).returncode == 0
     (call,) = calls
     assert call["hide_kiro_home"] is True
@@ -241,43 +231,26 @@ def test_from_level_94_the_gate_hides_kiro_clis_folders_too(
     assert call["mode"] == "strict"
 
 
-def test_below_level_94_the_gate_makes_the_call_it_made_before(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    calls: list[dict] = []
-    level = prof.HIDE_KIRO_HOME_LEVEL - 1
-    _at_level(monkeypatch, level)
-    monkeypatch.setattr(prof, "run_sandboxed", _sdk_run(calls, level))
-    assert prof._run(["tool"], cwd=tmp_path, timeout=5).returncode == 0
-    (call,) = calls
-    assert "hide_kiro_home" not in call
-    assert call["hide_data_home"] is _host.bound() and "extra_hidden_dirs" in call
-
-
-def test_from_level_94_a_refused_kiro_folder_mask_refuses_the_step(
+def test_a_refused_kiro_folder_mask_refuses_the_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A layout the keyword refuses (``~/.kiro/crew`` linked to the data home, say) stops
     the step; it is never retried with only the data home hidden."""
     calls: list[dict] = []
-    level = prof.HIDE_KIRO_HOME_LEVEL
-    _at_level(monkeypatch, level)
     monkeypatch.setattr(prof, "IS_WINDOWS", False)
-    monkeypatch.setattr(prof, "run_sandboxed", _sdk_run(calls, level, _no_backend()))
+    monkeypatch.setattr(prof, "run_sandboxed", _sdk_run(calls, _no_backend()))
     with pytest.raises(prof.SandboxUnavailableError):
         prof._run(["tool"], cwd=tmp_path, timeout=5)
     (call,) = calls
     assert call["hide_kiro_home"] is True
 
 
-def test_from_level_94_on_windows_the_unmasked_fallback_carries_no_mask(
+def test_on_windows_the_unmasked_fallback_carries_no_mask(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[dict] = []
-    level = prof.HIDE_KIRO_HOME_LEVEL
-    _at_level(monkeypatch, level)
     monkeypatch.setattr(prof, "IS_WINDOWS", True)
-    monkeypatch.setattr(prof, "run_sandboxed", _sdk_run(calls, level, _no_backend()))
+    monkeypatch.setattr(prof, "run_sandboxed", _sdk_run(calls, _no_backend()))
     assert prof._run(["tool"], cwd=tmp_path, timeout=5).returncode == 0
     masked, unmasked = calls
     assert masked["hide_kiro_home"] is True and "hide_data_home" in masked
@@ -286,7 +259,7 @@ def test_from_level_94_on_windows_the_unmasked_fallback_carries_no_mask(
 
 
 @_POSIX_ONLY
-def test_from_level_94_the_sdk_hands_the_kiro_folder_itself_to_the_chokepoint(
+def test_the_sdk_hands_the_kiro_folder_itself_to_the_chokepoint(
     shipped_data_home: Path,
     home: Path,
     chokepoint: tuple[list[dict], list[dict]],
@@ -294,9 +267,9 @@ def test_from_level_94_the_sdk_hands_the_kiro_folder_itself_to_the_chokepoint(
 ) -> None:
     """Through the SDK's real checks, ``~/.kiro`` itself is hidden, not only the folders
     in it, so a file directly in it is hidden too; the worktree stays the one open folder.
-    Skipped while the pinned host predates the keyword."""
-    if _host.sdk_seam_level() < prof.HIDE_KIRO_HOME_LEVEL:
-        pytest.skip("the pinned Kiro Crew predates hide_kiro_home (App Kit level 94)")
+    Skipped while the pinned host predates the app's level."""
+    if _host.sdk_seam_level() < _host.REQUIRED_SDK_LEVEL:
+        pytest.skip("the pinned Kiro Crew predates the app's App Kit level")
     monkeypatch.delenv("KIRO_HOME", raising=False)
     kiro = home / ".kiro"
     (kiro / "agents").mkdir(parents=True)

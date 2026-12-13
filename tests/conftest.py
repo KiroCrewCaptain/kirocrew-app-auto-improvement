@@ -339,7 +339,7 @@ def _earlier_clones_already_retired(_isolated_kirocrew_home: Path) -> Path:
 def _no_folder_made_in_the_machines_home(
     tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The gate, and the admission checker from App Kit level 94, make kiro-cli's missing
+    """The gate and the admission checker make kiro-cli's missing
     write-protected folders in ``~/.kiro`` before each spawn
     (``push_policy.make_write_protected_folders``), and refuse the spawn when one is still
     not a folder its mask hides. A test does both only in a home directory of its own under

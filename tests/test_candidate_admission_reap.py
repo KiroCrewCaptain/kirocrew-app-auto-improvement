@@ -4,9 +4,8 @@
 in for. These run it through the backend SDK itself, in the gateway's sandbox, and look
 for what it left: a process it started in its own group must be gone when the check
 returns, after an answer and at the time limit alike, and what the checker writes to
-standard error must not change its answer. They need a gateway at App Kit level 94, where
-the SDK runs the checker, and a sandbox backend, and read ``/proc``, so they run on Linux
-alone.
+standard error must not change its answer. They need a gateway at the app's App Kit level
+and a sandbox backend, and read ``/proc``, so they run on Linux alone.
 """
 
 from __future__ import annotations
@@ -68,8 +67,8 @@ def _gone(marker: str, within: float = 5.0) -> bool:
 
 @pytest.fixture
 def checker(tmp_path: Path):
-    if _host.sdk_seam_level() < _host.HIDE_KIRO_HOME_LEVEL:
-        pytest.skip("the pinned Kiro Crew's SDK does not run the checker (App Kit level 94)")
+    if _host.sdk_seam_level() < _host.REQUIRED_SDK_LEVEL:
+        pytest.skip("the pinned Kiro Crew predates the app's App Kit level")
     from kiro_crew import sandbox
 
     if sandbox.detect_backend() != "namespace":

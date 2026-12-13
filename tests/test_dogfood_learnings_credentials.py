@@ -141,11 +141,10 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
     protection was inert for exactly the code that most needs it: the target repository's
     pytest, including a candidate's agent-authored conftest.
 
-    The candidate checker bind-mounts an empty dir over the PARENT of each write-protected
-    path (`push_policy.write_protected_targets`). The gate's `_run` hides the whole data home
-    (`hide_data_home`) and the same parents outside it, a folder that holds a data home
-    replaced by the folders in it (`write_protected_targets_beside`). Raised by the GPT
-    review of this branch.
+    `push_policy.write_protected_targets` names the PARENT of each write-protected path. The
+    gate's `_run` and the candidate checker hide the whole data home (`hide_data_home`) and
+    the same parents outside it, a folder that holds a data home replaced by the folders in
+    it (`write_protected_targets_beside`). Raised by the GPT review of this branch.
     """
 
     def test_the_masked_targets_are_directories_that_exist(self) -> None:
@@ -206,10 +205,9 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
     def test_the_run_helper_passes_the_mask_to_the_sandbox(self) -> None:
         """Structural: resolving the mask is useless unless each spawn actually passes it.
 
-        The gate, and the candidate checker from App Kit level 94, each hide the whole data
-        home and the write-protected folders beside it, and open nothing but the gate's
-        working directory; below that level the checker masks the write-protected parents,
-        as it did."""
+        The gate and the candidate checker each hide the whole data home, the
+        write-protected folders beside it and kiro-cli's own folders, and open nothing but
+        the gate's working directory."""
         import inspect
 
         from auto_improvement.profiles.github_repo import profile as G
@@ -228,18 +226,18 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
             assert "extra_visible_dirs" not in src, f"the {name} re-opens a path in the sandbox"
         assert "_spawn(**mask)" in spawns["gate"], "the gate's sandbox spawn drops its mask"
         assert (
+            '"hide_kiro_home": True,' in spawns["gate"]
+        ), "the gate does not hide kiro-cli's own folders"
+        assert (
             "extra_hidden_dirs=hidden," in spawns["checker"]
         ), "the candidate checker does not pass its mask to the sandbox"
         assert (
             "hide_kiro_home=True," in spawns["checker"]
         ), "the candidate checker does not hide kiro-cli's own folders"
-        assert (
-            "extra_hidden_dirs=write_protected_targets()" in inspect.getsource(A._ask_private)
-        ), "below level 94 the candidate checker does not mask Kiro Crew's write-protected paths"
 
     def test_the_gate_hides_every_write_protected_path(self, tmp_path, monkeypatch) -> None:
-        """Behavioural: every write-protected path whose parent the candidate checker masks is
-        hidden from the gate too, in a data home (`hide_data_home`) or in a folder
+        """Behavioural: every write-protected path whose parent `write_protected_targets` names
+        is hidden from the gate too, in a data home (`hide_data_home`) or in a folder
         `write_protected_targets_beside` names, and no such folder touches a ceiling."""
         from kiro_crew.agent_sdk.native_allow_stores import home_leaves
         from kiro_crew.apps.backend_sdk import data_home_mask, spawn

@@ -297,17 +297,16 @@ directories and credential environment variables hidden. It runs in its own proc
 group, and when the check ends, by an answer or at the 60-second limit, that whole group
 is stopped before the clone is checked: a process the checker left running is stopped
 with it unless it left the group. What the checker writes to standard error is
-discarded. With Kiro Crew at App Kit level 94 or later the checker gets the tests' mask,
-and kiro-cli's own folders, `~/.kiro` and the one `KIRO_HOME` names, are hidden whole as
-well: everything in the data home and in those folders is hidden from it but the four
-governance files, which it can read but never write, and nothing it creates there stays.
-The app creates the same missing folders before it starts, and a file or a broken link
-where one belongs refuses the keep. Where no sandbox can hide them the checker does not
-run and the keep is refused, even where unsandboxed runs are allowed, and a process that
-left the group and keeps the checker's output open makes the check run to the 60-second
-limit, so the keep is refused. On an earlier Kiro Crew the checker runs as it did, with
-`~/.kiro` hidden whole. Install it outside `~/.kiro/crew`, and give it evidence it can
-read without credentials. It can only add a refusal: every built-in gate still runs.
+discarded. The checker gets the tests' mask, and kiro-cli's own folders, `~/.kiro` and
+the one `KIRO_HOME` names, are hidden whole as well: everything in the data home and in
+those folders is hidden from it but the four governance files, which it can read but
+never write, and nothing it creates there stays. The app creates the same missing
+folders before it starts, and a file or a broken link where one belongs refuses the
+keep. Where no sandbox can hide them the checker does not run and the keep is refused,
+even where unsandboxed runs are allowed, and a process that left the group and keeps the
+checker's output open makes the check run to the 60-second limit, so the keep is
+refused. Install it outside `~/.kiro/crew`, and give it evidence it can read without
+credentials. It can only add a refusal: every built-in gate still runs.
 
 ---
 
