@@ -1,9 +1,10 @@
-"""The app's copies of six small Kiro Crew helpers stay equal to the installed Kiro Crew.
+"""The app's copies of eight small Kiro Crew helpers stay equal to the installed Kiro Crew.
 
 ``backend/vendor_subprocess_utf8.py``, ``vendor_llm_helpers.py``,
-``vendor_platform_compat.py`` and ``vendor_sandbox.py`` hold the host's code for
-``subprocess_utf8.UTF8_TEXT``, ``llm_helpers._extract_json_of_type``,
-``platform_compat.env_key_allowed`` and three sandbox launcher names, so the app no
+``vendor_platform_compat.py``, ``vendor_sandbox.py`` and ``vendor_json_line.py`` hold
+the host's code for ``subprocess_utf8.UTF8_TEXT``, ``llm_helpers._extract_json_of_type``,
+``platform_compat.env_key_allowed``, three sandbox launcher names and the stdio MCP
+server's line reader (``json_line.parse_json_object_line`` and ``recover_line_id``), so the app no
 longer asks the gateway for them. Each test imports the host original directly, with
 no skip marker: the app's CI installs the pinned Kiro Crew, so a missing original is a
 broken install and fails here. The tests hold the copies to the host's values, types,
@@ -27,6 +28,7 @@ import pytest
 
 from auto_improvement.backend import (
     _host,
+    vendor_json_line,
     vendor_llm_helpers,
     vendor_platform_compat,
     vendor_sandbox,
@@ -46,6 +48,7 @@ _COPIES: dict[str, tuple[Any, tuple[str, ...]]] = {
         ("kiro_crew.platform_compat_trust", "kiro_crew.platform_compat_native"),
     ),
     "vendor_sandbox": (vendor_sandbox, ("kiro_crew.sandbox_unavailable", "kiro_crew.sandbox_argv")),
+    "vendor_json_line": (vendor_json_line, ("kiro_crew.json_line",)),
 }
 
 #: Every app module that binds ``UTF8_TEXT``: the ones that splat it into their subprocess
@@ -122,7 +125,7 @@ def test_every_utf8_site_reads_the_copy(site: str) -> None:
 
 
 def test_the_other_sites_read_the_copies() -> None:
-    from auto_improvement.backend import clone_setup
+    from auto_improvement.backend import clone_setup, mcp_server
     from auto_improvement.profiles.github_repo import profile
     from auto_improvement.spine import agent_discovery
 
@@ -132,6 +135,8 @@ def test_the_other_sites_read_the_copies() -> None:
     assert clone_setup._LAUNCHER_EXIT_PREFIXES is vendor_sandbox.LAUNCHER_EXIT_PREFIXES
     assert clone_setup._SANDBOX_ARTIFACT_PREFIX is vendor_sandbox._SANDBOX_ARTIFACT_PREFIX
     assert clone_setup._LAUNCHER_SCRIPT_SUFFIX is vendor_sandbox._LAUNCHER_SCRIPT_SUFFIX
+    assert mcp_server.parse_json_object_line is vendor_json_line.parse_json_object_line
+    assert mcp_server.recover_line_id is vendor_json_line.recover_line_id
 
 
 # _extract_json_of_type
@@ -285,6 +290,122 @@ def test_the_launcher_names_are_the_hosts(name: str) -> None:
     assert type(copy) is type(host), f"{name}: {_RESYNC}"
 
 
+# json_line
+
+#: Lines a client could write to the stdio MCP server. Every one the copy reads must be
+#: read as the host reads it: the object or ``None`` from the parse, and the id or
+#: ``None`` from the recovery.
+_LINES: dict[str, bytes] = {
+    "empty": b"",
+    "blank": b"\n",
+    "spaces": b"   \n",
+    "object": b'{"id": 1, "method": "tools/list"}\n',
+    "no-newline": b'{"id": 1, "method": "tools/list"}',
+    "crlf": b'{"id": 1, "method": "tools/list"}\r\n',
+    "not-json": b"{not json\n",
+    "list": b"[1, 2]\n",
+    "null": b"null\n",
+    "number": b"123\n",
+    "not-utf8": b"\x80\xff{}\n",
+    "too-deep": b"[" * 200_000 + b"]" * 200_000 + b"\n",
+    "too-deep-request": b'{"id": 4, "method": "m", "params": '
+    + b"[" * 200_000
+    + b"]" * 200_000
+    + b"}\n",
+    "long-int": b'{"id": 8, "method": "tools/list", "params": {"n": ' + b"9" * 5000 + b"}}\n",
+    "bad-byte-request": b'{"jsonrpc": "2.0", "id": 7, "method": "tools/list", "params": '
+    + b'{"s": "\xff"}}\n',
+    "nested-id-only": b'{"method": "log", "params": {"id": 99, "s": "\xff"}}\n',
+    "response": b'{"jsonrpc": "2.0", "id": 3, "result": {"s": "\xff"}}\n',
+    "id-last": b'{"result": {"s": "\xff"}, "jsonrpc": "2.0", "method": "m", "id": 5}\n',
+    "string-id": b'{"id": "a\\"b", "method": "m", "s": "\xff"}\n',
+    "null-id": b'{"id": null, "method": "m", "s": "\xff"}\n',
+    "float-id": b'{"id": 1.5e3, "method": "m", "s": "\xff"}\n',
+    "record-separator": b'\x1e{"id": 1, "method": "m"}\n',
+    "form-feed": b'{"id": 1, "method": "m"}\x0c\n',
+    "line-separator": '{"id": 1, "method": "m"}\u2028\n'.encode(),
+    "cut-mid-string": b'{"id": 1, "method": "m", "s": "abc',
+    "id-past-the-head": b'{"method": "m", "a": "' + b"x" * 2000 + b'", "id": 6, "b": "\xff"}\n',
+    "id-in-the-tail": b'{"method": "m", "a": "' + b"x" * 2000 + b'\xff", "id": 12345}\n',
+    "id-in-the-middle": b'{"method": "m", "a": "'
+    + b"x" * 2000
+    + b'", "id": 6, "b": "'
+    + b"y" * 2000
+    + b'\xff"}\n',
+}
+
+
+@pytest.mark.parametrize("errors", ["strict", "replace"])
+@pytest.mark.parametrize("line", sorted(_LINES))
+def test_parse_json_object_line_answers_as_the_hosts(line: str, errors: str) -> None:
+    from kiro_crew.json_line import parse_json_object_line as host
+
+    raw = _LINES[line]
+    for form in (raw, raw.decode("utf-8", "replace")):
+        ours = _outcome(
+            lambda text: vendor_json_line.parse_json_object_line(text, errors=errors), form
+        )
+        theirs = _outcome(lambda text: host(text, errors=errors), form)
+        assert ours == theirs, f"{line}/{errors}/{type(form).__name__}: {_RESYNC}"
+
+
+@pytest.mark.parametrize("requests_only", [True, False], ids=["requests", "any"])
+@pytest.mark.parametrize("line", sorted(_LINES))
+def test_recover_line_id_answers_as_the_hosts(line: str, requests_only: bool) -> None:
+    from kiro_crew.json_line import recover_line_id as host
+
+    ours = _outcome(
+        lambda raw: vendor_json_line.recover_line_id(raw, requests_only=requests_only), _LINES[line]
+    )
+    theirs = _outcome(lambda raw: host(raw, requests_only=requests_only), _LINES[line])
+    assert ours == theirs, f"{line}/{requests_only}: {_RESYNC}"
+
+
+def test_the_line_reader_gives_the_known_answers() -> None:
+    parse, recover = vendor_json_line.parse_json_object_line, vendor_json_line.recover_line_id
+    assert parse(_LINES["object"]) == {"id": 1, "method": "tools/list"}
+    assert parse(_LINES["record-separator"]) == {"id": 1, "method": "m"}
+    for line in ("empty", "blank", "not-json", "list", "null", "not-utf8", "too-deep", "long-int"):
+        assert parse(_LINES[line]) is None, line
+    assert parse(_LINES["bad-byte-request"], errors="replace") == {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "tools/list",
+        "params": {"s": "\ufffd"},
+    }
+    assert recover(_LINES["bad-byte-request"], requests_only=True) == 7
+    assert recover(_LINES["long-int"], requests_only=True) == 8
+    assert recover(_LINES["too-deep-request"], requests_only=True) == 4
+    assert recover(_LINES["id-in-the-tail"], requests_only=True) == 12345
+    assert recover(_LINES["string-id"], requests_only=True) == 'a"b'
+    assert recover(_LINES["nested-id-only"], requests_only=True) is None
+    assert recover(_LINES["response"], requests_only=True) is None
+    assert recover(_LINES["response"]) == 3
+    assert recover(_LINES["id-in-the-middle"], requests_only=True) is None
+
+
+def test_the_mcp_server_answers_the_same_through_the_hosts_reader(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from auto_improvement.backend import mcp_server
+    from kiro_crew import json_line
+
+    stdin = b"".join(
+        raw if raw.endswith(b"\n") else raw + b"\n" for _, raw in sorted(_LINES.items())
+    )
+
+    def replies() -> str:
+        monkeypatch.setattr(mcp_server.sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin)))
+        mcp_server.main()
+        return capsys.readouterr().out
+
+    ours = replies()
+    assert ours, "the corpus holds requests the server answers"
+    monkeypatch.setattr(mcp_server, "parse_json_object_line", json_line.parse_json_object_line)
+    monkeypatch.setattr(mcp_server, "recover_line_id", json_line.recover_line_id)
+    assert replies() == ours, _RESYNC
+
+
 # the copied statements
 
 
@@ -365,4 +486,6 @@ def test_loading_and_using_the_copies_asks_the_gateway_for_nothing(
     assert vendor_llm_helpers._extract_json_of_type('[{"a": 1}]', list) == [{"a": 1}]
     assert vendor_platform_compat.env_key_allowed("PATH", ("PATH",))
     assert "sandbox: FATAL" in vendor_sandbox.LAUNCHER_EXIT_PREFIXES
+    assert vendor_json_line.parse_json_object_line(b'{"a": 1}\n') == {"a": 1}
+    assert vendor_json_line.recover_line_id(b'{"id": 2, "method": "m", "s": "\xff"}') == 2
     assert _host.missing_names() == []

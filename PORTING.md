@@ -286,12 +286,13 @@ else, from an SDK at `REQUIRED_SDK_LEVEL` or later. `_host.seam(name, level=)` r
 the App Kit level that published it, and `_host.SDK_NAMES` lists the SDK names the app
 takes. `tests/test_no_host_imports.py` holds the reach to what it is today and lets it
 only shrink: every private name handed to `_host` is on a frozen allowlist (107 names
-when it landed, 10 now), and a change that stops using one removes it from the list.
-Six small pure helpers are copies in the app instead, in `backend/vendor_*.py`:
+when it landed, 8 now), and a change that stops using one removes it from the list.
+Eight small pure helpers are copies in the app instead, in `backend/vendor_*.py`:
 `subprocess_utf8.UTF8_TEXT`, `llm_helpers._extract_json_of_type`,
-`platform_compat.env_key_allowed` and the sandbox launcher's `LAUNCHER_EXIT_PREFIXES`,
-`_LAUNCHER_SCRIPT_SUFFIX` and `_SANDBOX_ARTIFACT_PREFIX`. `tests/test_vendored_host_helpers.py`
-holds each equal to the pinned host's. The reads of the dashboard state and `ctx.http_app` are pinned the same way, and
+`platform_compat.env_key_allowed`, the sandbox launcher's `LAUNCHER_EXIT_PREFIXES`,
+`_LAUNCHER_SCRIPT_SUFFIX` and `_SANDBOX_ARTIFACT_PREFIX`, and the stdio MCP server's line
+reader, `json_line.parse_json_object_line` and `json_line.recover_line_id`.
+`tests/test_vendored_host_helpers.py` holds each equal to the pinned host's. The reads of the dashboard state and `ctx.http_app` are pinned the same way, and
 none is left: the member session runtime the crew runner borrowed went with it.
 
 | Kiro Crew module | Names | Built-in call sites | What it does for the app | Without it | Seam Kiro Crew needs |
@@ -301,7 +302,6 @@ none is left: the member session runtime the crew runner borrowed went with it.
 | `kiro_crew.dashboard.handlers` | `source_providers` | `backend/pr_checks.py:187` | `source_providers.fetch_pull_request{,_checks}`, the gateway's own GitHub client | no PR status (the page shows Unavailable) | a source-provider read API on the context |
 | `kiro_crew.dashboard.handlers._shared` | `require_owner_dashboard_request` | `backend/routes.py:28` | `require_owner_dashboard_request` | not used: `ctx.require_owner` (level 1) replaces it | none |
 | `kiro_crew.git_config_hooks` | `config_hook_disable_args` | `spine/git_safety.py:77` | disable `hook.<name>.command` config hooks on every host-side git call over an agent-writable tree | no host-side git (every call refuses) | a hook listing for a host-side git call the SDK does not sandbox, or the host-side git calls moved into the sandbox |
-| `kiro_crew.json_line` | `parse_json_object_line`, `recover_line_id` | `backend/mcp_server.py:25` | the line-delimited JSON reader contract (stdio MCP server) | no MCP server | none needed: pure, could be restated |
 | `kiro_crew.platform.context` | `redact_log_via_context` | `profiles/github_repo/pr_recipe.py:46` `spine/driver_commit.py:25` `spine/driver_publish.py:25` | `redact_log_via_context`: the active platform context's redaction for an operational log line, run whatever the owner's redaction setting says; a line it cannot scan is withheld | the log call refuses, so the step that logs stops | an always-scan form of the SDK's `scrub_outbound` |
 | `kiro_crew.platform.update_governance` | `nested_repo_exec_driver_reason` | `spine/git_safety.py:78` | `nested_repo_exec_driver_reason`: refuse a nested repository's exec drivers | no host-side git (refused) | part of the hardened host-git helper |
 | `kiro_crew.sandbox_spawn` | `scrub_env` | `backend/deps.py:25` | `scrub_env`, the credential scrub of a child's environment | no dependency install (refused) | part of the sandboxed-subprocess seam |
