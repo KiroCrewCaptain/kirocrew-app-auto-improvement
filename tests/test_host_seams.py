@@ -528,21 +528,27 @@ class TestHooks:
 
 
 class TestMcpLauncher:
-    def test_the_stdio_server_answers_from_a_fresh_interpreter(self, tmp_path: Path) -> None:
-        requests = [
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-            {
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "tools/call",
-                "params": {"name": "get_status", "arguments": {}},
-            },
-        ]
+    _REQUESTS = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "get_status", "arguments": {}},
+        },
+    ]
+
+    @staticmethod
+    def _serve(tmp_path: Path, **named: str) -> list[dict[str, Any]]:
+        """The server's replies to :attr:`_REQUESTS`, started with *named* in its env."""
         env = dict(os.environ, KIROCREW_HOME=str(tmp_path / "home"), PYTHONIOENCODING="utf-8")
+        env.pop("KIROCREW_APP_NAME", None)
+        env.pop("KIROCREW_APP_DATA_DIR", None)
+        env.update(named)
         out = subprocess.run(
             [sys.executable, str(APP_ROOT / "backend" / "mcp_launch.py")],
-            input="".join(json.dumps(r) + "\n" for r in requests),
+            input="".join(json.dumps(r) + "\n" for r in TestMcpLauncher._REQUESTS),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -551,7 +557,15 @@ class TestMcpLauncher:
             timeout=120,
         )
         assert out.returncode == 0, out.stderr[-2000:]
-        replies = [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+        return [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+
+    def test_the_stdio_server_answers_from_a_fresh_interpreter(self, tmp_path: Path) -> None:
+        """Started as the gateway starts it: the app's name and its data folder in the env."""
+        # The gateway names the folder under its resolved data home, as `app_data_dir` does.
+        data = (tmp_path / "home").resolve() / "apps" / store.APP_NAME / "data"
+        replies = self._serve(
+            tmp_path, KIROCREW_APP_NAME=store.APP_NAME, KIROCREW_APP_DATA_DIR=str(data)
+        )
         assert [r["id"] for r in replies] == [1, 2, 3]
         assert replies[0]["result"]["serverInfo"]["name"] == "auto-improvement"
         names = {tool["name"] for tool in replies[1]["result"]["tools"]}
@@ -559,6 +573,14 @@ class TestMcpLauncher:
         assert names == set(manifest["mcpServers"]["auto-improvement"]["autoApprove"])
         status = json.loads(replies[2]["result"]["content"][0]["text"])
         assert status["status"] == "idle"
+
+    def test_a_server_started_without_the_apps_name_serves_no_tool(self, tmp_path: Path) -> None:
+        """No gateway-given name, no tool row: the call is refused, the listing still answers."""
+        replies = self._serve(tmp_path)
+        assert [r["id"] for r in replies] == [1, 2, 3]
+        assert replies[1]["result"]["tools"]
+        assert "result" not in replies[2]
+        assert replies[2]["error"]["message"] == "refused: the security audit log is unavailable"
 
     def test_the_launcher_drops_its_own_directory_from_the_path(self) -> None:
         code = (

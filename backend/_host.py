@@ -80,7 +80,9 @@ APP_NAME = "auto-improvement"
 #: ``run_sandboxed`` and ``run_sandboxed_async`` 94, which hides kiro-cli's own folders
 #: whole, ``~/.kiro`` and the one ``KIRO_HOME`` names, with the four governance ceilings in
 #: them still readable and never writable; the gate's test child and the admission checker
-#: both pass it beside ``hide_data_home``; ``write_tier_home_paths`` and
+#: both pass it beside ``hide_data_home``; ``check_mcp_tool_arguments`` and the
+#: ``record_tool_invocation`` row of ``audit_log`` 92, the argument check and the tool row
+#: the stdio MCP server's own loop takes; ``write_tier_home_paths`` and
 #: ``harness_permission_leaves`` 89, the write-only tier the gate's test child and the
 #: admission checker hide and the rows that mask leaves out; ``reap_group`` on
 #: ``run_sandboxed_async`` 82; ``hide_data_home`` on ``run_sandboxed`` 71, the mask that
@@ -355,6 +357,8 @@ SDK_NAMES: tuple[str, ...] = (
     "SandboxUnavailableError",
     "SealedRecordUnreadable",
     "atomic_write",
+    "audit_log",
+    "check_mcp_tool_arguments",
     "configured_sandbox_mode",
     "current_process_identity",
     "effective_sandbox_mode",
@@ -501,10 +505,11 @@ def audit(ctx: Any) -> Any | None:
 
     The gateway attributes every row written through it to this app (caller
     ``app:auto-improvement``, source ``app``, operation ``auto-improvement.<op>``):
-    no row written this way names another caller. That holds for this writer only;
-    the agent runner and the stdio MCP server still write through the private
-    ``sel.sel``. ``record`` never raises and queues the row rather than writing it,
-    but the first write of a process builds the log, so call it off the event loop.
+    no row written this way names another caller. The stdio MCP server, which has no
+    context, writes its tool rows through the backend SDK's ``audit_log`` under the same
+    caller (``mcp_server._audit``). ``record`` never raises and queues the row rather
+    than writing it, but the first write of a process builds the log, so call it off the
+    event loop.
     """
     writer = getattr(ctx, "audit", None) if ctx is not None else None
     return writer if callable(getattr(writer, "record", None)) else None

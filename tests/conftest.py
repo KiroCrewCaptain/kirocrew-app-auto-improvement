@@ -482,6 +482,25 @@ def shipped_data_home(
 
 
 @pytest.fixture
+def started_by_the_gateway(monkeypatch: pytest.MonkeyPatch) -> str:
+    """The name the gateway hands this app's stdio MCP server, for a ``tools/call`` served
+    in this process.
+
+    The backend SDK writes the server's tool row only under the name the gateway set
+    (``KIROCREW_APP_NAME``), so a call this process serves is refused without it.
+    ``KIROCREW_APP_DATA_DIR`` is left unset: with it absent the name counts as given,
+    so a test that moves ``KIROCREW_HOME`` keeps it. ``TestMcpLauncher`` in
+    ``test_host_seams.py`` starts the server with both, as the gateway does.
+
+    Named, never autouse: the hooks run in the gateway's own process, which carries no
+    such name, and an SDK reader there must not act on one.
+    """
+    monkeypatch.setenv("KIROCREW_APP_NAME", store.APP_NAME)
+    monkeypatch.delenv("KIROCREW_APP_DATA_DIR", raising=False)
+    return store.APP_NAME
+
+
+@pytest.fixture
 def _public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     """Resolve every hostname to a fixed public address, and pin ``gh`` to https.
 

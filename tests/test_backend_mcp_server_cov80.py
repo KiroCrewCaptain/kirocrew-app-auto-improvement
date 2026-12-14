@@ -19,15 +19,23 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
+from kiro_crew.apps import audit_sdk
 
 from auto_improvement.backend import mcp_server
 
+APP_ROOT = Path(__file__).resolve().parents[1]
+
 
 class _FakeSel:
-    """Records what would have been written to the Security Event Log."""
+    """Records what would have been written to the Security Event Log.
+
+    Patched in as the log the backend SDK's tool row writes through
+    (``audit_sdk.sel``), so the SDK's own rules run on every row.
+    """
 
     def __init__(self, *, fail: bool = False) -> None:
         self.calls: list[dict[str, Any]] = []
@@ -40,9 +48,9 @@ class _FakeSel:
 
 
 @pytest.fixture
-def recorder(monkeypatch: pytest.MonkeyPatch) -> _FakeSel:
+def recorder(monkeypatch: pytest.MonkeyPatch, started_by_the_gateway: str) -> _FakeSel:
     rec = _FakeSel()
-    monkeypatch.setattr(mcp_server, "sel", lambda: rec)
+    monkeypatch.setattr(audit_sdk, "sel", lambda: rec)
     return rec
 
 
@@ -114,22 +122,68 @@ class TestAudit:
         mcp_server._audit("get_status", outcome="success", request_id=None)
         assert recorder.calls[0]["request_id"] == ""
 
-    def test_a_non_critical_sink_failure_degrades_to_stderr_never_stdout(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_the_row_is_the_apps_own_tool_row(self, recorder: _FakeSel) -> None:
+        """The SDK's tool row: the app as the caller, ``mcp`` as the source."""
+        mcp_server._audit("get_status", outcome="invoked", critical=True)
+        row = recorder.calls[0]
+        assert row["session_key"] == "app:auto-improvement"
+        assert row["source"] == "mcp"
+        assert row["downstream_service"] == "auto-improvement:auto-improvement"
+        assert row["critical"] is True
+
+    def test_the_server_name_is_this_servers_key_in_the_manifest(self) -> None:
+        manifest = json.loads((APP_ROOT / "app.json").read_text(encoding="utf-8"))
+        assert list(manifest["mcpServers"]) == [mcp_server._SERVER_NAME]
+
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_a_blank_tool_name_is_recorded_under_the_fixed_name(
+        self, recorder: _FakeSel, blank: str
+    ) -> None:
+        """The SDK refuses an empty tool, and a call with no name is still recorded."""
+        mcp_server._audit(blank, outcome="denied", error="unknown_tool")
+        assert [c["tool_name"] for c in recorder.calls] == [mcp_server._UNNAMED_TOOL]
+        assert mcp_server._UNNAMED_TOOL not in mcp_server.TOOLS
+
+    def test_a_non_critical_sink_failure_is_dropped_never_on_stdout(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        started_by_the_gateway: str,
     ) -> None:
         """stdout is the JSON-RPC channel; a stray line there corrupts the protocol."""
-        monkeypatch.setattr(mcp_server, "sel", lambda: _FakeSel(fail=True))
+        monkeypatch.setattr(audit_sdk, "sel", lambda: _FakeSel(fail=True))
+        mcp_server._audit("get_status", outcome="success")
+        assert capsys.readouterr().out == ""
+
+    def test_a_writer_that_cannot_be_built_degrades_to_stderr_never_stdout(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Without the gateway's name the SDK builds no writer: noted, the row is not written."""
+        rec = _FakeSel()
+        monkeypatch.setattr(audit_sdk, "sel", lambda: rec)
+        monkeypatch.delenv("KIROCREW_APP_NAME", raising=False)
         mcp_server._audit("get_status", outcome="success")
         captured = capsys.readouterr()
         assert "SEL audit failed" in captured.err
         assert captured.out == ""
+        assert rec.calls == []
 
     def test_a_critical_sink_failure_is_re_raised_for_the_caller_to_refuse(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, started_by_the_gateway: str
     ) -> None:
-        monkeypatch.setattr(mcp_server, "sel", lambda: _FakeSel(fail=True))
+        monkeypatch.setattr(audit_sdk, "sel", lambda: _FakeSel(fail=True))
         with pytest.raises(OSError):
             mcp_server._audit("get_status", outcome="invoked", critical=True)
+
+    def test_a_critical_row_without_the_gateways_name_is_re_raised(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rec = _FakeSel()
+        monkeypatch.setattr(audit_sdk, "sel", lambda: rec)
+        monkeypatch.delenv("KIROCREW_APP_NAME", raising=False)
+        with pytest.raises(LookupError):
+            mcp_server._audit("get_status", outcome="invoked", critical=True)
+        assert rec.calls == []
 
 
 class TestTools:
@@ -285,6 +339,7 @@ class TestHandleProtocol:
         assert reply is not None
         assert reply["error"]["code"] == mcp_server._METHOD_NOT_FOUND
         assert _outcomes(recorder) == ["denied"]
+        assert recorder.calls[0]["tool_name"] == mcp_server._UNNAMED_TOOL
 
 
 class TestToolsCallRejections:
@@ -335,10 +390,13 @@ class TestToolsCallRejections:
         assert _outcomes(recorder) == ["denied"]
 
     def test_a_call_that_cannot_be_audited_is_refused_not_served(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        started_by_the_gateway: str,
     ) -> None:
         """Audit-or-deny: the invoked event is critical, so a dead SEL blocks dispatch."""
-        monkeypatch.setattr(mcp_server, "sel", lambda: _FakeSel(fail=True))
+        monkeypatch.setattr(audit_sdk, "sel", lambda: _FakeSel(fail=True))
 
         def _must_not_run() -> dict[str, Any]:  # pragma: no cover
             raise AssertionError("handler reached despite an unwritable audit log")
@@ -351,6 +409,24 @@ class TestToolsCallRejections:
         captured = capsys.readouterr()
         assert "refusing a tool call" in captured.err
         assert captured.out == ""
+
+    def test_a_server_the_gateway_did_not_name_serves_no_call(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No gateway-given name, no row: the invoked event cannot be written, so it refuses."""
+        rec = _FakeSel()
+        monkeypatch.setattr(audit_sdk, "sel", lambda: rec)
+        monkeypatch.delenv("KIROCREW_APP_NAME", raising=False)
+
+        def _must_not_run() -> dict[str, Any]:  # pragma: no cover
+            raise AssertionError("handler reached with no row for the call")
+
+        monkeypatch.setattr(mcp_server.progress, "read_progress", _must_not_run)
+        reply = _call("get_progress")
+        assert reply is not None
+        assert reply["error"]["code"] == mcp_server._INTERNAL_ERROR
+        assert "audit log is unavailable" in reply["error"]["message"]
+        assert rec.calls == []
 
 
 class TestToolsCallDispatch:
