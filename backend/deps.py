@@ -53,6 +53,13 @@ _SANDBOX_REFUSED_FIX = (
     "the refusal says nothing about pytest"
 )
 
+#: The pytest row's fix when the probe's own empty folder could not be made or removed. The
+#: error is the operating system's about that folder and says nothing about pytest either.
+_PROBE_FOLDER_FIX = (
+    "fix what the detail names so a new empty folder can be made and removed there; "
+    "the error says nothing about pytest"
+)
+
 
 class _PytestCheck(NamedTuple):
     """One pytest probe's answer: *problem* is ``""`` when pytest runs; *fix* is the row's."""
@@ -122,14 +129,24 @@ def _probe_pytest(
     Empty, so no target conftest is loaded. A refusal of the child (``SandboxUnavailableError``,
     or a ``ValueError`` for a working folder the sandbox refuses) is reported as a gate step's
     failure is recorded, ``<type>: <message>``, with its own fix, never as a missing pytest.
+    An ``OSError`` while the folder is made (its scratch root included) or removed is about
+    that folder, so it is reported with a fix of its own too; only one from *run* itself
+    says the interpreter could not run pytest.
     """
     try:
         with folder() as empty:
-            proc = run([sys.executable, "-m", "pytest", "--version"], Path(empty))
+            try:
+                proc = run([sys.executable, "-m", "pytest", "--version"], Path(empty))
+            except (OSError, subprocess.SubprocessError) as exc:
+                return _PytestCheck(
+                    f"could not run {sys.executable} -m pytest: {exc}", _INSTALL_PYTEST_FIX
+                )
     except (SandboxUnavailableError, ValueError) as exc:
         return _PytestCheck(f"{type(exc).__name__}: {exc}", _SANDBOX_REFUSED_FIX)
-    except (OSError, subprocess.SubprocessError) as exc:
-        return _PytestCheck(f"could not run {sys.executable} -m pytest: {exc}", _INSTALL_PYTEST_FIX)
+    except OSError as exc:
+        return _PytestCheck(
+            f"could not make or remove the probe's empty folder: {exc}", _PROBE_FOLDER_FIX
+        )
     if proc.returncode != 0:
         return _PytestCheck(
             f"pytest is not installed in the interpreter the test gate uses ({sys.executable}), "

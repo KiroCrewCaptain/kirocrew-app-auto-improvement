@@ -18,6 +18,7 @@ whether pytest is there.
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 import sys
@@ -331,6 +332,98 @@ def test_a_refusal_never_carries_the_install_pytest_fix(
     assert "pytest is not installed" not in row["detail"]
     assert row["fix"] == deps._SANDBOX_REFUSED_FIX
     assert row["fix"] != _INSTALL_PYTEST_FIX
+
+
+class _FolderNotRemoved:
+    """An empty probe folder that is made, but whose removal fails after the child returned."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.error = PermissionError(errno.EACCES, "Permission denied", str(path))
+
+    def __enter__(self) -> str:
+        self.path.mkdir()
+        return str(self.path)
+
+    def __exit__(self, *exc_info: object) -> None:
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    "report", [pytest.param("gateway", id="gateway"), pytest.param("chat", id="chat")]
+)
+def test_a_probe_folder_that_cannot_be_made_carries_its_own_fix(
+    report: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ``OSError`` while the probe's empty folder is made (for the gateway's report, its
+    scratch root included) is the operating system's error about that folder: the pytest row
+    carries it with a fix of its own, never the install-pytest one, and no child starts."""
+    started: list[list[str]] = []
+
+    def _start(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        started.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, "pytest 9", "")
+
+    monkeypatch.setattr(deps, "run_gate_child", _start)
+    monkeypatch.setattr(deps, "run_sandboxed", _start)
+    monkeypatch.setattr(deps, "_gh_authenticated", lambda: (True, "authenticated"))
+    if report == "gateway":
+        error = PermissionError(errno.EACCES, "Permission denied", str(tmp_path / "scratch"))
+
+        def _scratch_root_the_os_refuses() -> Path:
+            raise error
+
+        monkeypatch.setattr(deps, "scratch_dir", _scratch_root_the_os_refuses)
+        out = deps.check_deps()
+    else:
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing" / "tmp"))
+        out = deps.check_deps_for_chat()
+    row = next(d for d in out["deps"] if d["id"] == "pytest")
+    assert row["ok"] is False and "pytest" in out["blocking"]
+    assert row["detail"].startswith("could not make or remove the probe's empty folder: ")
+    if report == "gateway":
+        assert row["detail"] == f"could not make or remove the probe's empty folder: {error}"
+    assert row["fix"] == deps._PROBE_FOLDER_FIX and row["fix"] != _INSTALL_PYTEST_FIX
+    assert "could not run" not in row["detail"]
+    assert started == [], "a child started without its folder"
+
+
+def test_a_probe_folder_that_cannot_be_removed_carries_its_own_fix(
+    tmp_path: Path,
+) -> None:
+    """A folder whose removal fails after the child returned is still the folder's error."""
+    folder = _FolderNotRemoved(tmp_path / "probe")
+    ran: list[Path] = []
+
+    def _run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+        ran.append(cwd)
+        return subprocess.CompletedProcess(argv, 0, "pytest 9", "")
+
+    check = deps._probe_pytest(lambda: folder, _run)
+    assert ran == [tmp_path / "probe"]
+    assert check == deps._PytestCheck(
+        f"could not make or remove the probe's empty folder: {folder.error}",
+        deps._PROBE_FOLDER_FIX,
+    )
+
+
+def test_only_an_error_from_starting_the_child_says_pytest_could_not_run(
+    tmp_path: Path,
+) -> None:
+    """The other side of the split: an ``OSError`` from the child's start keeps the
+    install-pytest fix, and the probe's folder is still removed."""
+    probes = tmp_path / "probes"
+    probes.mkdir()
+    error = FileNotFoundError(errno.ENOENT, "No such file or directory", sys.executable)
+
+    def _run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+        raise error
+
+    check = deps._probe_pytest(lambda: tempfile.TemporaryDirectory(dir=probes), _run)
+    assert check == deps._PytestCheck(
+        f"could not run {sys.executable} -m pytest: {error}", _INSTALL_PYTEST_FIX
+    )
+    assert os.listdir(probes) == [], "the probe's folder outlives it"
 
 
 def test_check_deps_blocks_when_the_gate_interpreter_has_no_pytest(
