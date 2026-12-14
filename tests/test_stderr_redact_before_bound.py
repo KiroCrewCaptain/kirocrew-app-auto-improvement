@@ -8,8 +8,8 @@ stderr. Bounding BEFORE redaction can cut the credential mid-match, leaving a
 prefix that matches no credential regex, so the downstream serving
 route's own redaction pass (``routes.py``'s ``_redact_for_display``) cannot
 recognise it either. The fix is redact-then-bound: ``redaction.redact`` (the
-backend SDK's outbound pass) for payloads and ``redact_log_via_context`` for log
-lines scrub the full text first, and the bound comes after.
+backend SDK's outbound pass) for payloads and ``redact_log_line`` (its log-line
+pass) for log lines scrub the full text first, and the bound comes after.
 
 The behavioral tests here pin the highest-reachability site (the fetch failure
 in ``materialize_queued_diff``) with the straddle layout: the secret is placed
@@ -142,7 +142,7 @@ class TestNoRawBoundedStderrSliceAnywhereInTheApp:
     # The sanctioned forms: redact the FULL text, then cut the redactor's RESULT.
     # A slice of already-redacted text can at worst split a redaction marker,
     # never a secret. Covers redact(x)[-N:], redact(x)[:N], and the log
-    # spelling redact_log_via_context(x)[:N]. The
+    # spelling redact_log_line(x)[:N]. The
     # trailing (?!\)) keeps the mirror-image defect flagged: in
     # redactor((stderr)[:N]) the slice sits INSIDE the call, so a ')' follows
     # the bracket and the line stays an offender.

@@ -37,7 +37,7 @@ from .git_safety import (
 )
 from .push_policy import normalize_branch
 
-redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
+redact_log_line = _host.need_sdk("redact_log_line")
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -169,7 +169,7 @@ def _discard_staged(self: Driver, why: str) -> None:
         self.log.error(
             "could not discard the staged diff after %s: %s",
             why,
-            redact_log_via_context(reset.stderr or "")[:200],
+            redact_log_line(reset.stderr or "")[:200],
         )
     for rel in paths:
         try:
@@ -234,12 +234,12 @@ def _stage_winner(self: Driver, winner: Proposal) -> bool:
         return True
     rc, err = _git_apply(self.clone, [], winner.diff)
     if rc != 0:
-        self.log.error("winner diff did not apply: %s", redact_log_via_context(err)[:200])
+        self.log.error("winner diff did not apply: %s", redact_log_line(err)[:200])
         return False
     staged = _git(["add", "-A"], self.clone, config=STAGE_CONFIG)
     if staged.returncode != 0:
         self.log.error(
-            "winner diff did not stage: %s", redact_log_via_context(staged.stderr or "")[:200]
+            "winner diff did not stage: %s", redact_log_line(staged.stderr or "")[:200]
         )
         why = f"a failed stage of {winner.cand_id}"
         self._discard_staged(why)
@@ -283,7 +283,7 @@ def _commit_winner_provisional(self: Driver, winner: Proposal) -> bool:
         self.log.error(
             "provisional commit failed for %s: %s",
             winner.cand_id,
-            redact_log_via_context(commit.stderr or "")[:200],
+            redact_log_line(commit.stderr or "")[:200],
         )
         self._discard_staged(f"a failed provisional commit for {winner.cand_id}")
         return False
@@ -335,7 +335,7 @@ def _reset_provisional(self: Driver, pre_sha: str) -> bool:
             " carries a commit that was refused and never published",
             pre_sha[:10],
             branch,
-            redact_log_via_context((res.stderr or "").strip())[:160],
+            redact_log_line((res.stderr or "").strip())[:160],
         )
         self._rollback_failed = True
         self.request_stop()
@@ -505,19 +505,19 @@ def _stage_bug_winner(self: Driver, winner: Proposal) -> bool:
     if rc != 0:
         self.log.info(
             "bug fix plain-apply failed (%s) — retrying with --3way",
-            redact_log_via_context(err.strip())[:120],
+            redact_log_line(err.strip())[:120],
         )
         rc, err = _git_apply(self.clone, ["--3way"], winner.diff)
     if rc != 0:
         self.log.error(
             "bug fix diff did not apply (even --3way): %s",
-            redact_log_via_context(err)[:200],
+            redact_log_line(err)[:200],
         )
         return False
     staged = _git(["add", "-A"], self.clone, config=STAGE_CONFIG)
     if staged.returncode != 0:
         self.log.error(
-            "bug fix diff did not stage: %s", redact_log_via_context(staged.stderr or "")[:200]
+            "bug fix diff did not stage: %s", redact_log_line(staged.stderr or "")[:200]
         )
         why = f"a failed stage of {winner.cand_id}"
         self._discard_staged(why)
@@ -552,7 +552,7 @@ def _commit_bug_winner_provisional(self: Driver, winner: Proposal) -> bool:
         self.log.error(
             "provisional bug commit failed for %s: %s",
             winner.cand_id,
-            redact_log_via_context(commit.stderr or "")[:200],
+            redact_log_line(commit.stderr or "")[:200],
         )
         self._discard_staged(f"a failed provisional bug commit for {winner.cand_id}")
         return False

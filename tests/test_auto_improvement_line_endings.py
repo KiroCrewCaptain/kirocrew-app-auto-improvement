@@ -131,7 +131,7 @@ def _fence():
 def _unredacted(monkeypatch: pytest.MonkeyPatch, module) -> None:
     """The host's redactor needs a composed platform context; these tests are about the
     refusal its text describes, not about the redaction."""
-    name = "redact_log_via_context" if module is driver_commit else "redact"
+    name = "redact_log_line" if module is driver_commit else "redact"
     monkeypatch.setattr(module, name, lambda text: text)
 
 

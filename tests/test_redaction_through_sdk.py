@@ -9,9 +9,9 @@ time:
 * Nothing the host's own passes removed survives: each of the private functions the
   sites called before is the oracle, and the helper removes every value it removed.
 * The push secret scan refuses exactly what it refused before.
-* The operational log lines in ``spine/`` and ``profiles/`` still go through the
-  host's log redactor, which runs the credential pass whatever the owner's redaction
-  setting says.
+* The operational log lines in ``spine/`` and ``profiles/`` go through the backend
+  SDK's ``redact_log_line``, the host's log redactor by reference, which runs the
+  credential pass whatever the owner's redaction setting says.
 """
 
 from __future__ import annotations
@@ -152,24 +152,46 @@ class TestThePushScanRefusesWhatItRefusedBefore:
 
 
 class TestTheLogLinesKeepTheHostsLogRedactor:
-    """The operational log lines stay on ``platform.context.redact_log_via_context``.
+    """The operational log lines take the backend SDK's ``redact_log_line``.
 
-    It runs the credential pass whatever the owner's redaction setting says, and it
-    never raises: a log line it cannot scan is withheld. That property belongs to the
-    host's helper, so these sites keep it until the backend SDK publishes the same
-    form.
+    That name is ``platform.context.redact_log_via_context`` by reference, looked up at
+    each call: the pass the gateway runs on its own log lines. It runs the credential
+    pass whatever the owner's redaction setting says, inside an output seam opened while
+    that setting is off too, and it never raises: a log line it cannot scan is withheld.
+    Each site cuts the pass's result to its bound, never the text before the pass.
     """
 
-    _SITES = ("profiles/pr_recipe_base.py", "spine/driver_commit.py", "spine/driver_publish.py")
+    #: Each module that logs through the pass, and how many log lines call it.
+    _CALLS = {
+        "profiles/pr_recipe_base.py": 2,
+        "spine/driver_commit.py": 9,
+        "spine/driver_publish.py": 1,
+    }
+    _SITES = tuple(_CALLS)
+
+    @staticmethod
+    def _calls(path: Path) -> list[tuple[ast.Call, ast.AST | None]]:
+        """Every ``redact_log_line(...)`` call in *path*, with the node that holds it."""
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        return [
+            (node, parents.get(node))
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "redact_log_line"
+        ]
 
     def test_each_log_site_binds_the_hosts_own_helper(self) -> None:
-        from kiro_crew.platform import context as host_context
+        from kiro_crew.apps import backend_sdk
 
         from auto_improvement.profiles import pr_recipe_base
         from auto_improvement.spine import driver_commit, driver_publish
 
+        assert "redact_log_line" in _host.SDK_NAMES
         for module in (pr_recipe_base, driver_commit, driver_publish):
-            assert module.redact_log_via_context is host_context.redact_log_via_context
+            assert module.redact_log_line is backend_sdk.redact_log_line
+            assert not hasattr(module, "redact_log_via_context")
 
     def test_only_those_modules_bind_it_and_each_still_calls_it(self) -> None:
         binders: set[str] = set()
@@ -182,10 +204,88 @@ class TestTheLogLinesKeepTheHostsLogRedactor:
                     if not isinstance(node, ast.Call):
                         continue
                     func = node.func
-                    if isinstance(func, ast.Name) and func.id == "redact_log_via_context":
+                    if isinstance(func, ast.Name) and func.id == "redact_log_line":
                         callers.add(rel)
                     args = [a.value for a in node.args if isinstance(a, ast.Constant)]
-                    if "redact_log_via_context" in args:
+                    if "redact_log_line" in args:
                         binders.add(rel)
         assert binders == set(self._SITES)
         assert callers == set(self._SITES)
+
+    def test_every_log_line_cuts_the_result_and_never_the_input(self) -> None:
+        """Each call is the value of a ``[:N]`` cut, and no cut sits inside its argument."""
+        for rel, count in self._CALLS.items():
+            calls = self._calls(_APP_ROOT / rel)
+            assert len(calls) == count, rel
+            for call, holder in calls:
+                where = f"{rel}:{call.lineno}"
+                assert isinstance(holder, ast.Subscript) and holder.value is call, where
+                cut = holder.slice
+                assert isinstance(cut, ast.Slice) and cut.lower is None, where
+                assert isinstance(cut.upper, ast.Constant) and cut.upper.value > 0, where
+                inner = [n for a in call.args for n in ast.walk(a) if isinstance(n, ast.Subscript)]
+                assert not any(isinstance(n.slice, ast.Slice) for n in inner), where
+
+    def test_it_is_the_gateways_log_pass_looked_up_at_each_call(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """By reference: a change to the gateway's pass reaches every site's binding."""
+        from kiro_crew.platform import context as host_context
+
+        from auto_improvement.spine import driver_commit
+
+        seen: list[str] = []
+        answer = "<the gateway's answer>"
+
+        def _owner(text: str) -> str:
+            seen.append(text)
+            return answer
+
+        monkeypatch.setattr(host_context, "redact_log_via_context", _owner)
+        line = "".join(["a log line ", "built at run time"])
+
+        assert driver_commit.redact_log_line(line) is answer
+        assert len(seen) == 1 and seen[0] is line
+
+    @pytest.mark.parametrize("seam", ["logs", "chat"])
+    def test_a_credential_stays_masked_with_redaction_published_off(
+        self, seam: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from kiro_crew import redaction_seams, security
+        from kiro_crew.testing.synthetic_credentials import github_classic
+
+        from auto_improvement.spine import driver_commit
+
+        token = github_classic(seed=13)
+        line = f"git push failed: the remote said {token} here"
+        monkeypatch.setattr(redaction_seams, "_redaction_off", True)
+        with redaction_seams.output_seam(seam):
+            answer = driver_commit.redact_log_line(line)
+            # The control: in this seam the outbound pass stands down, so this test
+            # cannot pass on a scope that never stood anything down.
+            assert security.redact(line) == line
+            assert token in redaction.scrub_outbound(line).text
+
+        assert token not in answer
+        assert answer.startswith("git push failed: the remote said ")
+
+    def test_a_cut_after_the_pass_keeps_no_part_of_the_credential(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from kiro_crew import redaction_seams, security
+        from kiro_crew.testing.synthetic_credentials import github_classic
+
+        from auto_improvement.spine import driver_commit
+
+        token = github_classic(seed=29)
+        text = "x" * 189 + " " + token
+        half = len(token) // 2
+        end = len(text) - half
+        monkeypatch.setattr(redaction_seams, "_redaction_off", True)
+        with redaction_seams.output_seam("logs"):
+            cut = driver_commit.redact_log_line(text)[:end]
+            # The control: a pass that stood down here leaves a fragment for the cut.
+            assert token[: half - 1] in security.redact(text)[:end]
+
+        assert token[:half] not in cut
+        assert token[half:] not in cut

@@ -41,7 +41,7 @@ from .driver_git import (
 from .git_safety import DIFF_PAYLOAD_ARGS, hook_off_args, require_pinned
 
 reap_stale_tmp_packs = _host.need_sdk("reap_stale_tmp_packs")
-redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
+redact_log_line = _host.need_sdk("redact_log_line")
 
 if TYPE_CHECKING:
     from .driver import Driver
@@ -1036,7 +1036,7 @@ def _direct_push(self: Driver, *, fp: str, kind: str, target: str, sha: str) -> 
         self.log.error(
             "direct-push FAILED for %s: %s",
             target,
-            redact_log_via_context(push.stderr or "")[:300],
+            redact_log_line(push.stderr or "")[:300],
         )
         self.ledger.record(
             L.LedgerEntry(

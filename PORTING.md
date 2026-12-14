@@ -248,6 +248,7 @@ in place of `write_text_owner_only_in_home`; `reap_stale_tmp_packs`; `IS_WINDOWS
 (bound as `ConfigHookScanError`, the same class); `SealedRecordUnreadable`, the
 quarantine record's unreadable state; `gitlab_hosts` and
 `gitlab_ambient_token_allowed`; `current_process_identity` and `pid_identity_alive`;
+`redact_log_line` (level 96), the pass the operational log lines take (below);
 `configured_sandbox_mode` and `effective_sandbox_mode`, the run start's strict-or-consent
 check; `isolated_python_argv`, the dependency install's pip argv; `run_sandboxed` and
 `SandboxUnavailableError`, the gate's test child (the gate's pytest probe's too), the stdio
@@ -283,10 +284,13 @@ suspicious link (one the dashboard would show as a Blocked link) replaced whole 
 count, which counts a credential inside a URL too, so it refuses what the two private
 scanners refused. Each caller keeps its own fail-closed answer when the pass raises: below
 the app's level, or on a host whose credential policy cannot be composed.
-`platform.context.redact_log_via_context` stays private for the operational log lines in
-`spine/driver_commit.py`, `spine/driver_publish.py` and `profiles/pr_recipe_base.py`: it runs
-the credential pass whatever the owner's redaction setting says and withholds a line it
-cannot scan, and the SDK has no such form yet.
+The operational log lines in `spine/driver_commit.py`, `spine/driver_publish.py` and
+`profiles/pr_recipe_base.py` take the SDK's `redact_log_line` (level 96), which is
+`platform.context.redact_log_via_context` by reference, the pass the gateway runs on its own
+log lines: it runs the credential pass whatever the owner's redaction setting says, inside an
+output seam opened while that setting is off too, and withholds a line it cannot scan
+instead of raising. Each of the 12 call sites cuts the pass's result to its bound, never
+the text before the pass.
 
 The shape every name moves onto is already in `_host.py`. `_host.SDK` is the one host
 name the app spells out (every private name is built from it). `_host.sdk(name)`,
@@ -295,7 +299,7 @@ else, from an SDK at `REQUIRED_SDK_LEVEL` or later. `_host.seam(name, level=)` r
 the App Kit level that published it, and `_host.SDK_NAMES` lists the SDK names the app
 takes. `tests/test_no_host_imports.py` holds the reach to what it is today and lets it
 only shrink: every private name handed to `_host` is on a frozen allowlist (107 names
-when it landed, 4 now), and a change that stops using one removes it from the list.
+when it landed, 3 now), and a change that stops using one removes it from the list.
 Eight small pure helpers are copies in the app instead, in `backend/vendor_*.py`:
 `subprocess_utf8.UTF8_TEXT`, `llm_helpers._extract_json_of_type`,
 `platform_compat.env_key_allowed`, the sandbox launcher's `LAUNCHER_EXIT_PREFIXES`,
@@ -310,7 +314,7 @@ none is left: the member session runtime the crew runner borrowed went with it.
 | `kiro_crew.apps.manager` | `app_data_dir` | `backend/store.py:31` | `app_data_dir` (only for the stdio MCP server, which has no context). The run-start admission that disable races goes through `ctx.lifecycle.admit` alone: the fallback to `app_lifecycle_lock` and `is_app_enabled` for a gateway below App Kit level 2 is gone, since the app requires a far later level | the MCP server has no data root (its tools refuse); without `ctx.lifecycle` a run start is refused (reported through `ctx.health`) | the data directory as an environment variable for an app's own child processes; the lifecycle read is `ctx.lifecycle` (#32648) |
 | `kiro_crew.dashboard.handlers` | `source_providers` | `backend/pr_checks.py:187` | `source_providers.fetch_pull_request{,_checks}`, the gateway's own GitHub client | not used: `ctx.source` (level 97, `permissions.pullRequests`) replaces it | none |
 | `kiro_crew.dashboard.handlers._shared` | `require_owner_dashboard_request` | `backend/routes.py:28` | `require_owner_dashboard_request` | not used: `ctx.require_owner` (level 1) replaces it | none |
-| `kiro_crew.platform.context` | `redact_log_via_context` | `profiles/github_repo/pr_recipe.py:46` `spine/driver_commit.py:25` `spine/driver_publish.py:25` | `redact_log_via_context`: the active platform context's redaction for an operational log line, run whatever the owner's redaction setting says; a line it cannot scan is withheld | the log call refuses, so the step that logs stops | an always-scan form of the SDK's `scrub_outbound` |
+| `kiro_crew.platform.context` | `redact_log_via_context` | `profiles/github_repo/pr_recipe.py:46` `spine/driver_commit.py:25` `spine/driver_publish.py:25` | `redact_log_via_context`: the active platform context's redaction for an operational log line, run whatever the owner's redaction setting says; a line it cannot scan is withheld | not used: the SDK's `redact_log_line` (level 96) replaces it | none |
 | `kiro_crew.sel` | `sel` | `backend/mcp_server.py:27` | `sel()`: the Security Event Log rows the stdio MCP server writes for its tool calls (the owner-route allows go through `ctx.audit`, below; the pooled turns' rows are the gateway's own) | the audit write fails, and a tool call it cannot record is refused | `ctx.audit` covers in-gateway rows; the stdio server needs the same sink |
 | `kiro_crew.validation` | `validate_mcp_tool_arguments` | `backend/mcp_server.py:318` | `validate_mcp_tool_arguments` for the stdio server's tool calls | the call is refused before its tool runs: `INVALID_PARAMS` and a `denied` row | none needed: pure |
 
@@ -340,8 +344,8 @@ until that path gets the same sink.
    stand-ins keep that failure closed and reported (`ctx.health`), but the part of the
    app that needs the name stops working until the name is back or a seam replaces it.
    The seams that would retire most of them: an app-scoped sandboxed subprocess, an
-   always-scan form of the outbound scrubber for log lines, an audit sink reachable from
-   an app's own threads and child processes, and a public file helper.
+   audit sink reachable from an app's own threads and child processes, and a public file
+   helper.
 2. **The MCP server's own-tool auto-approve after adoption (closed).** Adoption carries
    the app's stdio MCP server (#32637, E10 in
    `docs/system-specs/modules/app-kit-platform.md`): this tree starts it with a bare

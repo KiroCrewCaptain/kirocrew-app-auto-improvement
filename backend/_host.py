@@ -19,14 +19,14 @@ needs two kinds of host surface:
    published it.
 
 2. **Gateway services with no App Kit seam yet.** The run spawns every
-   repository command inside the gateway's OS sandbox, redacts its operational
-   log lines through the active platform context, and writes owner-only files
-   the way the data home requires. None of that has a public seam, so each name
-   is resolved from the running gateway here, by name, through
+   repository command inside the gateway's OS sandbox and writes owner-only
+   files the way the data home requires. None of that has a public seam, so each
+   name is resolved from the running gateway here, by name, through
    :func:`_host_attr` (``importlib``). ``PORTING.md`` lists every one with its
    call sites and the generic seam that would replace it. Outbound redaction
-   is the backend SDK's ``scrub_outbound`` (``backend/redaction.py``). The
-   agent turns take none of these names: they run on ``ctx.turns``, whose own
+   is the backend SDK's ``scrub_outbound`` (``backend/redaction.py``), and the
+   operational log lines take its ``redact_log_line``. The agent turns take none
+   of these names: they run on ``ctx.turns``, whose own
    gate judges each tool call.
 
    :func:`need` resolves a name when the importing module binds it, exactly
@@ -75,7 +75,8 @@ APP_NAME = "auto-improvement"
 #: app takes. Level 98 added ``git_hook_disable_args_unsandboxed`` and
 #: ``nested_repo_driver_reason_unsandboxed``, the hook listing and the nested-repository
 #: check for a git this process runs itself, which every host-side git call passes
-#: (``spine/git_safety.py``). Every other name used here is older (``hide_kiro_home`` on
+#: (``spine/git_safety.py``). Every other name used here is older (``redact_log_line`` 96,
+#: the gateway's own pass for an operational log line; ``hide_kiro_home`` on
 #: ``run_sandboxed`` and ``run_sandboxed_async`` 94, which hides kiro-cli's own folders
 #: whole, ``~/.kiro`` and the one ``KIRO_HOME`` names, with the four governance ceilings in
 #: them still readable and never writable; the gate's test child and the admission checker
@@ -370,6 +371,7 @@ SDK_NAMES: tuple[str, ...] = (
     "pid_identity_alive",
     "read_json_or",
     "reap_stale_tmp_packs",
+    "redact_log_line",
     "replace_with_retry",
     "rmtree_force",
     "run_sandboxed",
