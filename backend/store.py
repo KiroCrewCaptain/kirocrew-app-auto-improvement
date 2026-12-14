@@ -39,7 +39,6 @@ import threading
 from pathlib import Path
 from typing import Any
 
-app_data_dir = _host.need("apps.manager", "app_data_dir")
 read_json_or = _host.need_sdk("read_json_or")
 replace_with_retry = _host.need_sdk("replace_with_retry")
 
@@ -61,21 +60,31 @@ APP_NAME = "auto-improvement"
 _SAFE_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,249}$")
 
 
+class DataDirUnavailable(OSError):
+    """This process has no data root: no bound context, and no folder from the gateway."""
+
+
 def data_dir() -> Path:
     """The app's durable data root, created on first use.
 
     ``ctx.data_dir`` of the context the gateway handed the hooks. The stdio MCP
-    server is a child process with no context; there it is the gateway's own
-    ``app_data_dir``, the same directory (``<data home>/apps/auto-improvement/data``).
+    server is a child process with no context; there it is the folder the gateway
+    named in ``KIROCREW_APP_DATA_DIR`` when it registered the server
+    (:func:`_host.server_data_dir`), the same directory
+    (``<data home>/apps/auto-improvement/data``). With neither, nothing is created and
+    :class:`DataDirUnavailable` is raised.
     """
-    bound = _host.bound_data_dir()
-    if bound is None:
-        return Path(app_data_dir(APP_NAME))  # creates it, owner-only, as the built-in did
-    # The gateway created ``ctx.data_dir`` already; a missing level is re-created the
-    # way the gateway creates it, 0700 inside the data home.
+    root = _host.bound_data_dir() or _host.server_data_dir()
+    if root is None:
+        raise DataDirUnavailable(
+            f"{APP_NAME} has no data folder in this process: no app context is bound, "
+            f"and the gateway named no absolute folder in {_host.DATA_DIR_ENV}"
+        )
+    # The gateway created the folder already; a missing level is re-created the way
+    # the gateway creates it, 0700 inside the data home.
     ensure_directory = _host.require_sdk("ensure_owner_only_dir")
-    ensure_directory(bound)
-    return bound
+    ensure_directory(root)
+    return root
 
 
 #: The scratch root's folder in the data directory, and the variable that may name another
