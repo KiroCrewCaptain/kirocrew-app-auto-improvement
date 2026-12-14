@@ -215,8 +215,10 @@ through `_host._host_attr` (`importlib`), so a missing one never breaks the load
 `ctx.require_owner`, `ctx.data_dir` and `ctx.sdk_level` (read with `getattr`, with
 `ctx.health`) — plus `ctx.lifecycle` of level 2 (run-start admission), `ctx.data_home`
 of level 26, `ctx.members` of level 36 (the retire of the earlier Bots), `ctx.turns` (the
-agent turns), `ctx.sealed_record` of level 54 (the clone quarantine markers), and no
-`ctx.embed`, because the app embeds nothing.
+agent turns), `ctx.sealed_record` of level 54 (the clone quarantine markers), `ctx.source`
+of level 97 (`permissions.pullRequests`: each pull request status, read through the
+gateway's own provider cache, `backend/pr_checks.py`), and no `ctx.embed`, because the
+app embeds nothing.
 
 Everything else it needs is a gateway internal. Where the built-in bound a name at
 import, `_host.need` binds the gateway's own object, or, when the gateway has none, a
@@ -293,7 +295,7 @@ else, from an SDK at `REQUIRED_SDK_LEVEL` or later. `_host.seam(name, level=)` r
 the App Kit level that published it, and `_host.SDK_NAMES` lists the SDK names the app
 takes. `tests/test_no_host_imports.py` holds the reach to what it is today and lets it
 only shrink: every private name handed to `_host` is on a frozen allowlist (107 names
-when it landed, 5 now), and a change that stops using one removes it from the list.
+when it landed, 4 now), and a change that stops using one removes it from the list.
 Eight small pure helpers are copies in the app instead, in `backend/vendor_*.py`:
 `subprocess_utf8.UTF8_TEXT`, `llm_helpers._extract_json_of_type`,
 `platform_compat.env_key_allowed`, the sandbox launcher's `LAUNCHER_EXIT_PREFIXES`,
@@ -306,7 +308,7 @@ none is left: the member session runtime the crew runner borrowed went with it.
 |---|---|---|---|---|---|
 | `kiro_crew.apps` | `teardown` | `backend/routes.py:26` | `teardown.register_app_disable_hook` | not used: `on_shutdown` replaces it | none |
 | `kiro_crew.apps.manager` | `app_data_dir` | `backend/store.py:31` | `app_data_dir` (only for the stdio MCP server, which has no context). The run-start admission that disable races goes through `ctx.lifecycle.admit` alone: the fallback to `app_lifecycle_lock` and `is_app_enabled` for a gateway below App Kit level 2 is gone, since the app requires a far later level | the MCP server has no data root (its tools refuse); without `ctx.lifecycle` a run start is refused (reported through `ctx.health`) | the data directory as an environment variable for an app's own child processes; the lifecycle read is `ctx.lifecycle` (#32648) |
-| `kiro_crew.dashboard.handlers` | `source_providers` | `backend/pr_checks.py:187` | `source_providers.fetch_pull_request{,_checks}`, the gateway's own GitHub client | no PR status (the page shows Unavailable) | a source-provider read API on the context |
+| `kiro_crew.dashboard.handlers` | `source_providers` | `backend/pr_checks.py:187` | `source_providers.fetch_pull_request{,_checks}`, the gateway's own GitHub client | not used: `ctx.source` (level 97, `permissions.pullRequests`) replaces it | none |
 | `kiro_crew.dashboard.handlers._shared` | `require_owner_dashboard_request` | `backend/routes.py:28` | `require_owner_dashboard_request` | not used: `ctx.require_owner` (level 1) replaces it | none |
 | `kiro_crew.platform.context` | `redact_log_via_context` | `profiles/github_repo/pr_recipe.py:46` `spine/driver_commit.py:25` `spine/driver_publish.py:25` | `redact_log_via_context`: the active platform context's redaction for an operational log line, run whatever the owner's redaction setting says; a line it cannot scan is withheld | the log call refuses, so the step that logs stops | an always-scan form of the SDK's `scrub_outbound` |
 | `kiro_crew.sel` | `sel` | `backend/mcp_server.py:27` | `sel()`: the Security Event Log rows the stdio MCP server writes for its tool calls (the owner-route allows go through `ctx.audit`, below; the pooled turns' rows are the gateway's own) | the audit write fails, and a tool call it cannot record is refused | `ctx.audit` covers in-gateway rows; the stdio server needs the same sink |

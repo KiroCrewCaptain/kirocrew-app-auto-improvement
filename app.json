@@ -85,7 +85,8 @@
     "storage": true,
     "members": true,
     "agentTurns": true,
-    "unattended": true
+    "unattended": true,
+    "pullRequests": true
   },
   "dependencies": {
     "commands": [

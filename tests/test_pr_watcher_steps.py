@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pr_source_helpers import FakeSource
 
 from auto_improvement.backend import pr_checks, store
 from auto_improvement.backend import pr_watcher_steps as S
@@ -582,16 +583,13 @@ def test_review_threads_are_the_unresolved_ones_bounded() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_status_record_carries_the_threads(monkeypatch: pytest.MonkeyPatch) -> None:
-    import kiro_crew.dashboard.handlers.source_providers as sp
-
-    async def fake(url: str, *, refresh: bool = False) -> dict:
-        return {
+async def test_the_status_record_carries_the_threads(bound_ctx: Any) -> None:
+    bound_ctx.source = FakeSource(
+        {
             "state": "OPEN",
             "checks": [],
             "comments": [{"resolvable": True, "resolved": False, "body": "rename f"}],
         }
-
-    monkeypatch.setattr(sp, "fetch_pull_request", fake)
+    )
     out = await pr_checks.fetch_pr_status("https://github.com/o/r/pull/1")
     assert out["threads"] == [{"author": "", "path": "", "line": None, "body": "rename f"}]
