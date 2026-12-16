@@ -1,31 +1,33 @@
 """A ``tools/call`` the stdio MCP server cannot check is refused, and its tool never runs.
 
-The server runs each call's arguments through the gateway's argument check before the
-tool runs (``backend/mcp_server.py``). When that check is unavailable, the call is refused
-as an invalid call is: ``INVALID_PARAMS``, one ``denied`` row in the Security Event Log, no
+The server runs each call's arguments through the backend SDK's
+``check_mcp_tool_arguments`` (App Kit level 92), the gateway's own check, before the tool
+runs (``backend/mcp_server.py``). When that check is unavailable, the call is refused as an
+invalid call is: ``INVALID_PARAMS``, one ``denied`` row in the Security Event Log, no
 ``result``, and the tool body is never reached. A call whose arguments are valid is refused
 too, because nothing has checked them.
 
-Each case is one way ``backend/_host.py`` reports the check as missing, modelled at the
-seam ``_host`` reads it through: the module does not import, the module lacks the name, the
-resolver finds nothing, the SDK is below the app's level (the ``require_sdk`` binding), and
-the check is the refusing stand-in ``need`` and ``need_sdk`` bind, which raises when called.
+Each case is one way the check is missing, modelled at the seam ``backend/_host.py`` reads
+the SDK through (``_host._host_module``): the SDK lacks the name, the SDK's check raises
+``ImportError`` because the gateway's own validator does not import, and the check is the
+refusing stand-in ``need`` and ``need_sdk`` bind, which raises when called. Every other SDK
+name stays the real one, so the ``denied`` row is the SDK's own tool row. An SDK that does
+not import, or one below the app's level, withholds the tool row's name too: that call is
+refused the same way, and no row can be written.
 """
 
 from __future__ import annotations
 
-import importlib
-import types
-from types import SimpleNamespace
 from typing import Any, Callable
 
 import pytest
+from kiro_crew.apps import audit_sdk
 
 from auto_improvement.backend import _host, mcp_server
 
-_MODULE = "kiro_crew.validation"
-_NAME = "validate_mcp_tool_arguments"
+_NAME = "check_mcp_tool_arguments"
 _VALID_ARGUMENTS = {"status": "open", "limit": 5}
+_ABSENT = object()
 
 
 class _Rows:
@@ -39,9 +41,9 @@ class _Rows:
 
 
 @pytest.fixture
-def rows(monkeypatch: pytest.MonkeyPatch) -> _Rows:
+def rows(monkeypatch: pytest.MonkeyPatch, started_by_the_gateway: str) -> _Rows:
     rec = _Rows()
-    monkeypatch.setattr(mcp_server, "sel", lambda: rec)
+    monkeypatch.setattr(audit_sdk, "sel", lambda: rec)
     # A missing name is recorded process-wide; keep this test's record to itself.
     monkeypatch.setattr(_host, "_missing", set())
     return rec
@@ -61,68 +63,68 @@ def tool_runs(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return reached
 
 
-def _host_imports(monkeypatch: pytest.MonkeyPatch, module: Any) -> None:
-    """``_host`` imports *module* for the check's module; ``None`` makes the import fail."""
-    real = importlib.import_module
+class _Sdk:
+    """The real backend SDK, with the check replaced or withheld, or at another level."""
 
-    def _import(name: str, package: str | None = None) -> Any:
-        if name != _MODULE:
-            return real(name, package)
-        if module is None:
-            raise ImportError(f"No module named {name!r}")
-        return module
+    def __init__(self, real: Any, *, level: int | None = None, check: Any = _ABSENT) -> None:
+        self._real = real
+        self._check = check
+        self.SDK_LEVEL = real.SDK_LEVEL if level is None else level
 
-    monkeypatch.setattr(_host, "importlib", SimpleNamespace(import_module=_import))
-
-
-def _module_does_not_import(monkeypatch: pytest.MonkeyPatch) -> None:
-    _host_imports(monkeypatch, None)
+    def __getattr__(self, name: str) -> Any:
+        if name != _NAME:
+            return getattr(self._real, name)
+        if self._check is _ABSENT:
+            raise AttributeError(name)
+        return self._check
 
 
-def _module_lacks_the_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    _host_imports(monkeypatch, types.ModuleType(_MODULE))
-
-
-def _resolver_finds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    real = _host._host_attr
-
-    def _attr(module: str, name: str) -> Any:
-        return None if (module, name) == (_MODULE, _NAME) else real(module, name)
-
-    monkeypatch.setattr(_host, "_host_attr", _attr)
-
-
-def _sdk_below_the_level(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The check taken from the SDK, which publishes it one level below the app's."""
-    below = SimpleNamespace(SDK_LEVEL=_host.REQUIRED_SDK_LEVEL - 1, **{_NAME: object()})
+def _sdk_is(monkeypatch: pytest.MonkeyPatch, make: Callable[[Any], Any]) -> None:
+    """``_host`` reads ``make(real SDK)`` for the backend SDK; ``None`` makes it absent."""
     real_module = _host._host_module
-    real_require = _host.require
+    sdk = make(real_module(_host.SDK))
 
     def _module(module: str) -> Any:
-        return below if module == _host.SDK else real_module(module)
-
-    def _require(module: str, name: str) -> Any:
-        if (module, name) == ("validation", _NAME):
-            return _host.require_sdk(name)
-        return real_require(module, name)
+        return sdk if module == _host.SDK else real_module(module)
 
     monkeypatch.setattr(_host, "_host_module", _module)
-    monkeypatch.setattr(_host, "require", _require)
+
+
+def _sdk_lacks_the_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    _sdk_is(monkeypatch, lambda real: _Sdk(real))
+
+
+def _validator_does_not_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _check(_arguments: Any, _schema: Any) -> None:
+        raise ImportError("No module named 'kiro_crew.validation'")
+
+    _sdk_is(monkeypatch, lambda real: _Sdk(real, check=_check))
 
 
 def _check_is_the_refusing_stand_in(monkeypatch: pytest.MonkeyPatch) -> None:
-    _host_imports(
-        monkeypatch,
-        SimpleNamespace(**{_NAME: _host.Unavailable(f"{_MODULE}.{_NAME}")}),
-    )
+    stand_in = _host.Unavailable(f"{_host.SDK}.{_NAME}")
+    _sdk_is(monkeypatch, lambda real: _Sdk(real, check=stand_in))
 
 
 _UNAVAILABLE: dict[str, Callable[[pytest.MonkeyPatch], None]] = {
-    "module-does-not-import": _module_does_not_import,
-    "module-lacks-the-name": _module_lacks_the_name,
-    "resolver-finds-nothing": _resolver_finds_nothing,
-    "sdk-below-the-level": _sdk_below_the_level,
+    "sdk-lacks-the-name": _sdk_lacks_the_name,
+    "validator-does-not-import": _validator_does_not_import,
     "check-is-the-refusing-stand-in": _check_is_the_refusing_stand_in,
+}
+
+
+def _sdk_does_not_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    _sdk_is(monkeypatch, lambda _real: None)
+
+
+def _sdk_below_the_level(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The SDK one level below the app's, with every name it publishes."""
+    _sdk_is(monkeypatch, lambda real: _Sdk(real, level=_host.REQUIRED_SDK_LEVEL - 1))
+
+
+_NO_SDK: dict[str, Callable[[pytest.MonkeyPatch], None]] = {
+    "sdk-does-not-import": _sdk_does_not_import,
+    "sdk-below-the-level": _sdk_below_the_level,
 }
 
 
@@ -158,6 +160,32 @@ def test_a_call_the_server_cannot_check_is_refused(
     assert [(r["tool_name"], r["outcome"], r["error"], r["request_id"]) for r in rows.calls] == [
         ("list_findings", "denied", "argument_check_unavailable", "7")
     ]
+
+
+@pytest.mark.parametrize("unavailable", list(_NO_SDK.values()), ids=list(_NO_SDK))
+def test_without_the_sdk_the_call_is_refused_and_no_row_is_written(
+    monkeypatch: pytest.MonkeyPatch,
+    rows: _Rows,
+    tool_runs: list[dict[str, Any]],
+    unavailable: Callable[[pytest.MonkeyPatch], None],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The check and the tool row come from one SDK: without it neither is there."""
+    unavailable(monkeypatch)
+
+    reply = _call(dict(_VALID_ARGUMENTS))
+
+    assert reply is not None
+    assert "result" not in reply
+    assert reply["error"] == {
+        "code": mcp_server._INVALID_PARAMS,
+        "message": "invalid arguments: argument check unavailable",
+    }
+    assert tool_runs == []
+    assert rows.calls == []
+    captured = capsys.readouterr()
+    assert "SEL audit failed" in captured.err
+    assert captured.out == ""
 
 
 def test_the_same_call_reaches_its_tool_when_the_check_is_there(
