@@ -16,7 +16,9 @@ needs two kinds of host surface:
    context with ``getattr`` and has a fallback that is never MORE permissive
    than the host: no owner gate refuses every caller, the owner included.
    :func:`seam` is that read for a seam held to the App Kit level that
-   published it.
+   published it. The stdio MCP server has no context: it finds the same data
+   directory in ``KIROCREW_APP_DATA_DIR``, which the gateway sets on every stdio
+   server an app's manifest declares (App Kit level 83, :func:`server_data_dir`).
 
 2. **Gateway services with no App Kit seam yet.** The run spawns every
    repository command inside the gateway's OS sandbox and writes owner-only
@@ -61,6 +63,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 import sys
 import threading
 from dataclasses import dataclass
@@ -82,7 +85,8 @@ APP_NAME = "auto-improvement"
 #: them still readable and never writable; the gate's test child and the admission checker
 #: both pass it beside ``hide_data_home``; ``write_tier_home_paths`` and
 #: ``harness_permission_leaves`` 89, the write-only tier the gate's test child and the
-#: admission checker hide and the rows that mask leaves out; ``reap_group`` on
+#: admission checker hide and the rows that mask leaves out; ``KIROCREW_APP_DATA_DIR`` 83,
+#: the data directory the stdio MCP server takes; ``reap_group`` on
 #: ``run_sandboxed_async`` 82; ``hide_data_home`` on ``run_sandboxed`` 71, the mask that
 #: keeps a clone or worktree in the data directory open to the gate's own test run;
 #: ``ctx.sealed_record`` and ``SealedRecordUnreadable`` 54; ``current_process_identity`` and
@@ -445,6 +449,22 @@ def bound_data_dir() -> Path | None:
     ctx = bound()
     raw = getattr(ctx, "data_dir", None) if ctx is not None else None
     return Path(raw) if raw else None
+
+
+#: The variable the gateway sets, on every stdio MCP server an app's manifest declares, to
+#: the data directory ``ctx.data_dir`` names in that app's backend (App Kit level 83).
+DATA_DIR_ENV = "KIROCREW_APP_DATA_DIR"
+
+
+def server_data_dir() -> Path | None:
+    """The data directory the gateway named for this process in :data:`DATA_DIR_ENV`.
+
+    ``None`` when the variable is unset, empty or not an absolute path: the gateway
+    always names an absolute folder, and a relative one would land wherever this
+    process happens to run. Creates nothing.
+    """
+    raw = os.environ.get(DATA_DIR_ENV, "")
+    return Path(raw) if raw and os.path.isabs(raw) else None
 
 
 def seam(name: str, *, level: int = REQUIRED_SDK_LEVEL, ctx: Any | None = None) -> Any | None:
