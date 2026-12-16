@@ -124,6 +124,14 @@ recorded as `STATUS_ERROR` instead of reading as "no change" and dropping the ag
 as `no_defect` (`spine/agent_runner_authoring.py`,
 `tests/test_ai_agent_runner_coverage.py`, `tests/test_dogfood_learnings_tracks.py`).
 
+kirodotdev/KiroCrew#53234 is ported with its tests (#133): a ledger row whose `ts` is not
+a finite number reads with `ts` 0, a row whose `fp`, `kind`, `target` or `status` is not a
+string is left out, and a row stamped more than one retry window ahead is not a recent
+miss, so it can be retried; where an object is expected, a well-formed file that holds a
+list or a scalar reads as the default, as a corrupt file does (`spine/ledger.py`,
+`backend/store.py`, `tests/test_ledger_malformed_rows.py`,
+`tests/test_store_read_json_shape.py`).
+
 Paths with a line number below refer to the snapshot commit. A **gap** is something the
 built-in gets from Kiro Crew that an external app has no public way to get yet;
 closing one is a Kiro Crew change (a generic, app-agnostic App Kit seam), not a
