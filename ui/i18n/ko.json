@@ -114,5 +114,10 @@
     "chatPage": {
       "could_not_start_a_new_session": "새 세션을 시작할 수 없습니다"
     }
+  },
+  "components": {
+    "confirmDialog": {
+      "cancel": "취소"
+    }
   }
 }

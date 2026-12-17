@@ -4,8 +4,8 @@ import { Fragment, createElement, useCallback, useEffect, useRef, useState } fro
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Brain, Check, ChevronDown, ChevronRight, ExternalLink, FolderGit2, GitBranch, GitCommitVertical, GitPullRequest, Loader2, MessageSquare, Minus, Play, RefreshCw, Ruler, Square, X } from "lucide-react";
 import * as ui from "@kirocrew/app-sdk/ui";
-import { Badge, Btn, Card, CardTitle, Clickable, ErrorNotice, Input, StatCard } from "@kirocrew/app-sdk/ui";
-import { jsx, jsxs } from "react/jsx-runtime";
+import { Badge, Btn, Card, CardTitle, Clickable, ErrorNotice, Input, Modal, StatCard } from "@kirocrew/app-sdk/ui";
+import { Fragment as Fragment$1, jsx, jsxs } from "react/jsx-runtime";
 // src/api.ts
 var API = "/api/apps/auto-improvement";
 /** Before the root mounts (a module evaluated early): a plain same-origin fetch. */
@@ -233,7 +233,8 @@ var CATALOGS = {
 			"viewCommit": "কমিট দেখুন",
 			"viewPr": "পুল রিকোয়েস্ট"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "নতুন সেশন শুরু করা যায়নি" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "নতুন সেশন শুরু করা যায়নি" } },
+		components: { "confirmDialog": { "cancel": "বাতিল" } }
 	},
 	de: {
 		apps: { "autoImprovement": {
@@ -343,7 +344,8 @@ var CATALOGS = {
 			"viewCommit": "Commit ansehen",
 			"viewPr": "Pull Request"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "Neue Sitzung konnte nicht gestartet werden" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "Neue Sitzung konnte nicht gestartet werden" } },
+		components: { "confirmDialog": { "cancel": "Abbrechen" } }
 	},
 	en: {
 		apps: { "autoImprovement": {
@@ -453,7 +455,8 @@ var CATALOGS = {
 			"viewCommit": "View commit",
 			"viewPr": "Pull request"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "Could not start a new session" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "Could not start a new session" } },
+		components: { "confirmDialog": { "cancel": "Cancel" } }
 	},
 	es: {
 		apps: { "autoImprovement": {
@@ -563,7 +566,8 @@ var CATALOGS = {
 			"viewCommit": "Ver commit",
 			"viewPr": "Solicitud"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "No se pudo iniciar una sesión nueva" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "No se pudo iniciar una sesión nueva" } },
+		components: { "confirmDialog": { "cancel": "Cancelar" } }
 	},
 	fr: {
 		apps: { "autoImprovement": {
@@ -673,7 +677,8 @@ var CATALOGS = {
 			"viewCommit": "Voir le commit",
 			"viewPr": "Pull request"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "Impossible de démarrer une nouvelle session" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "Impossible de démarrer une nouvelle session" } },
+		components: { "confirmDialog": { "cancel": "Annuler" } }
 	},
 	hi: {
 		apps: { "autoImprovement": {
@@ -783,7 +788,8 @@ var CATALOGS = {
 			"viewCommit": "कमिट देखें",
 			"viewPr": "पुल रिक्वेस्ट"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "नया सेशन शुरू नहीं हो सका" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "नया सेशन शुरू नहीं हो सका" } },
+		components: { "confirmDialog": { "cancel": "रद्द करें" } }
 	},
 	it: {
 		apps: { "autoImprovement": {
@@ -893,7 +899,8 @@ var CATALOGS = {
 			"viewCommit": "Vedi commit",
 			"viewPr": "Pull request"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "Impossibile avviare una nuova sessione" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "Impossibile avviare una nuova sessione" } },
+		components: { "confirmDialog": { "cancel": "Annulla" } }
 	},
 	ja: {
 		apps: { "autoImprovement": {
@@ -1003,7 +1010,8 @@ var CATALOGS = {
 			"viewCommit": "コミットを表示",
 			"viewPr": "プルリクエスト"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "新しいセッションを開始できませんでした" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "新しいセッションを開始できませんでした" } },
+		components: { "confirmDialog": { "cancel": "キャンセル" } }
 	},
 	ko: {
 		apps: { "autoImprovement": {
@@ -1113,7 +1121,8 @@ var CATALOGS = {
 			"viewCommit": "커밋 보기",
 			"viewPr": "풀 리퀘스트"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "새 세션을 시작할 수 없습니다" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "새 세션을 시작할 수 없습니다" } },
+		components: { "confirmDialog": { "cancel": "취소" } }
 	},
 	pt: {
 		apps: { "autoImprovement": {
@@ -1223,7 +1232,8 @@ var CATALOGS = {
 			"viewCommit": "Ver commit",
 			"viewPr": "Pull request"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "Não foi possível iniciar uma nova sessão" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "Não foi possível iniciar uma nova sessão" } },
+		components: { "confirmDialog": { "cancel": "Cancelar" } }
 	},
 	ru: {
 		apps: { "autoImprovement": {
@@ -1333,7 +1343,8 @@ var CATALOGS = {
 			"viewCommit": "Открыть коммит",
 			"viewPr": "Пул-реквест"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "Не удалось начать новую сессию" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "Не удалось начать новую сессию" } },
+		components: { "confirmDialog": { "cancel": "Отмена" } }
 	},
 	"zh-CN": {
 		apps: { "autoImprovement": {
@@ -1443,7 +1454,8 @@ var CATALOGS = {
 			"viewCommit": "查看提交",
 			"viewPr": "拉取请求"
 		},
-		pages: { "chatPage": { "could_not_start_a_new_session": "无法启动新会话" } }
+		pages: { "chatPage": { "could_not_start_a_new_session": "无法启动新会话" } },
+		components: { "confirmDialog": { "cancel": "取消" } }
 	}
 };
 var own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
@@ -1522,6 +1534,63 @@ function fmtDateFields(value, fields) {
 	} catch {
 		return new Intl.DateTimeFormat("en", fields).format(date);
 	}
+}
+// src/host/ConfirmDialog.tsx
+/**
+* The page's async confirmation, restated from the dashboard's
+* `components/ConfirmDialog.tsx` over the SDK's `Modal` and `Btn`: `confirm(opts)`
+* resolves `true` only when the confirm button is pressed; Cancel, Escape, the X
+* button and a backdrop click resolve `false`. A second ask while one is open
+* answers the first "no", and an unmount answers "no". The dashboard's guide
+* marker on the confirm button is not an App Kit seam and is left off.
+*/
+function useConfirm() {
+	const [pending, setPending] = useState(null);
+	const pendingRef = useRef(null);
+	const lastOptsRef = useRef(null);
+	const confirm = useCallback((opts) => {
+		return new Promise((resolve) => {
+			pendingRef.current?.resolve(false);
+			const next = {
+				opts,
+				resolve
+			};
+			pendingRef.current = next;
+			lastOptsRef.current = opts;
+			setPending(next);
+		});
+	}, []);
+	const settle = useCallback((confirmed) => {
+		pendingRef.current?.resolve(confirmed);
+		pendingRef.current = null;
+		setPending(null);
+	}, []);
+	useEffect(() => () => {
+		pendingRef.current?.resolve(false);
+		pendingRef.current = null;
+	}, []);
+	const opts = pending?.opts ?? lastOptsRef.current;
+	return {
+		confirm,
+		confirmDialog: opts ? /* @__PURE__ */ jsx(Modal, {
+			open: !!pending,
+			onClose: () => settle(false),
+			title: opts.title,
+			maxWidth: 440,
+			footer: /* @__PURE__ */ jsxs(Fragment$1, { children: [/* @__PURE__ */ jsx(Btn, {
+				onClick: () => settle(false),
+				children: i18nT("components.confirmDialog.cancel")
+			}), /* @__PURE__ */ jsx(Btn, {
+				danger: true,
+				onClick: () => settle(true),
+				children: opts.confirmLabel
+			})] }),
+			children: /* @__PURE__ */ jsx("p", {
+				className: "text-sm text-text break-words m-0",
+				children: opts.body
+			})
+		}) : null
+	};
 }
 // src/FindingDetail.tsx
 var QUEUED_PREFIX = "QUEUED:";
@@ -2861,6 +2930,8 @@ function PrRow({ finding, repo }) {
 	});
 }
 function AutoImprovementPage() {
+	const { confirm, confirmDialog } = useConfirm();
+	const committing = useRef(false);
 	const { openSession, error: sessionError, errorFor, dismissError } = useAgentSession();
 	const [expanded, setExpanded] = useState(null);
 	const { data: config } = useQuery({
@@ -2886,10 +2957,12 @@ function AutoImprovementPage() {
 	const drafted = findings.filter((f) => DRAFTED_STATUSES.has(f.status));
 	const withPr = drafted.filter((f) => prUrlOf(f));
 	const commitFinding = useMutation({
-		mutationFn: async (fp) => {
+		mutationFn: async (target) => {
+			const latest = qc.getQueryData(["auto-improvement-config"]);
+			if (latest?.target_display !== target.repo || latest?.target_url !== target.url || latest?.clone !== target.clone || latest?.branch !== target.branch) throw new Error(i18nT("autoImprovement.commitFailed"));
 			let body;
 			try {
-				body = await sendJson("POST", `${API}/findings/${encodeURIComponent(fp)}/commit`);
+				body = await sendJson("POST", `${API}/findings/${encodeURIComponent(target.fp)}/commit`);
 			} catch (err) {
 				const refused = refusalBody(err);
 				throw new Error(refused.error || (err instanceof ApiError ? `HTTP ${err.status}` : String(err)));
@@ -2917,6 +2990,7 @@ function AutoImprovementPage() {
 	return /* @__PURE__ */ jsxs("div", {
 		className: "mx-auto flex w-full max-w-[1100px] flex-col gap-4 p-4",
 		children: [
+			confirmDialog,
 			/* @__PURE__ */ jsxs("header", {
 				className: "flex items-center gap-2",
 				children: [/* @__PURE__ */ jsx(Brain, {
@@ -3111,16 +3185,33 @@ function AutoImprovementPage() {
 											}), i18nT("autoImprovement.viewCommit")]
 										}) : null,
 										DRAFTED_STATUSES.has(f.status) ? /* @__PURE__ */ jsxs(Clickable, {
-											onClick: () => {
-												if (!window.confirm(i18nT("autoImprovement.commitConfirm", { branch }))) return;
-												commitFinding.mutate(f.fp);
+											onClick: async () => {
+												if (committing.current) return;
+												const target = {
+													fp: f.fp,
+													repo: config?.target_display,
+													url: config?.target_url,
+													clone: config?.clone,
+													branch: config?.branch
+												};
+												committing.current = true;
+												try {
+													if (await confirm({
+														title: i18nT("autoImprovement.commitFinding"),
+														body: i18nT("autoImprovement.commitConfirm", { branch }),
+														confirmLabel: i18nT("autoImprovement.commitFinding")
+													}) !== true) return;
+													await commitFinding.mutateAsync(target);
+												} catch {} finally {
+													committing.current = false;
+												}
 											},
 											disabled: commitFinding.isPending,
 											"aria-label": i18nT("autoImprovement.commitFinding"),
 											title: i18nT("autoImprovement.commitFinding"),
 											className: `inline-flex items-center rounded border border-border px-1.5 py-0.5 hover:bg-accent/20 ${commitFinding.isPending ? "cursor-not-allowed opacity-50" : ""}`,
 											children: [/* @__PURE__ */ jsx(GitCommitVertical, {
-												className: `lucide-inline ${commitFinding.isPending && commitFinding.variables === f.fp ? "animate-pulse" : ""}`,
+												className: `lucide-inline ${commitFinding.isPending && commitFinding.variables?.fp === f.fp ? "animate-pulse" : ""}`,
 												size: 13
 											}), /* @__PURE__ */ jsx("span", {
 												className: "ml-1 text-[12px]",
@@ -3153,9 +3244,9 @@ function AutoImprovementPage() {
 									]
 								})]
 							}),
-							commitFinding.isError && commitFinding.variables === f.fp ? /* @__PURE__ */ jsx("p", {
-								className: "text-[12px] text-warn",
-								children: commitFinding.error?.message || i18nT("autoImprovement.commitFailed")
+							commitFinding.isError && commitFinding.variables?.fp === f.fp ? /* @__PURE__ */ jsx(ErrorNotice, {
+								variant: "inline",
+								message: commitFinding.error?.message || i18nT("autoImprovement.commitFailed")
 							}) : null,
 							errorFor?.kind === "finding" && errorFor.id === f.fp ? /* @__PURE__ */ jsx(ErrorNotice, {
 								title: startFailureTitle(sessionError?.message),
