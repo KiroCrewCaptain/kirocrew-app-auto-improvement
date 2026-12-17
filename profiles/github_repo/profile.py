@@ -284,6 +284,17 @@ def _shell_quoted(path: str | os.PathLike[str]) -> str:
     return f'"{quoted}{closing}"'
 
 
+def _powershell_single_quoted(text: str) -> str:
+    """*text* as a PowerShell single-quoted string, each single-quote character doubled.
+
+    The same rule as Kiro Crew's ``kiro_cli_bundle.powershell_single_quoted``, kept here
+    for the same reason as :func:`_shell_quoted`. PowerShell reads the ASCII apostrophe
+    and U+2018 to U+201B alike as a single quote.
+    """
+    body = "".join(ch * 2 if ch in "'\u2018\u2019\u201a\u201b" else ch for ch in text)
+    return f"'{body}'"
+
+
 def _run(
     argv: list[str], *, cwd: Path, timeout: float, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -1158,9 +1169,18 @@ class PytestBugRunner:
     def agent_test_hint(self, worktree: Path) -> str:
         """The exact test command the gate itself uses, handed to the fix-authoring
         agent. Without it the agent burns ~20 minutes per candidate hunting for an
-        interpreter that has the dependencies — this one already does."""
-        root = _shell_quoted(_repo_root(Path(worktree) / "src"))
-        return f"cd {root} && {_shell_quoted(sys.executable)} -m pytest -q <test_path>"
+        interpreter that has the dependencies — this one already does.
+
+        On Windows the agent's shell is PowerShell: 5.1 has no ``&&``, so ``if ($?)``
+        gates the run on the folder change, and a quoted command word runs only
+        behind the call operator ``&``."""
+        root = _repo_root(Path(worktree) / "src")
+        if IS_WINDOWS:
+            return (
+                f"Set-Location -LiteralPath {_powershell_single_quoted(str(root))}; "
+                f"if ($?) {{ & {_powershell_single_quoted(sys.executable)} -m pytest -q <test_path> }}"
+            )
+        return f"cd {_shell_quoted(root)} && {_shell_quoted(sys.executable)} -m pytest -q <test_path>"
 
 
 # ── ③ the edit allowlist: source in, tests-of-record out ────────────────────
