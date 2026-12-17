@@ -74,7 +74,11 @@ export interface SessionRecord {
 }
 
 export function truncate(s: string, max: number = TITLE_MAX): string {
-  return s.length > max ? s.slice(0, max).trimEnd() + '…' : s
+  if (s.length <= max) return s
+  let head = s.slice(0, max)
+  // A cut through an emoji would leave half of its surrogate pair.
+  if (/[\ud800-\udbff]$/.test(head)) head = head.slice(0, -1)
+  return head.trimEnd() + '…'
 }
 
 /** Strip a component down to something safe to put in a filename.
