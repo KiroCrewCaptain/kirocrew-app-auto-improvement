@@ -114,5 +114,10 @@
     "chatPage": {
       "could_not_start_a_new_session": "新しいセッションを開始できませんでした"
     }
+  },
+  "components": {
+    "confirmDialog": {
+      "cancel": "キャンセル"
+    }
   }
 }
