@@ -22,7 +22,7 @@ A run takes one of two tracks. The default is the **bug track**
 (`config.json` `track` absent or `"bug"`): it skips Phase 1, because its
 RED→GREEN regression gate (D′ below) is the verdict and there is no noise band to
 calibrate. The **perf track** runs only when `config.json` sets `track` to
-`"perf"` by hand; `track` is not writable through `PUT /config` or the UI.
+`"perf"` by hand; `track` is not writable through `PUT /settings` or the UI.
 
 **Phase 1 (perf track) — build and prove the ruler.** Calibrate a noise band from
 baseline repetitions (default 5, set by `calibrationReps` and clamped to 2–10;

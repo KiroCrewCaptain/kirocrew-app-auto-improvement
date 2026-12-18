@@ -247,8 +247,10 @@ at least one check actually run**, no unresolved comments.
 | `candidateAdmissionCommand` | unset | Ask your own evidence checker before any candidate is kept (below). |
 
 The UI sets the repository, branch and a few run controls; most keys in this table are
-set through `PUT /api/apps/auto-improvement/config`. Some keys are deliberately **not**
-settable through the config API — `clone` and
+set through `PUT /api/apps/auto-improvement/settings`, which merges the keys you send
+into the stored settings. Not `/config`: Kiro Crew answers that path itself and replaces
+the whole file with the request body. Some keys are deliberately **not**
+settable through the settings API — `clone` and
 `target_url` decide which repository the agent is turned loose on, so they move only
 through Connect. Rejected keys are echoed back rather than silently dropped.
 
