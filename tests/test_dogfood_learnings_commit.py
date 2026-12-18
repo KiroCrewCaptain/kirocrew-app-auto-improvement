@@ -20,6 +20,7 @@ from auto_improvement.backend import store
 from auto_improvement.tests.dogfood_learnings_helpers import (  # noqa: F401
     _cwd_is_the_scratch_dir,
 )
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 
 class TestAQueuedChangeIsNotRecordedAsFiled:
@@ -290,6 +291,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             encoding="utf-8",
             errors="replace",
             env=env,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         assert result.returncode == 0, (
             f"git {' '.join(args)} failed with rc={result.returncode}\n"
@@ -300,7 +302,10 @@ class TestOneClickCommitWorksInAPushDisabledClone:
         """A bare 'remote', a seeded branch, and a clone with BOTH urls neutralized."""
         upstream = tmp_path / "upstream.git"
         subprocess.run(
-            ["git", "init", "-q", "--bare", str(upstream)], cwd=upstream.parent, check=True
+            ["git", "init", "-q", "--bare", str(upstream)],
+            cwd=upstream.parent,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
 
         seed = tmp_path / "seed"
@@ -309,6 +314,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             cwd=seed.parent,
             check=True,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         # The literal patches below target an LF blob, even when autocrlf is disabled.
         (seed / "app.py").write_text("def f():\n    return 1\n", encoding="utf-8", newline="\n")
@@ -324,6 +330,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             cwd=clone.parent,
             check=True,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         # Exactly what production leaves behind.
         clone_setup._disable_push(clone)
@@ -340,6 +347,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             ["git", "-C", str(clone), "fetch", "--quiet", "origin", branch],
             cwd=clone,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         assert probe.returncode != 0, "origin is still reachable — _disable_push regressed"
 
@@ -368,6 +376,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         assert "return 2" in show.stdout, f"the commit never reached the remote: {show.stdout!r}"
 
@@ -441,6 +450,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout
         assert "FINDING_A" in published, "the queued fix never reached the pushed branch"
         assert "FINDING_B" not in published, "a later cycle's change was published instead"
@@ -453,6 +463,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
+                timeout=FALLBACK_TIMEOUT_SECS,
             ).stdout
         ), "the later cycle's commit rode along into the draft"
 
@@ -488,6 +499,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
 
         body = tmp_path / "fp.pr.md"
@@ -499,6 +511,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert moved != base_sha, "the commit did not move HEAD — nothing to roll back"
 
@@ -511,6 +524,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert back == base_sha, "the branch was not restored to its fetched base"
         assert "return 1" in (clone / "app.py").read_text(encoding="utf-8")
@@ -522,6 +536,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
+                timeout=FALLBACK_TIMEOUT_SECS,
             ).stdout.strip()
             == ""
         )
@@ -555,6 +570,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             cwd=seed.parent,
             check=True,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         (seed / "a.py").write_text("A = 0\n", encoding="utf-8")
         (seed / "b.py").write_text("B = 0\n", encoding="utf-8")
@@ -653,6 +669,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.split()
         for sha in log:
             body = subprocess.run(
@@ -661,6 +678,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
+                timeout=FALLBACK_TIMEOUT_SECS,
             ).stdout
             assert not (
                 "FINDING_A" in body and "FINDING_B" in body
@@ -727,6 +745,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
 
         # Make the PUSH fail while everything before it succeeds.
@@ -748,6 +767,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert head == before, "the unpushed commit was left on the branch"
         assert "return 1" in (clone / "app.py").read_text(encoding="utf-8")
@@ -787,6 +807,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             cwd=other.parent,
             check=True,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         (other / "NEW.md").write_text("landed upstream\n", encoding="utf-8")
         self._git("add", "-A", cwd=other)
@@ -815,6 +836,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         assert "NEW.md" in listing.stdout, "committed on a stale base — upstream work was lost"
         show = subprocess.run(
@@ -823,6 +845,7 @@ class TestOneClickCommitWorksInAPushDisabledClone:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         assert "return 3" in show.stdout
 

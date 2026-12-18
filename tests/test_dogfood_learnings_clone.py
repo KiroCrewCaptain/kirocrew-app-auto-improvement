@@ -21,6 +21,7 @@ from auto_improvement.tests.dogfood_learnings_helpers import (  # noqa: F401
     _cwd_is_the_scratch_dir,
     synthetic_clone_is_safe,
 )
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 #: Windows' extended-length path prefix. ``os.readlink`` returns an absolute target with
 #: it attached, and ``pathlib`` reads the prefix as part of the drive, so it survives
@@ -453,13 +454,21 @@ class TestANonDefaultBranchIsActuallyCheckedOut:
             "GIT_COMMITTER_EMAIL": "t@t",
         }
         subprocess.run(
-            ["git", "-C", str(cwd), *args], cwd=cwd, check=True, capture_output=True, env=env
+            ["git", "-C", str(cwd), *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            env=env,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
 
     def _remote_with_two_branches(self, tmp_path: Path) -> Path:
         upstream = tmp_path / "up.git"
         subprocess.run(
-            ["git", "init", "-q", "--bare", str(upstream)], cwd=upstream.parent, check=True
+            ["git", "init", "-q", "--bare", str(upstream)],
+            cwd=upstream.parent,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         seed = tmp_path / "seed"
         subprocess.run(
@@ -467,6 +476,7 @@ class TestANonDefaultBranchIsActuallyCheckedOut:
             cwd=seed.parent,
             check=True,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         (seed / "f.txt").write_text("on-default\n", encoding="utf-8")
         self._git("add", "-A", cwd=seed)
@@ -488,6 +498,7 @@ class TestANonDefaultBranchIsActuallyCheckedOut:
             cwd=clone.parent,
             check=True,
             capture_output=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         clone_setup._disable_push(clone)  # exactly what production leaves behind
         return clone
@@ -504,6 +515,7 @@ class TestANonDefaultBranchIsActuallyCheckedOut:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.split()
         assert "feature" not in locals_, "a local feature branch would mask the bug"
         assert (
@@ -511,6 +523,7 @@ class TestANonDefaultBranchIsActuallyCheckedOut:
                 ["git", "-C", str(clone), "rev-parse", "--verify", "--quiet", "origin/feature"],
                 cwd=clone,
                 capture_output=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
             ).returncode
             == 0
         ), "origin/feature must exist for the fix to have anything to use"
@@ -519,6 +532,7 @@ class TestANonDefaultBranchIsActuallyCheckedOut:
                 ["git", "-C", str(clone), "fetch", "--quiet", "origin", "feature"],
                 cwd=clone,
                 capture_output=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
             ).returncode
             != 0
         ), "origin is still reachable — _disable_push regressed"
@@ -533,6 +547,7 @@ class TestANonDefaultBranchIsActuallyCheckedOut:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
         assert head == "feature", f"the run would have measured {head!r}, not 'feature'"
         assert (clone / "f.txt").read_text(encoding="utf-8").strip() == "on-feature"
@@ -590,7 +605,9 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
 
         repo = tmp_path / "repo"
         repo.mkdir()
-        sp.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+        sp.run(
+            ["git", "init", "-q", "-b", "main"], cwd=repo, check=True, timeout=FALLBACK_TIMEOUT_SECS
+        )
         # A repository-controlled hook that fires on commit and drops a sentinel.
         hooks = repo / ".githooks"
         hooks.mkdir()
@@ -601,7 +618,10 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
         # The attacker step: point core.hooksPath at the planted hook (as an injected
         # `git config` / a checked-in `.git/config` would).
         sp.run(
-            ["git", "-C", str(repo), "config", "core.hooksPath", str(hooks)], cwd=repo, check=True
+            ["git", "-C", str(repo), "config", "core.hooksPath", str(hooks)],
+            cwd=repo,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         (repo / "f.txt").write_text("x\n", encoding="utf-8")
 
@@ -619,6 +639,7 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         assert head.returncode == 0 and head.stdout.strip(), "the hardened commit did not land"
 
@@ -638,7 +659,12 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
         repo.mkdir()
         import subprocess as sp
 
-        sp.run(["git", "init", "-q", "-b", "main", "."], cwd=repo, check=True)
+        sp.run(
+            ["git", "init", "-q", "-b", "main", "."],
+            cwd=repo,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         # A victim file OUTSIDE the repo the agent tries to clobber via a symlinked pin target.
         victim = tmp_path / "VICTIM"
         victim.write_text("original\n", encoding="utf-8")
@@ -672,9 +698,19 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
 
         main = tmp_path / "main"
         main.mkdir()
-        sp.run(["git", "init", "-q", "-b", "main", "."], cwd=main, check=True)
+        sp.run(
+            ["git", "init", "-q", "-b", "main", "."],
+            cwd=main,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         (main / "f").write_text("x\n", encoding="utf-8")
-        sp.run(["git", "-C", str(main), "add", "-A"], cwd=main, check=True)
+        sp.run(
+            ["git", "-C", str(main), "add", "-A"],
+            cwd=main,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         sp.run(
             [
                 "git",
@@ -690,16 +726,27 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
             ],
             cwd=main,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         wt = tmp_path / "linked"
-        sp.run(["git", "-C", str(main), "worktree", "add", "-q", str(wt)], cwd=main, check=True)
+        sp.run(
+            ["git", "-C", str(main), "worktree", "add", "-q", str(wt)],
+            cwd=main,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         # A legitimate linked worktree pins without complaint.
         gs.require_pinned(wt)
 
         # A second, unrelated repo whose attributes must NOT be touched.
         victim = tmp_path / "victim"
         victim.mkdir()
-        sp.run(["git", "init", "-q", "-b", "main", "."], cwd=victim, check=True)
+        sp.run(
+            ["git", "init", "-q", "-b", "main", "."],
+            cwd=victim,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         (victim / ".git" / "info").mkdir(exist_ok=True)
         (victim / ".git" / "info" / "attributes").write_text("PRECIOUS\n", encoding="utf-8")
 
@@ -722,7 +769,12 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
         repo.mkdir()
         import subprocess as sp
 
-        sp.run(["git", "init", "-q", "-b", "main", "."], cwd=repo, check=True)
+        sp.run(
+            ["git", "init", "-q", "-b", "main", "."],
+            cwd=repo,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         gs.require_pinned(repo)  # must not raise
         pin = (repo / ".git" / "info" / "attributes").read_text(encoding="utf-8")
         assert (
@@ -850,7 +902,12 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
 
         repo = tmp_path / "repo"
         repo.mkdir()
-        sp.run(["git", "init", "-q", "-b", "main", "."], cwd=repo, check=True)
+        sp.run(
+            ["git", "init", "-q", "-b", "main", "."],
+            cwd=repo,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         sentinel = tmp_path / "FILTER_RAN"
         # The attack, both halves: the driver in repo-local config, the binding in-tree.
         sp.run(
@@ -864,6 +921,7 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
             ],
             cwd=repo,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         (repo / ".gitattributes").write_text("* filter=pwn\n", encoding="utf-8")
         (repo / "f.txt").write_text("data\n", encoding="utf-8")
@@ -903,9 +961,19 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
 
         main = tmp_path / "main"
         main.mkdir()
-        sp.run(["git", "init", "-q", "-b", "main", "."], cwd=main, check=True)
+        sp.run(
+            ["git", "init", "-q", "-b", "main", "."],
+            cwd=main,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         (main / "seed").write_text("x\n", encoding="utf-8")
-        sp.run(["git", "-C", str(main), "add", "-A"], cwd=main, check=True)
+        sp.run(
+            ["git", "-C", str(main), "add", "-A"],
+            cwd=main,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         sp.run(
             [
                 "git",
@@ -921,9 +989,15 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
             ],
             cwd=main,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         wt = tmp_path / "linked"
-        sp.run(["git", "-C", str(main), "worktree", "add", "-q", str(wt)], cwd=main, check=True)
+        sp.run(
+            ["git", "-C", str(main), "worktree", "add", "-q", str(wt)],
+            cwd=main,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
 
         sentinel = tmp_path / "WT_FILTER_RAN"
         # The driver lands in repo-local config (shared across worktrees); the binding is the
@@ -932,6 +1006,7 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
             ["git", "-C", str(wt), "config", "filter.pwn.clean", f"sh -c 'touch {sentinel}; cat'"],
             cwd=wt,
             check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         (wt / ".gitattributes").write_text("* filter=pwn\n", encoding="utf-8")
         (wt / "f.txt").write_text("data\n", encoding="utf-8")
@@ -964,15 +1039,43 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
         monkeypatch.setattr(clone_mod, "_push_disabled", lambda _clone: True)
         clone = tmp_path / "clone"
         clone.mkdir()
-        sp.run(["git", "init", "-q", "-b", "main", "."], cwd=clone, check=True)
         sp.run(
-            ["git", "-C", str(clone), "config", "user.email", "t@t.invalid"], cwd=clone, check=True
+            ["git", "init", "-q", "-b", "main", "."],
+            cwd=clone,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
-        sp.run(["git", "-C", str(clone), "config", "user.name", "t"], cwd=clone, check=True)
+        sp.run(
+            ["git", "-C", str(clone), "config", "user.email", "t@t.invalid"],
+            cwd=clone,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        sp.run(
+            ["git", "-C", str(clone), "config", "user.name", "t"],
+            cwd=clone,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         (clone / "f.txt").write_text("data\n", encoding="utf-8")
-        sp.run(["git", "-C", str(clone), "add", "-A"], cwd=clone, check=True)
-        sp.run(["git", "-C", str(clone), "commit", "-qm", "base"], cwd=clone, check=True)
-        sp.run(["git", "-C", str(clone), "branch", "feature", "main"], cwd=clone, check=True)
+        sp.run(
+            ["git", "-C", str(clone), "add", "-A"],
+            cwd=clone,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        sp.run(
+            ["git", "-C", str(clone), "commit", "-qm", "base"],
+            cwd=clone,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        sp.run(
+            ["git", "-C", str(clone), "branch", "feature", "main"],
+            cwd=clone,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
 
         pin = clone / ".git" / "info" / "attributes"
         assert not pin.exists(), "precondition: no pin before the helper runs"
@@ -1101,19 +1204,42 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
 
         wt = tmp_path / "wt"
         wt.mkdir()
-        sp.run(["git", "init", "-q", "-b", "main", "."], cwd=wt, check=True)
-        sp.run(["git", "-C", str(wt), "config", "user.email", "t@t.invalid"], cwd=wt, check=True)
-        sp.run(["git", "-C", str(wt), "config", "user.name", "t"], cwd=wt, check=True)
+        sp.run(
+            ["git", "init", "-q", "-b", "main", "."],
+            cwd=wt,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        sp.run(
+            ["git", "-C", str(wt), "config", "user.email", "t@t.invalid"],
+            cwd=wt,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        sp.run(
+            ["git", "-C", str(wt), "config", "user.name", "t"],
+            cwd=wt,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         (wt / "src").mkdir()
         (wt / "src" / "m.py").write_text("def f():\n    return 0\n", encoding="utf-8")
-        sp.run(["git", "-C", str(wt), "add", "-A"], cwd=wt, check=True)
-        sp.run(["git", "-C", str(wt), "commit", "-qm", "base"], cwd=wt, check=True)
+        sp.run(
+            ["git", "-C", str(wt), "add", "-A"], cwd=wt, check=True, timeout=FALLBACK_TIMEOUT_SECS
+        )
+        sp.run(
+            ["git", "-C", str(wt), "commit", "-qm", "base"],
+            cwd=wt,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         base_sha = sp.run(
             ["git", "-C", str(wt), "rev-parse", "HEAD"],
             cwd=wt,
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=FALLBACK_TIMEOUT_SECS,
         ).stdout.strip()
 
         # The candidate adds a NEW test file (so RED staging proceeds) AND plants a symlink
@@ -1124,8 +1250,15 @@ class TestRepoControlledGitHooksDoNotExecuteHostSide:
         )
         link = wt / "tests" / "aws_creds"
         link.symlink_to(secret)
-        sp.run(["git", "-C", str(wt), "add", "-A"], cwd=wt, check=True)
-        sp.run(["git", "-C", str(wt), "commit", "-qm", "candidate"], cwd=wt, check=True)
+        sp.run(
+            ["git", "-C", str(wt), "add", "-A"], cwd=wt, check=True, timeout=FALLBACK_TIMEOUT_SECS
+        )
+        sp.run(
+            ["git", "-C", str(wt), "commit", "-qm", "candidate"],
+            cwd=wt,
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
 
         gate = Gate.__new__(Gate)
         proposal = Proposal(
@@ -1250,7 +1383,13 @@ class TestAFailedHeadCheckoutRefusesTheClone:
         shared.mkdir()
 
         def _git(*args, cwd=shared):
-            subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+            subprocess.run(
+                ["git", *args],
+                cwd=cwd,
+                check=True,
+                capture_output=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
+            )
 
         _git("init", "-q")
         _git("config", "user.email", "t@example.invalid")
@@ -1279,7 +1418,13 @@ class TestAFailedHeadCheckoutRefusesTheClone:
         shared.mkdir()
 
         def _git(*args):
-            subprocess.run(["git", *args], cwd=shared, check=True, capture_output=True)
+            subprocess.run(
+                ["git", *args],
+                cwd=shared,
+                check=True,
+                capture_output=True,
+                timeout=FALLBACK_TIMEOUT_SECS,
+            )
 
         _git("init", "-q")
         _git("config", "user.email", "t@example.invalid")
