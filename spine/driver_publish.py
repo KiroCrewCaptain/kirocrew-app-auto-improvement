@@ -20,9 +20,11 @@ from __future__ import annotations
 
 from ..backend import _host
 
+import os
 import re
 import secrets
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 
@@ -45,6 +47,54 @@ redact_log_line = _host.need_sdk("redact_log_line")
 
 if TYPE_CHECKING:
     from .driver import Driver
+
+#: The direct push, its retry fetch and its retry push are network operations, bounded like
+#: the sibling pushes (``profiles/pr_recipe_base.py``, ``backend/commit.py``) so a hung remote
+#: or a credential helper waiting for a person cannot hold a run and its Stop.
+_PUSH_TIMEOUT_S = 120.0
+
+
+def _no_prompt_env() -> dict[str, str]:
+    """The process environment with git's and Git Credential Manager's prompts off.
+
+    A run is unattended, so a helper that needs a person fails at once rather than waiting
+    for an answer nobody gives.
+    """
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+
+
+def _push_object(clone: Path, fetch_url: str, rev: str, dest: str) -> subprocess.CompletedProcess:
+    """Push the object *rev* to ``refs/heads/<dest>``, bounded and with prompts off.
+
+    A timeout comes back as a failed push, which the caller records like any other.
+    shortcut: the timeout kills git only, so a helper git started can outlive it, and on
+    Windows ``subprocess.run`` still waits for pipes that helper holds. The prompt-off
+    environment is what keeps a real helper from waiting; reap the process tree if a
+    helper that ignores it turns up.
+    """
+    argv = [
+        "git",
+        "-C",
+        str(clone),
+        *_GIT_SAFE_CONFIG,
+        *hook_off_args(clone),
+        "push",
+        fetch_url,
+        f"{rev}:refs/heads/{dest}",
+    ]
+    try:
+        return subprocess.run(
+            argv,
+            capture_output=True,
+            timeout=_PUSH_TIMEOUT_S,
+            env=_no_prompt_env(),
+            **UTF8_TEXT,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            argv, 1, stdout="", stderr=f"git push timed out after {_PUSH_TIMEOUT_S:.0f} s"
+        )
+
 
 #: The most of the fix's diff the pre-push review's task carries. The Scout reads every
 #: changed file itself, so a longer diff is cut here and the task says so.
@@ -315,20 +365,7 @@ def _push_with_rebase(
     # `HEAD` after the push: HEAD can move between the push and the read, which would put
     # an unrelated sha in the ledger for a commit that did land.
     self._pushed_object = src
-    push = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(self.clone),
-            *_GIT_SAFE_CONFIG,
-            *hook_off_args(self.clone),
-            "push",
-            fetch_url,
-            f"{src}:refs/heads/{dest}",
-        ],
-        capture_output=True,
-        **UTF8_TEXT,
-    )
+    push = _push_object(self.clone, fetch_url, src, dest)
     for _ in range(self._PUSH_ATTEMPTS - 1):
         if push.returncode == 0:
             return push
@@ -369,13 +406,25 @@ def _push_with_rebase(
         # the push -- the foreign file landed. With the id taken from `--porcelain` stdout the
         # same attack replays onto the real tip and the foreign file is gone from the
         # published range.
-        fetched = _git(["fetch", "--porcelain", fetch_url, dest], self.clone)
+        try:
+            fetched = _git(
+                ["fetch", "--porcelain", fetch_url, dest],
+                self.clone,
+                timeout=_PUSH_TIMEOUT_S,
+                env=_no_prompt_env(),
+            )
+        except subprocess.TimeoutExpired:
+            self.log.warning(
+                "direct-push: the retry fetch timed out after %.0f s -- not rebasing",
+                _PUSH_TIMEOUT_S,
+            )
+            fetched = None
         # The fetch can be killed mid-pack (its timeout, or the gateway going away
         # under it), and a killed fetch leaves its in-progress ``tmp_pack_*`` in this
         # run's clone forever. Reap what it left; the mtime threshold in the reaper
         # protects a still-live pack.
         reap_stale_tmp_packs(self.clone)
-        if fetched.returncode != 0:
+        if fetched is None or fetched.returncode != 0:
             return push
         base = _fetched_tip_oid(fetched.stdout)
         if not base:
@@ -563,20 +612,7 @@ def _push_with_rebase(
             return push
         require_pinned(self.clone)
         self._pushed_object = rebased_id
-        push = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(self.clone),
-                *_GIT_SAFE_CONFIG,
-                *hook_off_args(self.clone),
-                "push",
-                fetch_url,
-                f"{rebased_id}:refs/heads/{dest}",
-            ],
-            capture_output=True,
-            **UTF8_TEXT,
-        )
+        push = _push_object(self.clone, fetch_url, rebased_id, dest)
     return push
 
 
