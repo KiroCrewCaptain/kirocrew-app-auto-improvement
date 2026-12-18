@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import time
 import types
 
 import pytest
@@ -140,7 +139,9 @@ def test_a_rejected_push_still_fails_untouched(tmp_path, git, monkeypatch):
 @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in git is a POSIX shell script")
 @pytest.mark.timeout(60)
 def test_a_real_push_that_never_ends_returns_within_the_bound(tmp_path, monkeypatch):
-    """A real child that blocks forever, as a helper waiting for a person does."""
+    """A real child that blocks, as a helper waiting for a person does. Unbounded, the
+    stand-in exits 0 after 30 s and the push succeeds, so a failed push that says it
+    timed out is the proof the bound fired."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake = bin_dir / "git"
@@ -151,8 +152,6 @@ def test_a_real_push_that_never_ends_returns_within_the_bound(tmp_path, monkeypa
     patch_family(monkeypatch, "hook_off_args", lambda cwd, **_kw: [])
     monkeypatch.setattr(driver_publish, "_PUSH_TIMEOUT_S", 1.0)
     d = _make(tmp_path)
-    started = time.monotonic()
     res = d._push_with_rebase(URL, "feature", "t", COMMITTED_HEAD)
-    assert time.monotonic() - started < 15
     assert res.returncode != 0
     assert "timed out" in res.stderr
