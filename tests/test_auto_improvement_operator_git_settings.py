@@ -19,6 +19,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from auto_improvement.tests.dogfood_learnings_helpers import answering_through_files
 from git_maintenance_helpers import git_maintenance_off_entries
 from driver_family import patch_family
 
@@ -255,7 +257,7 @@ def test_the_direct_push_retry_replays_byte_for_byte_under_the_apply_backend(
             replay["blob"] = (real_git(["rev-parse", "HEAD:test_ws.py"], cwd).stdout or "").strip()
         return done
 
-    monkeypatch.setattr(D.subprocess, "run", _run)
+    monkeypatch.setattr(D.subprocess, "run", answering_through_files(_run))
     patch_family(monkeypatch, "_git", _git)
     d = object.__new__(D.Driver)
     d.clone = repo  # type: ignore[attr-defined]
@@ -332,7 +334,7 @@ def test_the_direct_push_retry_refuses_a_clone_with_uncommitted_changes_under_au
         measured.append(real_git(["status", "--porcelain"], Path(worktree)).stdout)
         return SimpleNamespace(passed=True, detail="")
 
-    monkeypatch.setattr(D.subprocess, "run", _run)
+    monkeypatch.setattr(D.subprocess, "run", answering_through_files(_run))
     patch_family(monkeypatch, "_git", _git)
     d = object.__new__(D.Driver)
     d.clone = repo  # type: ignore[attr-defined]
