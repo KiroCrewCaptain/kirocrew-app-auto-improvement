@@ -63,7 +63,6 @@ _UTF8_SITES = (
     "spine.agent_discovery",
     "spine.agent_runner_authoring",
     "spine.driver",
-    "spine.driver_publish",
     "spine.gate",
     "spine.proposer",
     "spine.scope",
