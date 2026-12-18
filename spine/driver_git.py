@@ -16,7 +16,6 @@ on every module of the driver's family that binds it (``tests/driver_family.py``
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Mapping
 from pathlib import Path
 
 from .git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
@@ -39,7 +38,7 @@ def _git(
     *,
     config: tuple[str, ...] = (),
     timeout: float | None = None,
-    env: Mapping[str, str] | None = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess:
     require_pinned(cwd)
     # ``config`` carries EXTRA ``-c`` pairs for the callers that need them, spliced into the
