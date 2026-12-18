@@ -28,6 +28,7 @@ from ..backend import _host
 
 import json
 import logging
+import math
 import time
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
@@ -241,18 +242,23 @@ class Archive:
         if self.jsonl.exists():
             for line in self.jsonl.read_text(encoding="utf-8").splitlines():
                 try:
-                    rows.append(json.loads(line))
+                    row = json.loads(line)
                 except Exception:  # noqa: BLE001
                     continue
+                if isinstance(row, dict):
+                    rows.append(row)
 
         def _delta(r) -> float | None:
             v = r.get("primary_delta")
             if v is None or v == "":  # no measurement / bug-track row (driver writes "")
                 return None
-            try:
-                return float(v)
-            except (TypeError, ValueError):
+            if isinstance(v, bool):
                 return None
+            try:
+                f = float(v)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            return f if math.isfinite(f) else None
 
         scored = [
             (r, d) for r in rows if r.get("status") != "kept" and (d := _delta(r)) is not None
