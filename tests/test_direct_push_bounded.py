@@ -8,20 +8,23 @@ sibling pushes, and a timeout comes back as a failed push rather than an excepti
 
 from __future__ import annotations
 
+import contextlib
 import os
+import signal
 import subprocess
 import sys
 import types
+from pathlib import Path
 
 import pytest
+from kiro_crew.testing.wait import wait_until
 
-from auto_improvement.tests.dogfood_learnings_helpers import answering_through_files
 from ai_spine_driver_coverage_helpers import _isolate_env  # noqa: F401
 from ai_spine_driver_coverage_helpers import git_fixture  # noqa: F401
 from ai_spine_driver_coverage_helpers import COMMITTED_HEAD, _make
 from driver_family import patch_family
 
-from auto_improvement.spine import driver_publish
+from auto_improvement.spine import driver_git, driver_publish
 
 URL = "https://example.invalid/r.git"
 
@@ -30,8 +33,10 @@ def _no_prompt(env) -> bool:
     return (
         env is not None
         and env.get("GIT_TERMINAL_PROMPT") == "0"
-        and env.get("GIT_ASKPASS") == os.environ.get("GIT_ASKPASS")
-        and env.get("SSH_ASKPASS_REQUIRE") == "never"
+        and all(
+            env.get(name) == os.environ.get(name)
+            for name in ("GIT_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE")
+        )
         and env.get("GCM_INTERACTIVE") == "never"
     )
 
@@ -50,7 +55,7 @@ class _Recorder:
             monkeypatch,
             "subprocess",
             types.SimpleNamespace(
-                run=answering_through_files(self.run),
+                run=self.run,
                 TimeoutExpired=subprocess.TimeoutExpired,
                 CompletedProcess=subprocess.CompletedProcess,
             ),
@@ -92,6 +97,7 @@ def test_every_network_call_is_bounded_and_prompts_off(tmp_path, git, monkeypatc
     assert len(pushes) == 2, "the retry push never ran"
     for kw in pushes:
         assert kw.get("timeout") == driver_publish._PUSH_TIMEOUT_S
+        assert kw.get("start_new_session") is True
         assert _no_prompt(kw.get("env"))
     fetches = [kw for joined, kw in rec.gits if joined.startswith("fetch --porcelain")]
     assert len(fetches) == 1
@@ -160,3 +166,39 @@ def test_a_real_push_that_never_ends_returns_within_the_bound(tmp_path, monkeypa
     res = d._push_with_rebase(URL, "feature", "t", COMMITTED_HEAD)
     assert res.returncode != 0
     assert "timed out" in res.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in git is a POSIX shell script")
+@pytest.mark.timeout(60)
+def test_a_timed_out_push_leaves_no_process_of_its_tree(tmp_path, monkeypatch):
+    """What git started (a transport, a credential helper) is ended with it."""
+    pid_file = tmp_path / "helper.pid"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "git"
+    fake.write_text(f'#!/bin/sh\nsleep 300 &\necho $! > "{pid_file}"\nwait\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    with pytest.raises(subprocess.TimeoutExpired):
+        driver_git._run_bounded(["git", "push"], timeout=1.0, env=None)  # flake-ok: real child
+    helper = int(pid_file.read_text())
+    try:
+        # The stand-in's child sleeps far past the wait below, so only the tree kill
+        # ends it in time.
+        wait_until(lambda: not _alive(helper))
+    finally:
+        with contextlib.suppress(OSError):
+            os.kill(helper, signal.SIGKILL)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A killed orphan stays a zombie until init reaps it, and a container's init may never
+    # do so. On Linux the state field tells a zombie apart; macOS's launchd reaps at once.
+    stat = Path(f"/proc/{pid}/stat")
+    if stat.exists():
+        return stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    return True

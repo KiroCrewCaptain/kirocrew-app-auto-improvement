@@ -19,8 +19,6 @@ from pathlib import Path
 
 import pytest
 
-from auto_improvement.tests.dogfood_learnings_helpers import answering_through_files
-
 from driver_family import patch_family
 from auto_improvement.spine import driver as drv
 from auto_improvement.spine.contracts import (
@@ -426,9 +424,7 @@ def _isolate_env(tmp_path, _floor_monkeypatch):
 def git_fixture(monkeypatch):
     g = _Git()
     patch_family(monkeypatch, "_git", g.git)
-    patch_family(
-        monkeypatch, "subprocess", types.SimpleNamespace(run=answering_through_files(g.run))
-    )
+    patch_family(monkeypatch, "subprocess", types.SimpleNamespace(run=g.run))
     patch_family(monkeypatch, "require_pinned", lambda cwd: None)
     # `_direct_push`'s HEAD-identity gate resolves the clone's HEAD with `rev-list -1`
     # and refuses when it differs from the full object id it was handed. Scripted here
