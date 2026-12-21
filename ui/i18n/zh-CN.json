@@ -114,5 +114,10 @@
     "chatPage": {
       "could_not_start_a_new_session": "无法启动新会话"
     }
+  },
+  "components": {
+    "confirmDialog": {
+      "cancel": "取消"
+    }
   }
 }

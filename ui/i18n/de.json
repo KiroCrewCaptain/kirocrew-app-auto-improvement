@@ -114,5 +114,10 @@
     "chatPage": {
       "could_not_start_a_new_session": "Neue Sitzung konnte nicht gestartet werden"
     }
+  },
+  "components": {
+    "confirmDialog": {
+      "cancel": "Abbrechen"
+    }
   }
 }

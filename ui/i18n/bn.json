@@ -114,5 +114,10 @@
     "chatPage": {
       "could_not_start_a_new_session": "নতুন সেশন শুরু করা যায়নি"
     }
+  },
+  "components": {
+    "confirmDialog": {
+      "cancel": "বাতিল"
+    }
   }
 }
