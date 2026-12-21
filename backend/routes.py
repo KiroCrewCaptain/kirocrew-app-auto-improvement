@@ -41,6 +41,8 @@ from . import (
 )
 from .redaction import redact
 
+redact_log_line = _host.need_sdk("redact_log_line")
+
 logger = logging.getLogger(__name__)
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -1349,6 +1351,11 @@ async def _handle_purge_dead(request: web.Request) -> web.StreamResponse:
     return web.json_response(result)
 
 
+def _log_refusal(action: str, exc: BaseException) -> None:
+    """Log why the supervisor refused *action*."""
+    logger.warning("%s: %s refused: %s", store.APP_NAME, action, redact_log_line(str(exc))[:500])
+
+
 async def _handle_calibrate(request: web.Request) -> web.StreamResponse:
     """Run Phase 1 — prove the ruler — on its own, and record the result in ruler.json.
 
@@ -1375,6 +1382,7 @@ async def _handle_calibrate(request: web.Request) -> web.StreamResponse:
     try:
         return web.json_response(await asyncio.to_thread(_start))
     except RuntimeError as exc:
+        _log_refusal("calibration", exc)
         return web.json_response({"code": "watcher_conflict", "error": str(exc)}, status=409)
 
 
@@ -1566,11 +1574,13 @@ async def _handle_run_start(request: web.Request) -> web.StreamResponse:
         # sandbox-launcher failure, not a config/state conflict — a distinct
         # `code` so a UI branching on it does not render the misleading
         # push-isolation guidance. The message is the actionable part.
+        _log_refusal("run start", exc)
         return web.json_response({"code": "sandbox_launcher_failed", "error": str(exc)}, status=409)
     except (RuntimeError, ValueError, PermissionError) as exc:
         # Already running / no repository configured / push not disabled — all three are
         # "the request conflicts with current state", all three are user-fixable, and the
         # message is the actionable part, so it goes through verbatim.
+        _log_refusal("run start", exc)
         return web.json_response({"code": "session_conflict", "error": str(exc)}, status=409)
     return web.json_response(result)
 

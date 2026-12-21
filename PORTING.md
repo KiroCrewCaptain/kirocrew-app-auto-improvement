@@ -292,12 +292,12 @@ suspicious link (one the dashboard would show as a Blocked link) replaced whole 
 count, which counts a credential inside a URL too, so it refuses what the two private
 scanners refused. Each caller keeps its own fail-closed answer when the pass raises: below
 the app's level, or on a host whose credential policy cannot be composed.
-The operational log lines in `spine/driver_commit.py`, `spine/driver_publish.py` and
-`profiles/pr_recipe_base.py` take the SDK's `redact_log_line` (level 96), which is
+The operational log lines in `backend/routes.py`, `spine/driver_commit.py`,
+`spine/driver_publish.py` and `profiles/pr_recipe_base.py` take the SDK's `redact_log_line` (level 96), which is
 `platform.context.redact_log_via_context` by reference, the pass the gateway runs on its own
 log lines: it runs the credential pass whatever the owner's redaction setting says, inside an
 output seam opened while that setting is off too, and withholds a line it cannot scan
-instead of raising. Each of the 12 call sites cuts the pass's result to its bound, never
+instead of raising. Each of the 13 call sites cuts the pass's result to its bound, never
 the text before the pass.
 
 The shape every name moves onto is already in `_host.py`. `_host.SDK` is the one host

@@ -9,8 +9,8 @@ time:
 * Nothing the host's own passes removed survives: each of the private functions the
   sites called before is the oracle, and the helper removes every value it removed.
 * The push secret scan refuses exactly what it refused before.
-* The operational log lines in ``spine/`` and ``profiles/`` go through the backend
-  SDK's ``redact_log_line``, the host's log redactor by reference, which runs the
+* The operational log lines in ``backend/``, ``spine/`` and ``profiles/`` go through
+  the backend SDK's ``redact_log_line``, the host's log redactor by reference, which runs the
   credential pass whatever the owner's redaction setting says.
 """
 
@@ -163,6 +163,7 @@ class TestTheLogLinesKeepTheHostsLogRedactor:
 
     #: Each module that logs through the pass, and how many log lines call it.
     _CALLS = {
+        "backend/routes.py": 1,
         "profiles/pr_recipe_base.py": 2,
         "spine/driver_commit.py": 9,
         "spine/driver_publish.py": 1,
@@ -185,11 +186,12 @@ class TestTheLogLinesKeepTheHostsLogRedactor:
     def test_each_log_site_binds_the_hosts_own_helper(self) -> None:
         from kiro_crew.apps import backend_sdk
 
+        from auto_improvement.backend import routes
         from auto_improvement.profiles import pr_recipe_base
         from auto_improvement.spine import driver_commit, driver_publish
 
         assert "redact_log_line" in _host.SDK_NAMES
-        for module in (pr_recipe_base, driver_commit, driver_publish):
+        for module in (routes, pr_recipe_base, driver_commit, driver_publish):
             assert module.redact_log_line is backend_sdk.redact_log_line
             assert not hasattr(module, "redact_log_via_context")
 

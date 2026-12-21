@@ -1752,6 +1752,24 @@ class TestCalibrate:
         assert payload["code"] == "watcher_conflict"
         assert payload["error"] == "a watcher owns the clone"
 
+    async def test_a_refused_calibration_is_logged_redacted(
+        self,
+        data_root: Path,
+        supervisor: FakeSupervisor,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(routes, "redact_log_line", lambda text: f"<scanned {text}>")
+        _config(data_root, clone="/scratch/repo")
+        supervisor.calibrate_raises = RuntimeError("refusing to start: pytest is not installed")
+        with caplog.at_level(logging.WARNING, logger=routes.logger.name):
+            response = await routes._handle_calibrate(_request("POST"))
+        assert response.status == 409
+        assert [r.getMessage() for r in caplog.records if r.name == routes.logger.name] == [
+            f"{store.APP_NAME}: calibration refused: "
+            "<scanned refusing to start: pytest is not installed>"
+        ]
+
 
 @pytest.mark.asyncio
 class TestCommit:
@@ -1931,6 +1949,46 @@ class TestRunEngine:
         assert payload["code"] == "sandbox_launcher_failed"
         assert "sandbox launcher" in payload["error"]
         assert "push is not disabled" not in payload["error"]
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            RuntimeError("refusing to start: pytest is not installed"),
+            ValueError("no repository configured"),
+            PermissionError("clone push is not disabled"),
+            clone_setup.IsolationProbeError("No module named 'platform'"),
+        ],
+    )
+    async def test_a_refused_start_is_logged_redacted(
+        self,
+        supervisor: FakeSupervisor,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        exc: BaseException,
+    ) -> None:
+        monkeypatch.setattr(routes, "redact_log_line", lambda text: f"<scanned {text}>")
+        supervisor.start_raises = exc
+        with caplog.at_level(logging.WARNING, logger=routes.logger.name):
+            response = await routes._handle_run_start(_request("POST"))
+        assert response.status == 409
+        assert [r.getMessage() for r in caplog.records if r.name == routes.logger.name] == [
+            f"{store.APP_NAME}: run start refused: <scanned {exc}>"
+        ]
+
+    async def test_a_refusal_log_line_is_a_warning_cut_to_500_characters(
+        self,
+        supervisor: FakeSupervisor,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(routes, "redact_log_line", lambda text: text)
+        supervisor.start_raises = RuntimeError("x" * 600)
+        with caplog.at_level(logging.WARNING, logger=routes.logger.name):
+            await routes._handle_run_start(_request("POST"))
+        records = [r for r in caplog.records if r.name == routes.logger.name]
+        assert [(r.levelno, r.getMessage()) for r in records] == [
+            (logging.WARNING, f"{store.APP_NAME}: run start refused: " + "x" * 500)
+        ]
 
     async def test_status_reads_in_memory_state_only(self, supervisor: FakeSupervisor) -> None:
         supervisor._status = runner.STATUS_RUNNING
