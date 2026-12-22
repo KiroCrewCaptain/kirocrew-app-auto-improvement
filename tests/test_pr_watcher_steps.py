@@ -118,6 +118,7 @@ def _a_host_with_a_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every scripted suite runner here stands in for a sandboxed one, on every host; the
     one test about Windows sets the flag itself."""
     monkeypatch.setattr(S, "IS_WINDOWS", False)
+    monkeypatch.setattr(S.deps, "gate_pytest_problem", lambda: "")
 
 
 class _BugRunner:

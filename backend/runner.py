@@ -262,7 +262,7 @@ def _refuse_without_gate_pytest() -> None:
     Otherwise every candidate is recorded as the agent's invalid test while no test
     ever ran. ``RuntimeError`` so the start route answers 409 with the message.
     """
-    problem = deps.gate_pytest_problem()
+    problem = deps.ensure_gate_pytest()
     if problem:
         raise RuntimeError(f"refusing to start: {problem}")
 

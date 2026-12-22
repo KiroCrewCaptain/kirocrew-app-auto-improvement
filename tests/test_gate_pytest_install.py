@@ -1,0 +1,596 @@
+"""A run start or calibration whose interpreter has no pytest installs one for the gate.
+
+The packaged app's bundled interpreter ships without pytest, and nothing may be written
+into the install folder. The preflight installs pytest once, with pip and wheels only, into
+a per user cache folder outside the data home (``spine/gate_pytest.py``), and every gate
+step then finds it on ``PYTHONPATH`` while it still matches the manifest the install
+recorded in the data home. ``GET /deps`` and chat's ``get_deps`` only report.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from auto_improvement.backend import deps
+from auto_improvement.backend import pr_watcher_steps as S
+from auto_improvement.backend import runner as R
+from auto_improvement.profiles.github_repo import profile as prof
+from auto_improvement.spine import gate_pytest
+
+_MISSING = f"{deps._PYTEST_MISSING} (/bundled/python), so no test can run"
+
+
+@pytest.fixture(scope="module")
+def python_without_pytest(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """A real interpreter that cannot import pytest: a fresh venv with nothing in it."""
+    venv = tmp_path_factory.mktemp("bare") / "venv"
+    subprocess.run(
+        [sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=120
+    )
+    return str(venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"))
+
+
+@pytest.fixture
+def cache_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A Linux cache folder under *tmp_path*, so nothing reaches the real home."""
+    monkeypatch.setattr(gate_pytest, "IS_WINDOWS", False)
+    monkeypatch.setattr(gate_pytest, "_PLATFORM", "linux")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    return tmp_path / "cache"
+
+
+@pytest.fixture
+def without_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This interpreter reads as one with no pytest of its own."""
+    monkeypatch.setattr(gate_pytest, "interpreter_has_pytest", lambda: False)
+
+
+def _installed(target: Path) -> Path:
+    """A folder as the install leaves it: a pytest package and its recorded manifest."""
+    (target / "pytest").mkdir(parents=True)
+    (target / "pytest" / "__init__.py").write_text("", encoding="utf-8")
+    gate_pytest.record(target)
+    return target
+
+
+@pytest.mark.parametrize(
+    ("windows", "platform", "env", "expected"),
+    [
+        (False, "linux", {"XDG_CACHE_HOME": "xdg"}, "xdg"),
+        (False, "linux", {}, ".cache"),
+        (False, "linux", {"XDG_CACHE_HOME": "relative"}, ".cache"),
+        (False, "darwin", {}, "Library/Caches"),
+        (True, "win32", {"LOCALAPPDATA": "local"}, "local"),
+        (True, "win32", {}, "AppData/Local"),
+        (True, "win32", {"LOCALAPPDATA": "relative"}, "AppData/Local"),
+    ],
+)
+def test_the_folder_is_the_platforms_cache_folder(
+    windows: bool,
+    platform: str,
+    env: dict[str, str],
+    expected: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    for name in ("XDG_CACHE_HOME", "LOCALAPPDATA"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, "relative/cache" if value == "relative" else str(tmp_path / value))
+    monkeypatch.setattr(gate_pytest, "IS_WINDOWS", windows)
+    monkeypatch.setattr(gate_pytest, "_PLATFORM", platform)
+    assert gate_pytest.folder() == tmp_path / expected / "kirocrew-auto-improvement" / "gate-pytest"
+
+
+def test_a_cache_root_inside_the_data_home_falls_back_to_the_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(gate_pytest, "IS_WINDOWS", False)
+    monkeypatch.setattr(gate_pytest, "_PLATFORM", "linux")
+    monkeypatch.setattr(gate_pytest._host, "seam", lambda name, **_: str(tmp_path / "crew"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "crew" / "cache"))
+    expected = tmp_path / "home" / ".cache" / "kirocrew-auto-improvement" / "gate-pytest"
+    assert gate_pytest.folder() == expected
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    assert gate_pytest.folder() == tmp_path / "cache" / "kirocrew-auto-improvement" / "gate-pytest"
+
+
+def test_the_folder_is_used_only_when_it_holds_pytest_and_the_interpreter_has_none(
+    cache_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _installed(gate_pytest.folder())
+    assert gate_pytest.pythonpath() is None, "this interpreter's own pytest was shadowed"
+    monkeypatch.setattr(gate_pytest, "interpreter_has_pytest", lambda: False)
+    assert gate_pytest.pythonpath() == str(target)
+    shutil.rmtree(target / "pytest")
+    assert gate_pytest.pythonpath() is None
+
+
+@pytest.mark.parametrize("tamper", ["edit", "add", "remove", "manifest"])
+def test_a_folder_that_no_longer_matches_its_manifest_is_not_used(
+    tamper: str, cache_home: Path, without_pytest: None
+) -> None:
+    target = _installed(gate_pytest.folder())
+    (target / "pytest" / "main.py").write_text("ok", encoding="utf-8")
+    gate_pytest.record(target)
+    assert gate_pytest.pythonpath() == str(target)
+    if tamper == "edit":
+        (target / "pytest" / "main.py").write_text("forged", encoding="utf-8")
+    elif tamper == "add":
+        (target / "sitecustomize.py").write_text("forged", encoding="utf-8")
+    elif tamper == "remove":
+        (target / "pytest" / "main.py").unlink()
+    else:
+        gate_pytest.manifest_path().unlink()
+    assert gate_pytest.pythonpath() is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege there")
+def test_a_link_in_the_folder_is_not_used(
+    cache_home: Path, without_pytest: None, tmp_path: Path
+) -> None:
+    target = _installed(gate_pytest.folder())
+    (tmp_path / "elsewhere.py").write_text("", encoding="utf-8")
+    (target / "pytest" / "__init__.py").unlink()
+    (target / "pytest" / "__init__.py").symlink_to(tmp_path / "elsewhere.py")
+    assert gate_pytest.pythonpath() is None, "a link to the same bytes was trusted"
+
+
+def test_with_gate_pytest_appends_and_turns_bytecode_off() -> None:
+    env = {"PYTHONPATH": "a"}
+    assert gate_pytest.with_gate_pytest(env, None) is env
+    assert gate_pytest.with_gate_pytest({}, "g") == {
+        "PYTHONPATH": "g",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    assert gate_pytest.with_gate_pytest(env, "g")["PYTHONPATH"] == os.pathsep.join(["a", "g"])
+    assert env == {"PYTHONPATH": "a"}
+
+
+def test_every_gate_step_gets_the_folder_last_on_its_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate_pytest, "pythonpath", lambda: None)
+    before = prof._measure_env(tmp_path)
+    monkeypatch.setattr(gate_pytest, "pythonpath", lambda: "/cache/gate-pytest")
+    after = prof._measure_env(tmp_path)
+    assert after["PYTHONPATH"] == os.pathsep.join([before["PYTHONPATH"], "/cache/gate-pytest"])
+    assert after["PYTHONDONTWRITEBYTECODE"] == "1"
+    assert {k: v for k, v in after.items() if k != "PYTHONPATH"} == {
+        k: v for k, v in before.items() if k != "PYTHONPATH"
+    }
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_the_agents_test_command_is_unchanged_without_the_folder(
+    windows: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(prof, "IS_WINDOWS", windows)
+    monkeypatch.setattr(gate_pytest, "pythonpath", lambda: None)
+    root = prof._repo_root(tmp_path / "src")
+    if windows:
+        expected = (
+            f"Set-Location -LiteralPath {prof._powershell_single_quoted(str(root))}; "
+            f"if ($?) {{ & {prof._powershell_single_quoted(sys.executable)} -m pytest -q <test_path> }}"
+        )
+    else:
+        expected = (
+            f"cd {prof._shell_quoted(root)} && {prof._shell_quoted(sys.executable)} "
+            "-m pytest -q <test_path>"
+        )
+    assert prof.PytestBugRunner().agent_test_hint(tmp_path) == expected
+
+
+def test_the_powershell_command_keeps_and_restores_the_agents_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(prof, "IS_WINDOWS", True)
+    monkeypatch.setattr(gate_pytest, "pythonpath", lambda: "C:\\cache\\gp")
+    hint = prof.PytestBugRunner().agent_test_hint(tmp_path)
+    assert "$p = $env:PYTHONPATH; try { $env:PYTHONPATH = (@($p, 'C:\\cache\\gp')" in hint
+    assert " -B -m pytest -q <test_path> } finally { $env:PYTHONPATH = $p }" in hint
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the POSIX command through sh")
+@pytest.mark.parametrize("inherited", ["", "agent-path"])
+def test_the_posix_command_runs_with_the_agents_path_and_the_folder(
+    inherited: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = tmp_path / "gate pytest"
+    gate.mkdir()
+    monkeypatch.setattr(prof, "IS_WINDOWS", False)
+    monkeypatch.setattr(gate_pytest, "pythonpath", lambda: str(gate))
+    (tmp_path / "test_env.py").write_text(
+        "import os, sys\n"
+        "def test_env():\n"
+        f"    assert os.environ['PYTHONPATH'] == {os.pathsep.join(filter(None, [inherited, str(gate)]))!r}\n"
+        "    assert sys.dont_write_bytecode\n",
+        encoding="utf-8",
+    )
+    hint = prof.PytestBugRunner().agent_test_hint(tmp_path)
+    command = hint.replace("<test_path>", "-p no:cacheprovider test_env.py")
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTEST_ADDOPTS")}
+    if inherited:
+        env["PYTHONPATH"] = inherited
+    proc = subprocess.run(
+        ["sh", "-c", command], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_the_measurement_constants_name_the_folders_pytest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate_pytest, "pythonpath", lambda: None)
+    assert "gate_pytest" not in prof.SuiteRuler().measurement_constants
+    (tmp_path / "pytest-9.2.0.dist-info").mkdir()
+    monkeypatch.setattr(gate_pytest, "pythonpath", lambda: str(tmp_path))
+    assert prof.SuiteRuler().measurement_constants["gate_pytest"] == "pytest-9.2.0"
+
+
+class _FakePip:
+    """``subprocess.run`` for pip: records each call and fills the ``--target`` folder."""
+
+    def __init__(self, returncode: int = 0, stderr: str = "", raises: Exception | None = None):
+        self.returncode, self.stderr, self.raises = returncode, stderr, raises
+        self.calls: list[dict[str, Any]] = []
+
+    def __call__(self, argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.calls.append({"argv": list(argv), "listed": os.listdir(kwargs["cwd"]), **kwargs})
+        if self.raises is not None:
+            raise self.raises
+        if self.returncode == 0:
+            target = Path(argv[argv.index("--target") + 1])
+            (target / "pytest").mkdir()
+            (target / "pytest" / "__init__.py").write_text("", encoding="utf-8")
+        return subprocess.CompletedProcess(argv, self.returncode, "", self.stderr)
+
+
+def _leftovers(target: Path) -> list[str]:
+    return sorted(p.name for p in target.parent.iterdir() if p.name != target.name)
+
+
+def test_the_install_runs_pip_isolated_wheels_only_and_replaces_the_folder(
+    cache_home: Path, without_pytest: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = gate_pytest.folder()
+    target.mkdir(parents=True)
+    (target / "stale").write_text("old", encoding="utf-8")
+    (target.parent / ".gate-pytest-abc-old").mkdir()
+    (target.parent / ".gate-pytest-def").write_text("", encoding="utf-8")
+    pip = _FakePip()
+    monkeypatch.setattr(deps.subprocess, "run", pip)
+    monkeypatch.setenv("PIP_INDEX_URL", "https://mirror.example/simple")
+    assert deps.install_gate_pytest() == ""
+    (call,) = pip.calls
+    argv = call["argv"]
+    assert argv[argv.index("-m") - 1] == "-I" and argv[argv.index("-m") + 1] == "pip"
+    assert {"--only-binary=:all:", "--no-compile"} <= set(argv) and "--isolated" not in argv
+    assert argv[-1] == "pytest>=9,<10"
+    assert call["env"]["PIP_INDEX_URL"] == "https://mirror.example/simple"
+    assert call["env"]["PIP_USER"] == "0" and call["env"]["PIP_REQUIRE_VIRTUALENV"] == "0"
+    assert call["listed"] == [] and not Path(call["cwd"]).is_relative_to(target.parent)
+    assert call["timeout"] == deps._PIP_TIMEOUT_S
+    assert sorted(os.listdir(target)) == ["pytest"]
+    assert _leftovers(target) == []
+    assert gate_pytest.pythonpath() == str(target)
+
+
+def test_a_failed_install_keeps_the_folder_and_says_why_redacted(
+    cache_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = gate_pytest.folder()
+    (target / "pytest").mkdir(parents=True)
+    monkeypatch.setattr(deps, "redact", lambda text: f"<scanned {text}>")
+    monkeypatch.setattr(deps.subprocess, "run", _FakePip(1, "x\nERROR: no matching wheel"))
+    assert deps.install_gate_pytest() == (
+        "could not install pytest for the test gate: pip failed: "
+        "<scanned ERROR: no matching wheel>"
+    )
+    assert os.listdir(target) == ["pytest"]
+    assert _leftovers(target) == []
+
+
+def test_a_swap_that_fails_puts_the_old_folder_back(
+    cache_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = gate_pytest.folder()
+    target.mkdir(parents=True)
+    (target / "old").write_text("kept", encoding="utf-8")
+    monkeypatch.setattr(deps.subprocess, "run", _FakePip())
+    rename = Path.rename
+
+    def _rename(self: Path, to: Any) -> Any:
+        if Path(to) == target and self.name.startswith(".gate-pytest-") and not self.name.endswith("-old"):
+            raise PermissionError("held by a scanner")
+        return rename(self, to)
+
+    monkeypatch.setattr(Path, "rename", _rename)
+    assert deps.install_gate_pytest() == (
+        "could not install pytest for the test gate: held by a scanner"
+    )
+    assert os.listdir(target) == ["old"]
+    assert _leftovers(target) == []
+
+
+def test_a_pip_that_runs_too_long_is_reported_and_cleaned_up(
+    cache_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    timeout = subprocess.TimeoutExpired(["pip"], deps._PIP_TIMEOUT_S)
+    monkeypatch.setattr(deps.subprocess, "run", _FakePip(raises=timeout))
+    assert deps.install_gate_pytest() == (
+        "could not install pytest for the test gate: pip took over 300 s"
+    )
+    assert _leftovers(gate_pytest.folder()) == []
+
+
+def test_a_cache_folder_that_cannot_be_made_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("", encoding="utf-8")
+    monkeypatch.setattr(gate_pytest, "folder", lambda: blocker / "kirocrew" / "gate-pytest")
+    monkeypatch.setattr(deps.subprocess, "run", lambda *a, **k: pytest.fail("pip ran"))
+    assert deps.install_gate_pytest().startswith(
+        f"could not make a folder for the test gate's pytest under {blocker / 'kirocrew'}: "
+    )
+
+
+def test_a_cache_folder_inside_the_data_home_is_refused(
+    cache_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate_pytest._host, "seam", lambda name, **_: str(cache_home.parent))
+    monkeypatch.setattr(gate_pytest, "folder", lambda: cache_home / "kirocrew-auto-improvement" / "gate-pytest")
+    monkeypatch.setattr(deps.subprocess, "run", lambda *a, **k: pytest.fail("pip ran"))
+    assert "is inside the Kiro Crew data folder" in deps.install_gate_pytest()
+    assert not cache_home.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege there")
+def test_a_cache_folder_reached_through_a_link_is_refused(
+    cache_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "write-protected").mkdir()
+    gate_pytest.folder().parent.parent.mkdir(parents=True)
+    gate_pytest.folder().parent.symlink_to(tmp_path / "write-protected")
+    monkeypatch.setattr(deps.subprocess, "run", lambda *a, **k: pytest.fail("pip ran"))
+    assert "is reached through a link" in deps.install_gate_pytest()
+    assert os.listdir(tmp_path / "write-protected") == []
+
+
+def _problems(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[str]:
+    asked: list[str] = []
+
+    def _problem() -> str:
+        asked.append("probe")
+        return answers[min(len(asked), len(answers)) - 1]
+
+    monkeypatch.setattr(deps, "gate_pytest_problem", _problem)
+    return asked
+
+
+def test_a_missing_pytest_is_installed_once_and_probed_again(
+    without_pytest: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _problems(monkeypatch, _MISSING, _MISSING, "")
+    installs: list[str] = []
+    monkeypatch.setattr(deps, "install_gate_pytest", lambda: installs.append("pip") or "")
+    assert deps.ensure_gate_pytest() == ""
+    assert (len(asked), installs) == (3, ["pip"])
+
+
+def test_a_failed_install_keeps_the_probes_answer_and_adds_its_own(
+    without_pytest: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _problems(monkeypatch, _MISSING)
+    monkeypatch.setattr(deps, "install_gate_pytest", lambda: "pip failed: offline")
+    assert deps.ensure_gate_pytest() == f"{_MISSING}; pip failed: offline"
+
+
+def test_concurrent_preflights_install_once(
+    without_pytest: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installed = threading.Event()
+    monkeypatch.setattr(deps, "gate_pytest_problem", lambda: "" if installed.is_set() else _MISSING)
+    started = threading.Barrier(2)
+    installs: list[str] = []
+
+    def _install() -> str:
+        installs.append("pip")
+        time.sleep(0.3)
+        installed.set()
+        return ""
+
+    monkeypatch.setattr(deps, "install_gate_pytest", _install)
+    answers: list[str] = []
+
+    def _start() -> None:
+        started.wait(timeout=10)
+        answers.append(deps.ensure_gate_pytest())
+
+    threads = [threading.Thread(target=_start) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert answers == ["", ""] and installs == ["pip"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "",
+        "SandboxUnavailableError: no backend",
+        "could not run /bundled/python -m pytest: not found",
+        "pytest did not start in the interpreter the test gate uses (/bundled/python): boom",
+        "could not make or remove the probe's empty folder: denied",
+    ],
+)
+def test_only_a_missing_pytest_is_installed(
+    answer: str, without_pytest: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _problems(monkeypatch, answer)
+    monkeypatch.setattr(deps, "install_gate_pytest", lambda: pytest.fail("pip ran"))
+    assert deps.ensure_gate_pytest() == answer
+    assert asked == ["probe"]
+
+
+def test_no_install_when_this_interpreter_has_pytest_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _problems(monkeypatch, _MISSING)
+    monkeypatch.setattr(gate_pytest, "interpreter_has_pytest", lambda: True)
+    monkeypatch.setattr(deps, "install_gate_pytest", lambda: pytest.fail("pip ran"))
+    assert deps.ensure_gate_pytest() == _MISSING
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "ImportError: bad plugin",
+        "ModuleNotFoundError: No module named 'pytest_cov'",
+        "ModuleNotFoundError: No module named 'pytest.plugins'",
+        "ImportError: No module named pytest_cov",
+        "ImportError: No module named pytest",
+        "ModuleNotFoundError: No module named pytest",
+    ],
+)
+def test_a_pytest_that_does_not_start_is_reported_with_its_error(
+    error: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deps, "redact", lambda text: f"<scanned {text}>")
+
+    def _run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 1, "", f"Traceback\n{error}")
+
+    check = deps._probe_pytest(lambda: tempfile.TemporaryDirectory(dir=tmp_path), _run)
+    assert check == deps._PytestCheck(
+        f"pytest did not start in the interpreter the test gate uses ({sys.executable}): "
+        f"<scanned {error}>",
+        deps._BROKEN_PYTEST_FIX,
+    )
+
+
+def test_only_pythons_own_missing_module_line_reads_as_no_pytest(tmp_path: Path) -> None:
+    def _run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 1, "", "/bundled/python: No module named pytest\n")
+
+    check = deps._probe_pytest(lambda: tempfile.TemporaryDirectory(dir=tmp_path), _run)
+    assert check.problem.startswith(deps._PYTEST_MISSING)
+    assert check.fix == deps._INSTALL_PYTEST_FIX
+
+
+def test_a_run_start_and_a_calibration_install_through_the_preflight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(deps, "gate_pytest_problem", lambda: pytest.fail("not ensured"))
+    monkeypatch.setattr(deps, "ensure_gate_pytest", lambda: "no wheel")
+    with pytest.raises(RuntimeError, match="^refusing to start: no wheel$"):
+        R._refuse_without_gate_pytest()
+
+
+def test_the_deps_report_never_installs(monkeypatch: pytest.MonkeyPatch) -> None:
+    missing = deps._PytestCheck(_MISSING, deps._INSTALL_PYTEST_FIX)
+    monkeypatch.setattr(deps, "_gate_pytest_check", lambda: missing)
+    monkeypatch.setattr(deps, "_pytest_presence_check", lambda: missing)
+    monkeypatch.setattr(deps, "install_gate_pytest", lambda: pytest.fail("pip ran"))
+    monkeypatch.setattr(deps, "_gh_authenticated", lambda: (True, "authenticated"))
+    for report in (deps.check_deps(), deps.check_deps_for_chat()):
+        assert "pytest" in report["blocking"]
+
+
+def test_the_pr_watcher_does_not_run_a_suite_the_gate_has_no_pytest_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Runner:
+        def has_suite(self, *, src: Path) -> bool:
+            return True
+
+        def run_suite(self, *, src: Path) -> Any:
+            pytest.fail("the suite ran with no pytest for it")
+
+    monkeypatch.setattr(S, "IS_WINDOWS", False)
+    monkeypatch.setattr(deps, "gate_pytest_problem", lambda: _MISSING)
+    steps = S.WatcherSteps(str(tmp_path), git=lambda *a, **k: None, bug_runner=_Runner())
+    assert steps.failing_tests() == ([], f"the suite was not run: {_MISSING}")
+
+
+def test_both_probes_find_the_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate_pytest, "pythonpath", lambda: "/cache/gp")
+    monkeypatch.setenv("PYTHONPATH", "inherited")
+    seen: dict[str, dict[str, str]] = {}
+
+    def _gate(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen["gate"] = kwargs["env"]
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def _chat(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen["chat"] = kwargs["env"]
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(deps, "run_gate_child", _gate)
+    monkeypatch.setattr(deps, "run_sandboxed", _chat)
+    assert deps.gate_pytest_problem() == ""
+    assert deps._pytest_presence_check().problem == ""
+    for env in (seen["gate"], seen["chat"]):
+        assert env["PYTHONPATH"] == os.pathsep.join(["inherited", "/cache/gp"])
+        assert env["PYTHONDONTWRITEBYTECODE"] == "1"
+
+
+def _copy_pytest(into: Path) -> None:
+    """This environment's pytest and its dependencies, as pip would lay them out."""
+    import _pytest
+    import iniconfig
+    import packaging
+    import pluggy
+    import py
+    import pygments
+
+    into.mkdir(parents=True)
+    shutil.copy2(py.__file__, into)
+    for module in (pytest, _pytest, pluggy, iniconfig, packaging, pygments):
+        source = Path(module.__file__).parent
+        shutil.copytree(source, into / source.name, ignore=shutil.ignore_patterns("__pycache__"))
+
+
+def test_a_real_interpreter_without_pytest_passes_the_probe_with_the_folder(
+    python_without_pytest: str,
+    cache_home: Path,
+    without_pytest: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "executable", python_without_pytest)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    monkeypatch.delenv("PYTHONHOME", raising=False)
+    run = lambda argv, cwd: subprocess.run(  # noqa: E731
+        argv,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=gate_pytest.with_gate_pytest(dict(os.environ), gate_pytest.pythonpath()),
+    )
+    probes = tmp_path / "probes"
+    probes.mkdir()
+    folder = lambda: tempfile.TemporaryDirectory(dir=probes)  # noqa: E731
+    assert deps._probe_pytest(folder, run).problem.startswith(deps._PYTEST_MISSING)
+    _copy_pytest(gate_pytest.folder())
+    gate_pytest.record(gate_pytest.folder())
+    assert deps._probe_pytest(folder, run).problem == ""
+    assert gate_pytest.pythonpath() == str(gate_pytest.folder()), "the probe wrote bytecode"
+    (gate_pytest.folder() / "sitecustomize.py").write_text("", encoding="utf-8")
+    assert deps._probe_pytest(folder, run).problem.startswith(deps._PYTEST_MISSING)

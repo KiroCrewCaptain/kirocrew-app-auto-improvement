@@ -7,10 +7,11 @@ what to install.
 Reports rather than repairs. The upstream version could install its internal
 toolchain packages itself; here the hard dependencies (``git`` plus the forge CLI
 matching the configured target - ``gh`` for GitHub, ``glab`` for GitLab) are
-things a user installs and authenticates deliberately — silently installing an
-authenticated CLI on someone's behalf is not this app's business. Only the
-optional linter, which is a plain pip package in the app's own environment, is
-offered as an install.
+things a user installs and authenticates deliberately; silently installing an
+authenticated CLI on someone's behalf is not this app's business. Two plain pip
+packages are installed: the optional linter, on request, into the app's own
+environment, and the gate's pytest, at a run start or calibration whose interpreter
+has none, into a cache folder of its own (``spine/gate_pytest.py``).
 """
 
 from __future__ import annotations
@@ -19,21 +20,24 @@ from . import _host
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
 
 from ..profiles import target_provider
 from ..profiles.gitlab_repo.glab_cli import gitlab_url_host, glab_env
+from ..spine import gate_pytest
 from ..spine.gate_child import SandboxUnavailableError, run_gate_child
 from ..spine.push_policy import strip_credential_env
 from .clone_setup import PROVIDER_GITHUB, PROVIDER_GITLAB
 from .redaction import redact
-from .store import config_path, read_json, scratch_dir
+from .store import APP_NAME, config_path, read_json, scratch_dir
 from .vendor_subprocess_utf8 import UTF8_TEXT
 
 isolated_python_argv = _host.need_sdk("isolated_python_argv")
@@ -42,9 +46,28 @@ run_sandboxed = _host.need_sdk("run_sandboxed")
 logger = logging.getLogger(__name__)
 
 _PROBE_TIMEOUT_S = 15.0
+_PIP_TIMEOUT_S = 300.0
 
-#: The pytest row's fix when the interpreter cannot run pytest.
-_INSTALL_PYTEST_FIX = "run Kiro Crew from a Python environment that has pytest installed"
+#: How the pytest row's problem starts when the probe ran and pytest was not there.
+_PYTEST_MISSING = "pytest is not installed in the interpreter the test gate uses"
+
+#: The pip requirement the preflight installs for the gate.
+_GATE_PYTEST_REQUIREMENT = "pytest>=9,<10"
+
+#: The pytest row's fix when the probe found no pytest.
+_INSTALL_PYTEST_FIX = (
+    "start a run or a calibration to install pytest for the test gate, with this "
+    "computer able to reach your package index, or run Kiro Crew from a Python "
+    "environment that has pytest installed"
+)
+
+#: The pytest row's fix when pytest is there but did not start, or the interpreter could not.
+_BROKEN_PYTEST_FIX = "run Kiro Crew from a Python environment that has a working pytest installed"
+
+_INSTALL_LOCK = threading.Lock()
+
+#: The interpreter's own ``-m pytest`` diagnostic, never an exception's message.
+_PYTHON_SAYS_NO_PYTEST = re.compile(r"(?!\w+(Error|Exception): )(.*: )?No module named pytest$")
 
 #: The pytest row's fix when the sandbox refused the probe's child. The refusal says nothing
 #: about pytest, so the row never asks for an install that may not be needed.
@@ -139,7 +162,7 @@ def _probe_pytest(
                 proc = run([sys.executable, "-m", "pytest", "--version"], Path(empty))
             except (OSError, subprocess.SubprocessError) as exc:
                 return _PytestCheck(
-                    f"could not run {sys.executable} -m pytest: {exc}", _INSTALL_PYTEST_FIX
+                    f"could not run {sys.executable} -m pytest: {exc}", _BROKEN_PYTEST_FIX
                 )
     except (SandboxUnavailableError, ValueError) as exc:
         return _PytestCheck(f"{type(exc).__name__}: {exc}", _SANDBOX_REFUSED_FIX)
@@ -147,23 +170,131 @@ def _probe_pytest(
         return _PytestCheck(
             f"could not make or remove the probe's empty folder: {exc}", _PROBE_FOLDER_FIX
         )
-    if proc.returncode != 0:
+    if proc.returncode == 0:
+        return _PytestCheck("", _INSTALL_PYTEST_FIX)
+    lines = (proc.stderr or "").splitlines()
+    if any(_PYTHON_SAYS_NO_PYTEST.match(line.rstrip()) for line in lines):
         return _PytestCheck(
-            f"pytest is not installed in the interpreter the test gate uses ({sys.executable}), "
-            "so no test can run",
+            f"{_PYTEST_MISSING} ({sys.executable}), so no test can run",
             _INSTALL_PYTEST_FIX,
         )
-    return _PytestCheck("", _INSTALL_PYTEST_FIX)
+    return _PytestCheck(
+        f"pytest did not start in the interpreter the test gate uses ({sys.executable}): "
+        f"{_safe_tail(proc.stderr)}",
+        _BROKEN_PYTEST_FIX,
+    )
 
 
 def _gate_pytest_check() -> _PytestCheck:
     """:func:`gate_pytest_problem`'s answer, with the pytest row's fix."""
+    inherited = {"PYTHONPATH": os.environ["PYTHONPATH"]} if os.environ.get("PYTHONPATH") else {}
+    env = gate_pytest.with_gate_pytest(
+        {**inherited, "PYTEST_ADDOPTS": ""}, gate_pytest.pythonpath()
+    )
     return _probe_pytest(
         _empty_probe_folder,
-        lambda argv, cwd: run_gate_child(
-            argv, cwd=cwd, timeout=_PROBE_TIMEOUT_S, env={"PYTEST_ADDOPTS": ""}
-        ),
+        lambda argv, cwd: run_gate_child(argv, cwd=cwd, timeout=_PROBE_TIMEOUT_S, env=env),
     )
+
+
+def _safe_tail(stderr: str | None) -> str:
+    """A child's last stderr line, redacted and then cut to 200 characters, or withheld."""
+    tail = (stderr or "").strip().splitlines()[-1:] or [""]
+    # pip inherits the gateway environment, so an authenticated private
+    # index echoes its request URL, token and all, to stderr on an auth
+    # failure. The dashboard route that serves this payload redacts what
+    # it sends, but its regexes need the full credential shape to match:
+    # bounding first can cut a token mid-match, leaving a fragment no
+    # downstream pass can recognise. The whole line is redacted BEFORE its
+    # bound, so a recognised credential straddling the 200-char boundary
+    # cannot leak as an unredacted partial. A line the pass cannot scan is
+    # withheld rather than served.
+    try:
+        return redact(tail[0])[:200]
+    except Exception:  # noqa: BLE001 - never serve unscanned pip output
+        return "[withheld: redaction unavailable]"
+
+
+def _remove(path: Path) -> None:
+    """Remove *path* whatever it is: a link, a file or a folder."""
+    if gate_pytest.is_link(path) or path.is_file():
+        path.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def install_gate_pytest() -> str:
+    """Install pytest into ``gate_pytest.folder()``; ``""`` on success, else why not.
+
+    pip runs with ``-I`` from a new empty folder, so it imports nothing from the cache
+    folder or ``PYTHONPATH``, takes wheels only, so no package code runs outside the
+    sandbox, and writes no bytecode. pip's own configuration still applies, so a mirror
+    or a private index works. It installs into a new folder beside the target, records
+    that folder's manifest (``gate_pytest.record``), and then swaps it into place. Leftovers
+    of an earlier install that did not finish are removed first. Call under
+    ``_INSTALL_LOCK``.
+    """
+    target = gate_pytest.folder()
+    if gate_pytest.is_link(target.parent) or gate_pytest.is_link(target):
+        return f"refusing to install pytest for the test gate: {target} is reached through a link"
+    if gate_pytest.inside_data_home(target):
+        return (
+            f"refusing to install pytest for the test gate: {target} is inside the Kiro Crew "
+            "data folder, which the test gate hides; set XDG_CACHE_HOME (LOCALAPPDATA on "
+            "Windows) to a folder outside it"
+        )
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        for leftover in target.parent.glob(".gate-pytest-*"):
+            _remove(leftover)
+        staging = Path(tempfile.mkdtemp(dir=target.parent, prefix=".gate-pytest-"))
+    except OSError as exc:
+        return f"could not make a folder for the test gate's pytest under {target.parent}: {exc}"
+    try:
+        with tempfile.TemporaryDirectory() as empty:
+            proc = subprocess.run(
+                isolated_python_argv(
+                    "-I",
+                    "-m",
+                    "pip",
+                    "install",
+                    "--quiet",
+                    "--disable-pip-version-check",
+                    "--no-input",
+                    "--no-compile",
+                    "--only-binary=:all:",
+                    "--target",
+                    str(staging),
+                    _GATE_PYTEST_REQUIREMENT,
+                ),
+                cwd=empty,
+                env={**os.environ, "PIP_USER": "0", "PIP_REQUIRE_VIRTUALENV": "0"},
+                capture_output=True,
+                timeout=_PIP_TIMEOUT_S,
+                **UTF8_TEXT,
+            )
+        if proc.returncode != 0:
+            tail = _safe_tail(proc.stderr)
+            return f"could not install pytest for the test gate: pip failed: {tail}"
+        gate_pytest.record(staging)
+        stale = target.with_name(f"{staging.name}-old")
+        if target.exists():
+            target.rename(stale)
+        try:
+            staging.rename(target)
+        except OSError:
+            if stale.exists():
+                stale.rename(target)
+            raise
+        _remove(stale)
+    except subprocess.TimeoutExpired:
+        return f"could not install pytest for the test gate: pip took over {_PIP_TIMEOUT_S:.0f} s"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"could not install pytest for the test gate: {exc}"
+    finally:
+        _remove(staging)
+    logger.warning("%s: installed pytest for the test gate into %s", APP_NAME, target)
+    return ""
 
 
 def gate_pytest_problem() -> str:
@@ -184,6 +315,28 @@ def gate_pytest_problem() -> str:
     return _gate_pytest_check().problem
 
 
+def ensure_gate_pytest() -> str:
+    """:func:`gate_pytest_problem`, after installing pytest once when the probe found none.
+
+    For a run start and a calibration (``runner._refuse_without_gate_pytest``). A refusal of
+    the probe's child, a pytest that did not start, or an interpreter that could not, is
+    returned as it is, and so is a missing pytest when the gateway's own interpreter has one.
+    Installs are serialized, and the probe is asked again under the lock, so concurrent
+    preflights install once.
+    """
+    problem = gate_pytest_problem()
+    if not problem.startswith(_PYTEST_MISSING) or gate_pytest.interpreter_has_pytest():
+        return problem
+    with _INSTALL_LOCK:
+        problem = gate_pytest_problem()
+        if not problem.startswith(_PYTEST_MISSING):
+            return problem
+        failed = install_gate_pytest()
+        if failed:
+            return f"{problem}; {failed}"
+        return gate_pytest_problem()
+
+
 def _pytest_presence_check() -> _PytestCheck:
     """Whether the gate's interpreter has pytest, for a caller that starts no gate step.
 
@@ -197,7 +350,9 @@ def _pytest_presence_check() -> _PytestCheck:
     folder, as the probe did before it went through the gate's child, with credential-shaped
     names dropped and ``PYTEST_ADDOPTS`` cleared; ``run_sandboxed`` scrubs the rest.
     """
-    env = strip_credential_env({**os.environ, "PYTEST_ADDOPTS": ""})
+    env = gate_pytest.with_gate_pytest(
+        strip_credential_env({**os.environ, "PYTEST_ADDOPTS": ""}), gate_pytest.pythonpath()
+    )
     return _probe_pytest(
         tempfile.TemporaryDirectory,
         lambda argv, cwd: run_sandboxed(
@@ -342,19 +497,5 @@ def install_deps() -> dict[str, Any]:
     except (OSError, subprocess.SubprocessError) as exc:
         return {"ok": False, "installed": [], "error": f"install failed: {exc}"}
     if proc.returncode != 0:
-        tail = (proc.stderr or "").strip().splitlines()[-1:] or [""]
-        # pip inherits the gateway environment, so an authenticated private
-        # index echoes its request URL — token and all — to stderr on an auth
-        # failure. The dashboard route that serves this payload redacts what
-        # it sends, but its regexes need the full credential shape to match:
-        # bounding first can cut a token mid-match, leaving a fragment no
-        # downstream pass can recognise. The whole line is redacted BEFORE its
-        # bound, so a recognised credential straddling the 200-char boundary
-        # cannot leak as an unredacted partial. A line the pass cannot scan is
-        # withheld rather than served.
-        try:
-            safe_tail = redact(tail[0])[:200]
-        except Exception:  # noqa: BLE001 - never serve unscanned pip output
-            safe_tail = "[withheld: redaction unavailable]"
-        return {"ok": False, "installed": [], "error": f"pip failed: {safe_tail}"}
+        return {"ok": False, "installed": [], "error": f"pip failed: {_safe_tail(proc.stderr)}"}
     return {"ok": True, "installed": ["ruff"], "detail": "ruff installed"}

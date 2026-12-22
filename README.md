@@ -101,7 +101,9 @@ GitHub command-line tool (`gh`) signed in for a GitHub repository, or the GitLab
 one (`glab`) signed in for a GitLab repository; and a repository you can open pull
 or merge requests against. A gitlab.com repository works as is. A self-managed
 GitLab works once its host is listed in `dashboard.gitlab_hosts` in Kiro Crew's
-`config.json` and resolves to a public address.
+`config.json` and resolves to a public address. The app tests changes with pytest:
+when the Python that runs Kiro Crew has none, as in the desktop app, the first run
+or calibration downloads it once into your user cache folder.
 
 ## First run
 
@@ -160,7 +162,12 @@ starts but finds nothing, and its activity feed says why.
 - **What leaves your computer:** the repository is copied from GitHub or GitLab,
   and the draft pull or merge requests, their status and their checks go to and
   from it through your signed-in `gh` or `glab`. The agents' and chats' messages go to the AI model Kiro
-  Crew uses, like any other chat. Nothing is pushed or published without a draft
+  Crew uses, like any other chat. When the Python that runs Kiro Crew has no pytest,
+  the first run or calibration downloads pytest 9 with pip from your configured package
+  index into `kirocrew-auto-improvement/gate-pytest` in your user cache folder
+  (`~/.cache`, `~/Library/Caches` or `%LOCALAPPDATA%`). Uninstalling the app leaves
+  that folder; delete it yourself if you like, and the next run downloads it again.
+  Nothing is pushed or published without a draft
   pull request you review, or your confirmation for **Commit to the branch**.
 - **Turn it off:** **Apps → Library**, open the **⋯** menu on Auto-Improvement,
   choose **Disable**. A run in progress is stopped. Your data is kept.
@@ -181,7 +188,9 @@ that the host is not supported.
 The button was refused, and the page does not show why. The usual reasons are
 that the app's copy of the repository no longer has pushing switched off, or that
 Kiro Crew could not start the app's sandbox. Choose **Connect** again with the
-same address, which switches pushing off on the app's copy again, then try again. The ruler card saying **Not
+same address, which switches pushing off on the app's copy again, then try again. On
+the first run the app may also need to download pytest, so the computer must reach
+your package index once. The ruler card saying **Not
 calibrated** is not the reason: a run does not need it.
 
 **The run stopped with a message next to Start run.**
