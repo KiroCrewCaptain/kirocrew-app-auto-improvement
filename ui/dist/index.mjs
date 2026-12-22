@@ -2512,7 +2512,10 @@ var FOLDER_PREFIX = "Auto-Improve - ";
 /** Keep slot titles short enough to read in the folder's session list. */
 var TITLE_MAX = 48;
 function truncate(s, max = TITLE_MAX) {
-	return s.length > max ? s.slice(0, max).trimEnd() + "…" : s;
+	if (s.length <= max) return s;
+	let head = s.slice(0, max);
+	if (/[\ud800-\udbff]$/.test(head)) head = head.slice(0, -1);
+	return head.trimEnd() + "…";
 }
 /** Strip a component down to something safe to put in a filename.
 *
