@@ -1,5 +1,6 @@
 """The github_repo profile's measurement env passthrough uses the shared allowlist
-convention, ``platform_compat.env_key_allowed``.
+convention, ``env_key_allowed``, which the app copies from Kiro Crew's
+``platform_compat`` into ``backend/vendor_platform_compat.py``.
 
 Ported from the auto-improvement cases of Kiro Crew's
 ``test/test_env_allowlist_consolidation.py``. The passthrough is written
@@ -13,8 +14,8 @@ from __future__ import annotations
 
 import pytest
 
+from auto_improvement.backend import vendor_platform_compat
 from auto_improvement.profiles.github_repo import profile as gh_profile
-from kiro_crew import platform_compat
 
 _POSIX_ENVIRON = {
     "PATH": "/usr/bin",
@@ -57,7 +58,7 @@ class TestMeasurementPassthrough:
     def test_the_passthrough_admits_exactly_its_own_oracle(
         self, monkeypatch, tmp_path, windows: bool
     ) -> None:
-        monkeypatch.setattr(platform_compat, "IS_WINDOWS", windows)
+        monkeypatch.setattr(vendor_platform_compat, "IS_WINDOWS", windows)
         environ = _environ_for(windows)
         monkeypatch.setattr(gh_profile.os, "environ", dict(environ))
         env = gh_profile._measure_env(tmp_path)
@@ -67,6 +68,12 @@ class TestMeasurementPassthrough:
         assert admitted == {k for k in environ if k in gh_profile._MEASURE_ENV_PASSTHROUGH}
 
     def test_no_secret_is_admitted(self, monkeypatch, windows: bool) -> None:
-        monkeypatch.setattr(platform_compat, "IS_WINDOWS", windows)
+        monkeypatch.setattr(vendor_platform_compat, "IS_WINDOWS", windows)
         for secret in ("GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "SLACK_BOT_TOKEN", "KIRO_API_KEY"):
-            assert not platform_compat.env_key_allowed(secret, gh_profile._MEASURE_ENV_PASSTHROUGH)
+            assert not gh_profile.env_key_allowed(secret, gh_profile._MEASURE_ENV_PASSTHROUGH)
+
+    def test_the_fold_follows_the_platform(self, monkeypatch, windows: bool) -> None:
+        # The passthrough is all upper case, so only a mixed-case allowlist shows the
+        # Windows fold: SystemRoot arrives from a real Windows environ as SYSTEMROOT.
+        monkeypatch.setattr(vendor_platform_compat, "IS_WINDOWS", windows)
+        assert gh_profile.env_key_allowed("SYSTEMROOT", ("SystemRoot",)) is windows

@@ -157,7 +157,7 @@ class TestTools:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(mcp_server.progress, "read_progress", lambda: {"points": []})
-        monkeypatch.setattr(mcp_server.deps, "check_deps", lambda: {"ok": True})
+        monkeypatch.setattr(mcp_server.deps, "check_deps_for_chat", lambda: {"ok": True})
         assert mcp_server._tool_get_progress({}) == {"points": []}
         assert mcp_server._tool_get_deps({}) == {"ok": True}
 

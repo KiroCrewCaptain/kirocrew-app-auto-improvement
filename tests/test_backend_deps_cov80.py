@@ -417,6 +417,21 @@ class TestInstallDeps:
         leaked_prefix = token[: 200 - start]
         assert leaked_prefix and leaked_prefix not in out["error"]
 
+    def test_a_pip_failure_line_is_withheld_when_the_pass_cannot_run(
+        self, which: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Fail closed: a tail line the outbound pass cannot scan is not served."""
+        from auto_improvement.backend import redaction
+
+        def _boom(_text: str) -> Any:
+            raise RuntimeError("scanner down")
+
+        monkeypatch.setattr(redaction, "scrub_outbound", _boom)
+        monkeypatch.setattr(deps.subprocess, "run", lambda *a, **k: _proc(1, stderr="ERROR: no\n"))
+        out = deps.install_deps()
+        assert out["ok"] is False
+        assert out["error"] == "pip failed: [withheld: redaction unavailable]"
+
     @pytest.mark.parametrize(
         "exc",
         [OSError("no pip"), subprocess.TimeoutExpired(cmd="pip", timeout=300.0)],

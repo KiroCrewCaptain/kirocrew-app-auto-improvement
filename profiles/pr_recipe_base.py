@@ -44,10 +44,11 @@ import subprocess
 from pathlib import Path
 
 from ..backend import _host
+from ..backend.redaction import redact
+from ..backend.vendor_subprocess_utf8 import UTF8_TEXT
 from ..spine.git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
 
-redact_log_via_context = _host.need("platform.context", "redact_log_via_context")
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
+redact_log_line = _host.need_sdk("redact_log_line")
 
 logger = logging.getLogger(__name__)
 
@@ -104,10 +105,6 @@ def _redact_prose(text: str) -> str:
     The caller degrades to the durable queue, so a verified fix is never lost - it waits
     on disk for a human instead of being published unscanned.
     """
-    try:
-        redact = _host.require("security", "redact")
-    except Exception as exc:  # noqa: BLE001 - the scanner itself is unavailable
-        raise ProseRedactionUnavailable(f"redaction tooling unavailable: {exc}") from exc
     try:
         return redact(text or "")
     except Exception as exc:  # noqa: BLE001 - a scan that cannot run is not a clean scan
@@ -410,7 +407,7 @@ class ProviderPRRecipe:
                 "push failed for %s (git exit %s): %s",
                 branch,
                 proc.returncode,
-                redact_log_via_context((proc.stderr or "").strip())[:200],
+                redact_log_line((proc.stderr or "").strip())[:200],
             )
             return False, "push failed"
         return True, branch
@@ -493,7 +490,7 @@ class ProviderPRRecipe:
                 "%s draft failed for %s: %s",
                 self.cli,
                 fingerprint,
-                redact_log_via_context((proc.stderr or "").strip())[:200],
+                redact_log_line((proc.stderr or "").strip())[:200],
             )
             return f"QUEUED:{fingerprint}"
         return self._extract_ref(proc.stdout or "") or f"QUEUED:{fingerprint}"

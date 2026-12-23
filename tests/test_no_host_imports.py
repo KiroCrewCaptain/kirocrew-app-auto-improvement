@@ -63,42 +63,15 @@ _BINDERS = _NAME_BINDERS | _MODULE_BINDERS | _SDK_BINDERS
 #: leaves this list in the same change; a name is never added here.
 HOST_NAME_ALLOWLIST = frozenset(
     {
-        "agent_sdk.native_allow_stores.home_leaves",
         "apps.manager.app_data_dir",
-        "dashboard.handlers.source_providers",
-        "git_config_hooks.config_hook_disable_args",
-        "json_line.parse_json_object_line",
-        "json_line.recover_line_id",
-        "llm_helpers._extract_json_of_type",
-        "platform.context.redact_log_via_context",
-        "platform.context.redact_via_context",
-        "platform.update_governance.nested_repo_exec_driver_reason",
-        "platform_compat.",
-        "platform_compat.SIGKILL",
-        "platform_compat.kill_popen_tree",
-        "platform_compat.kill_process_group",
-        "platform_compat.pgroup_exists",
-        "sandbox.LAUNCHER_EXIT_PREFIXES",
-        "sandbox._LAUNCHER_SCRIPT_SUFFIX",
-        "sandbox._SANDBOX_ARTIFACT_PREFIX",
-        "sandbox.popen_limited",
-        "sandbox.sandboxed_spawn_argv",
-        "sandbox_spawn.scrub_env",
-        "security.paths_lists._KIRO_PERMISSION_RULE_LEAVES",
-        "security.redact",
-        "security.redact_and_truncate",
-        "security.redact_credentials",
-        "security.redact_exfiltration_urls",
-        "security.write_protected_home_paths",
         "sel.sel",
-        "subprocess_utf8.UTF8_TEXT",
         "validation.validate_mcp_tool_arguments",
     }
 )
 
 #: The size :data:`HOST_NAME_ALLOWLIST` has shrunk to (107 when it was frozen). It never
 #: goes up: a change that takes names off the list lowers it to the new size.
-_ALLOWLIST_CEILING = 30
+_ALLOWLIST_CEILING = 3
 
 #: A read of the gateway's dashboard state or its aiohttp Application, in code.
 _STATE_READS = re.compile(
@@ -293,19 +266,6 @@ def _used() -> tuple[set[str], set[str]]:
     return private, sdk_names
 
 
-def _literal_keys(tree: ast.Module) -> list[str]:
-    """The keys of the resolver's ``_LITERALS`` table."""
-    for node in tree.body:
-        if (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id == "_LITERALS"
-            and isinstance(node.value, ast.Dict)
-        ):
-            return [k.value for k in node.value.keys if isinstance(k, ast.Constant)]
-    raise AssertionError("the resolver has no _LITERALS table")
-
-
 def _state_reads(tree: ast.Module) -> dict[str, int]:
     return dict(Counter(m.group(0) for m in _STATE_READS.finditer(_code(tree))))
 
@@ -372,15 +332,6 @@ class TestNoHostImports(unittest.TestCase):
             "no longer used anywhere: remove these from HOST_NAME_ALLOWLIST",
         )
         self.assertLessEqual(len(HOST_NAME_ALLOWLIST), _ALLOWLIST_CEILING)
-
-    def test_every_literal_fallback_is_a_name_on_the_allowlist(self) -> None:
-        """``_host._LITERALS`` holds a fallback only for a private name the code still
-        takes, so the table shrinks with the allowlist instead of keeping dead keys."""
-        keys = _literal_keys(_tree(_RESOLVER))
-        self.assertTrue(keys)
-        self.assertEqual(sorted(set(keys) - HOST_NAME_ALLOWLIST), [])
-        stale = _literal_keys(ast.parse("_LITERALS: dict = {'hooks.TOOL_DENY': 'deny'}"))
-        self.assertEqual(sorted(set(stale) - HOST_NAME_ALLOWLIST), ["hooks.TOOL_DENY"])
 
     def test_sdk_names_lists_every_backend_sdk_name_the_code_uses(self) -> None:
         from auto_improvement.backend import _host

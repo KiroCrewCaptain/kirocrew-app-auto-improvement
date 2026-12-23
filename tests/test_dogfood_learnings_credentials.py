@@ -83,13 +83,13 @@ class TestBrowserServedFeedsFailClosed:
     """
 
     def test_the_activity_feed_withholds_unscannable_text(self, monkeypatch) -> None:
-        import kiro_crew.security as security_mod
+        from auto_improvement.backend import redaction
         from auto_improvement.backend import runner as R
 
         def _boom(_t):
             raise RuntimeError("scanner down")
 
-        monkeypatch.setattr(security_mod, "redact", _boom)
+        monkeypatch.setattr(redaction, "scrub_outbound", _boom)
         secret = "aws_secret_" "access_key=wJalrXUtnFEMI0K7EXAMPLE"
         out = R._redact_activity(
             {"t": 1.5, "agent": {"kind": "tool", "detail": secret}, "ok": True}
@@ -101,13 +101,12 @@ class TestBrowserServedFeedsFailClosed:
         assert "withheld" in out["agent"]["detail"]
 
     def test_the_watcher_log_withholds_unscannable_text(self, monkeypatch) -> None:
-        import kiro_crew.security as security_mod
-        from auto_improvement.backend import pr_watchers
+        from auto_improvement.backend import pr_watchers, redaction
 
         def _boom(_t):
             raise RuntimeError("scanner down")
 
-        monkeypatch.setattr(security_mod, "redact", _boom)
+        monkeypatch.setattr(redaction, "scrub_outbound", _boom)
         out = pr_watchers._redact("aws_secret_" "access_key=wJalrXUtnFEMI0K7EXAMPLE")
         assert "wJalrXUtnFEMI0K7EXAMPLE" not in out
         assert "withheld" in out
@@ -142,11 +141,10 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
     protection was inert for exactly the code that most needs it: the target repository's
     pytest, including a candidate's agent-authored conftest.
 
-    The candidate checker bind-mounts an empty dir over the PARENT of each write-protected
-    path (`push_policy.write_protected_targets`). The gate's `_run` hides the whole data home
-    (`hide_data_home`) and the same parents outside it, a folder that holds a data home
-    replaced by the folders in it (`write_protected_targets_beside`). Raised by the GPT
-    review of this branch.
+    `push_policy.write_protected_targets` names the PARENT of each write-protected path. The
+    gate's `_run` and the candidate checker hide the whole data home (`hide_data_home`) and
+    the same parents outside it, a folder that holds a data home replaced by the folders in
+    it (`write_protected_targets_beside`). Raised by the GPT review of this branch.
     """
 
     def test_the_masked_targets_are_directories_that_exist(self) -> None:
@@ -207,25 +205,46 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
     def test_the_run_helper_passes_the_mask_to_the_sandbox(self) -> None:
         """Structural: resolving the mask is useless unless each spawn actually passes it.
 
-        The gate hides the whole data home and opens nothing but its working directory; the
-        candidate checker masks the write-protected parents."""
+        The gate and the candidate checker each hide the whole data home, the
+        write-protected folders beside it and kiro-cli's own folders, and open nothing but
+        the gate's working directory, with the one mask ``gate_child.gate_mask`` builds."""
         import inspect
 
         from auto_improvement.profiles.github_repo import profile as G
         from auto_improvement.spine import candidate_admission as A
+        from auto_improvement.spine import gate_child
 
-        src = inspect.getsource(G._run)
+        routed = inspect.getsource(G._run)
         assert (
-            "hide_data_home=_host.bound() or True" in src
-        ), "the gate's sandbox spawn does not hide the data home"
-        assert "extra_visible_dirs" not in src, "the gate re-opens a path in the sandbox"
+            "return run_gate_child(" in routed
+        ), "a gate step does not run through the gate's child"
+        mask = inspect.getsource(gate_child.gate_mask)
+        spawns = {
+            "gate": inspect.getsource(gate_child.run_gate_child),
+            "checker": inspect.getsource(A._ask_sdk),
+        }
         assert (
-            "extra_hidden_dirs=write_protected_targets()" in inspect.getsource(A)
-        ), "the candidate checker does not mask Kiro Crew's write-protected paths"
+            '"hide_data_home": _host.bound() or True' in mask
+        ), "the gate's mask does not hide the data home"
+        assert (
+            "hidden = write_protected_targets_beside(data_home)" in mask
+            and '"extra_hidden_dirs": hidden,' in mask
+        ), "the gate's mask does not mask Kiro Crew's write-protected folders"
+        assert (
+            '"hide_kiro_home": True,' in mask
+        ), "the gate's mask does not hide kiro-cli's own folders"
+        assert "extra_visible_dirs" not in mask, "the gate's mask re-opens a path in the sandbox"
+        for name, src in spawns.items():
+            assert "mask = gate_mask()" in src, f"the {name} does not take the gate's mask"
+            assert "extra_visible_dirs" not in src, f"the {name} re-opens a path in the sandbox"
+        assert "_spawn(**mask)" in spawns["gate"], "the gate's sandbox spawn drops its mask"
+        assert (
+            "**mask," in spawns["checker"]
+        ), "the candidate checker does not pass its mask to the sandbox"
 
     def test_the_gate_hides_every_write_protected_path(self, tmp_path, monkeypatch) -> None:
-        """Behavioural: every write-protected path whose parent the candidate checker masks is
-        hidden from the gate too, in a data home (`hide_data_home`) or in a folder
+        """Behavioural: every write-protected path whose parent `write_protected_targets` names
+        is hidden from the gate too, in a data home (`hide_data_home`) or in a folder
         `write_protected_targets_beside` names, and no such folder touches a ceiling."""
         from kiro_crew.agent_sdk.native_allow_stores import home_leaves
         from kiro_crew.apps.backend_sdk import data_home_mask, spawn
@@ -241,6 +260,9 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
             for rel in write_protected_home_paths()
             if rel not in set(home_leaves()) | set(_KIRO_PERMISSION_RULE_LEAVES)
         ]
+        # The rows the app masks, read through the backend SDK, are these: in this order,
+        # repeats kept, on the pinned host as it is.
+        assert P._masked_rows() == tuple(tmp_path / rel for rel in rows)
         for rel in rows:
             path = tmp_path / rel
             # A folder row is made as one, so the folder that holds the data home has it in.
@@ -300,13 +322,13 @@ class TestAgentTestsCannotWriteKiroCrewConfig:
 
     def test_a_broken_helper_still_runs_the_suite(self, monkeypatch) -> None:
         """Fail-soft: masking is defense-in-depth. Refusing to run any test would be worse."""
-        import kiro_crew.security as security_mod
+        from kiro_crew.apps import backend_sdk
         from auto_improvement.spine import push_policy as P
 
         def _boom():
             raise RuntimeError("unavailable")
 
-        monkeypatch.setattr(security_mod, "write_protected_home_paths", _boom)
+        monkeypatch.setattr(backend_sdk, "write_tier_home_paths", _boom)
         assert P.write_protected_targets() == ()
 
 
@@ -713,7 +735,7 @@ class TestCommitMessageRedactionFailsClosed:
             raise RuntimeError("scanner down")
 
         # Patch the name in the CONSUMING module: `redact` is imported at module scope
-        # there, so it is bound at import time and patching `kiro_crew.security` would
+        # there, so it is bound at import time and replacing `redaction.redact` would
         # leave the already-bound reference — and the real redactor — in place, silently
         # not exercising the broken-redactor path this test exists for.
         monkeypatch.setattr(commit_mod, "redact", _boom)
@@ -724,13 +746,13 @@ class TestCommitMessageRedactionFailsClosed:
         assert subject == "auto-improvement: apply verified change deadbeefcafe"
 
     def test_driver_commit_message_falls_back_on_a_broken_redactor(self, monkeypatch) -> None:
-        import kiro_crew.security as security_mod
+        from auto_improvement.backend import redaction
         from auto_improvement.spine.driver import Driver
 
         def _boom(_t):
             raise RuntimeError("scanner down")
 
-        monkeypatch.setattr(security_mod, "redact", _boom)
+        monkeypatch.setattr(redaction, "scrub_outbound", _boom)
         out = Driver._redact_commit_message("leak aws_secret_" f"access_key={_GLPAT}")
         assert _GLPAT not in out
         assert out == "auto-improvement: apply verified change"
@@ -1033,7 +1055,7 @@ class TestCommitErrorsReachTheBrowserRedacted:
     """The commit route returned `str(result.get("error"))` verbatim, and `commit.py` built
     that value from a raw fixed-bound slice of git stderr — which quotes the ref, the
     path, and whatever a repository's own hooks printed. (`commit.py` now scrubs its
-    stderr at the source with `redact_via_context`; this route-level pass stays as the
+    stderr at the source with `redaction.redact`; this route-level pass stays as the
     output-boundary backstop.)
 
     This was latent while nothing rendered it. D-97 (surfacing a refused commit at the finding

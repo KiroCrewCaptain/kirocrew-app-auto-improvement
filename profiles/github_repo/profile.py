@@ -81,9 +81,11 @@ import sys
 import time
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 
+from ...backend.redaction import redact
+from ...backend.vendor_platform_compat import env_key_allowed
 from ...spine import agent_discovery
 from ...spine import scope as scope_util
 from ...spine.contracts import (
@@ -96,13 +98,10 @@ from ...spine.contracts import (
     Measurement,
     StageBreakdown,
 )
+from ...spine.gate_child import run_gate_child
 from ...spine.profile import CalibrationParams, ProfileFieldAliases
 
-platform_compat = _host.need_module("platform_compat")
 IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
-redact_via_context = _host.need("platform.context", "redact_via_context")
-run_sandboxed = _host.need_sdk("run_sandboxed")
-SandboxUnavailableError = _host.need_sdk("SandboxUnavailableError")
 
 logger = logging.getLogger(__name__)
 
@@ -285,6 +284,17 @@ def _shell_quoted(path: str | os.PathLike[str]) -> str:
     return f'"{quoted}{closing}"'
 
 
+def _powershell_single_quoted(text: str) -> str:
+    """*text* as a PowerShell single-quoted string, each single-quote character doubled.
+
+    The same rule as Kiro Crew's ``kiro_cli_bundle.powershell_single_quoted``, kept here
+    for the same reason as :func:`_shell_quoted`. PowerShell reads the ASCII apostrophe
+    and U+2018 to U+201B alike as a single quote.
+    """
+    body = "".join(ch * 2 if ch in "'\u2018\u2019\u201a\u201b" else ch for ch in text)
+    return f"'{body}'"
+
+
 def _run(
     argv: list[str], *, cwd: Path, timeout: float, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -306,67 +316,11 @@ def _run(
     scrubs it, so measurement determinism survives the scrub.
 
     It runs in the gateway's own process (the run's worker thread, or a route's), so the
-    app is named by its context: ``hide_data_home=ctx``.
+    app is named by its context: ``hide_data_home=ctx``. The spawn and its masks are
+    ``spine/gate_child.py`` ``run_gate_child``, which the dependency report's pytest probe
+    shares.
     """
-    root = str(Path(cwd).resolve())
-    # STRICT, not the default "standard": "standard" deliberately leaves ~/.aws visible so
-    # a test suite can use the AWS CLI. But the code running here is agent-authored — a
-    # candidate's own conftest/reproducing test — which is precisely who must not see the
-    # operator's credentials. Measured on the author's host: under "standard" the child saw
-    # all 7 ~/.aws entries; under "strict", 0. The agent SPAWN was already switched to
-    # strict; this is the gate, the other place untrusted code executes.
-    #
-    # And the whole data home is hidden (`hide_data_home`, App Kit level 71). `mode="strict"`
-    # hides credential paths so agent-authored code cannot READ secrets, but it does not make
-    # the rest of the filesystem read-only — measured on this host: a strict-mode child
-    # appended to `~/.kiro/crew/config.json` and exited 0. The clones and worktrees live in
-    # this app's data directory, so the mask keeps exactly one folder open, read and write:
-    # the working directory, which the SDK resolves once and pins. Its ancestors and siblings
-    # stay hidden (the rest of the data directory, and for a worktree the clone's `.git` it
-    # points at), and the four governance ceilings stay readable, never writable.
-    # The write-protected folders outside the data home stay masked too (`~/.kiro/agents`,
-    # `~/.kiro/mates` and the rest of `~/.kiro`): `write_protected_targets_beside` names
-    # them without a folder that holds a ceiling, which the SDK refuses to hide.
-    # Belt and braces: strip credential-shaped names after layering, so neither the
-    # caller's dict nor a gap in the shared scrub list can hand a token to agent-authored
-    # test code. See `push_policy.CREDENTIAL_ENV_MARKERS`.
-    base_env = strip_credential_env({**os.environ, **(env or {})})
-
-    def _spawn(**mask: Any) -> subprocess.CompletedProcess[str]:
-        # Kernel RLIMIT ceiling (NPROC/NOFILE/CPU/AS) on top of the sandbox: a runaway
-        # conftest or a fork bomb in the agent's own test cannot exhaust the host running
-        # the gateway.
-        return run_sandboxed(
-            list(argv),
-            mode="strict",
-            env=base_env,
-            cwd=root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=timeout,
-            **mask,
-        )
-
-    data_home = _host.seam("data_home", level=26)
-    # A write-protected folder missing beside the data home is made first, empty and
-    # owner-only, so the mask hides it and the child cannot make it with a hook inside.
-    # One that is still not a folder the mask hides (it could not be made, or a file or a
-    # broken link sits at its name) refuses the step, with no unmasked fallback.
-    folders = make_write_protected_folders(data_home)
-    hidden = write_protected_targets_beside(data_home)
-    unmet = folders.unmet(hidden)
-    if unmet:
-        raise WriteProtectedFolderRefused(unmet)
-    try:
-        return _spawn(extra_hidden_dirs=hidden, hide_data_home=_host.bound() or True)
-    except SandboxUnavailableError:
-        # Windows has no sandbox backend, so no mask reaches a child there, and every child
-        # ran unmasked before this mask existed; it still does there, and only there. On
-        # every other host a mask that cannot apply refuses the step.
-        if not IS_WINDOWS:
-            raise
-        return _spawn()
+    return run_gate_child(argv, cwd=cwd, timeout=timeout, env=env)
 
 
 #: Host variables the measurement subprocess genuinely needs. An ALLOWLIST, so adding a
@@ -414,12 +368,12 @@ def _measure_env(tree: Path) -> dict[str, str]:
     # A few HOST variables are still required for a subprocess to run at all (PATH) or to
     # behave like a normal user session (HOME, TMPDIR, locale). Those are matched against
     # the named allowlist above via the shared convention (exact on POSIX, case-folded on
-    # Windows — see platform_compat.env_key_allowed), so the set is auditable and cannot
-    # silently grow to include a credential.
+    # Windows; see ``backend/vendor_platform_compat.py``), so the set is auditable and a
+    # credential cannot join it unnoticed.
     env: dict[str, str] = {
         name: value
         for name, value in os.environ.items()
-        if platform_compat.env_key_allowed(name, _MEASURE_ENV_PASSTHROUGH)
+        if env_key_allowed(name, _MEASURE_ENV_PASSTHROUGH)
     }
     env["PYTHONHASHSEED"] = "0"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -443,17 +397,6 @@ def _measure_env(tree: Path) -> dict[str, str]:
     # replacement — that is done with ``-o addopts=`` in :func:`_pytest_argv`.
     env["PYTEST_ADDOPTS"] = ""
     return env
-
-
-# The credential-env strip lives in ``spine/push_policy`` — ONE definition shared with the
-# agent spawn. It was duplicated here and there, and a duplicated security decision is how
-# the empty-allowlist inversion survived in one copy after being fixed in the other.
-from ...spine.push_policy import (  # noqa: E402
-    WriteProtectedFolderRefused,
-    make_write_protected_folders,
-    strip_credential_env,
-    write_protected_targets_beside,
-)
 
 
 def _xdist_argv() -> tuple[str, ...]:
@@ -981,7 +924,7 @@ class PytestBuildGate:
             # Redact BEFORE the bound: a candidate's test run can echo a credential,
             # and the slice can cut it mid-match into a fragment no downstream
             # redaction pass recognises.
-            detail=f"suite red (exit {proc.returncode}): {redact_via_context(tail[0])[:160]}",
+            detail=f"suite red (exit {proc.returncode}): {redact(tail[0])[:160]}",
             failing_tests=failing,
         )
 
@@ -1226,9 +1169,18 @@ class PytestBugRunner:
     def agent_test_hint(self, worktree: Path) -> str:
         """The exact test command the gate itself uses, handed to the fix-authoring
         agent. Without it the agent burns ~20 minutes per candidate hunting for an
-        interpreter that has the dependencies — this one already does."""
-        root = _shell_quoted(_repo_root(Path(worktree) / "src"))
-        return f"cd {root} && {_shell_quoted(sys.executable)} -m pytest -q <test_path>"
+        interpreter that has the dependencies — this one already does.
+
+        On Windows the agent's shell is PowerShell: 5.1 has no ``&&``, so ``if ($?)``
+        gates the run on the folder change, and a quoted command word runs only
+        behind the call operator ``&``."""
+        root = _repo_root(Path(worktree) / "src")
+        if IS_WINDOWS:
+            return (
+                f"Set-Location -LiteralPath {_powershell_single_quoted(str(root))}; "
+                f"if ($?) {{ & {_powershell_single_quoted(sys.executable)} -m pytest -q <test_path> }}"
+            )
+        return f"cd {_shell_quoted(root)} && {_shell_quoted(sys.executable)} -m pytest -q <test_path>"
 
 
 # ── ③ the edit allowlist: source in, tests-of-record out ────────────────────

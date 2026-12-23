@@ -3,11 +3,10 @@
 Replaces the upstream app's review-service client, which spoke to an internal
 service over ``curl`` with a cookie from disk (303 lines of auth plumbing, SSO
 redirect handling, and a proprietary analyzer-status vocabulary). None of that survives:
-Kiro Crew already ships a provider-neutral GitHub/GitLab PR reader at
-``kiro_crew.dashboard.handlers.source_providers``, which is cached (30 s TTL),
-coalesces concurrent fetches for one URL, redacts credentials out of provider
-payloads, and resolves the ``gh``/``glab`` binaries through a validated
-allowlist. This module is a thin, app-specific *interpreter* on top of it.
+the gateway hands the app ``ctx.source`` (App Kit level 97, ``permissions.pullRequests``),
+a read of a pull request and its checks through Kiro Crew's own provider-neutral
+reader and cache, under the owner's sign-in, answered as a redacted copy. This module
+is a thin, app-specific *interpreter* on top of it.
 
 What it adds over the raw provider payload is the single question the watcher
 loop needs answered: **is this PR done, does it need work, or is it blocked?**
@@ -205,6 +204,23 @@ def review_threads(pr: dict[str, Any]) -> list[dict[str, Any]]:
     return threads
 
 
+#: The status record's error when the gateway gives the app no ``ctx.source``.
+NO_SOURCE = (
+    "no ctx.source: this Kiro Crew reads no pull request for the app "
+    "(permissions.pullRequests must be declared)"
+)
+#: The one refusal the owner can lift from the app's page, and how.
+_REFUSAL_FIX = {"not_approved": ": approve the app's pull request permission on its page"}
+
+
+def _read_error(source: Any, exc: Exception) -> str:
+    """Why a ``ctx.source`` read did not answer, one line: refused, or failed."""
+    if isinstance(exc, getattr(source, "Refused", ())):
+        code = str(getattr(exc, "code", "") or "")
+        return f"pull request read refused ({code}){_REFUSAL_FIX.get(code, '')}"
+    return f"pull request read failed: {exc}"[:300]
+
+
 async def fetch_pr_status(url: str, *, refresh: bool = False) -> dict[str, Any]:
     """Fetch a PR and reduce it to the app's status record.
 
@@ -212,31 +228,31 @@ async def fetch_pr_status(url: str, *, refresh: bool = False) -> dict[str, Any]:
     a provider hiccup must degrade one row in the Changes table, never fail a
     whole run. This mirrors how the upstream original degraded on a stale auth
     cookie — minus the cookie.
+
+    The same holds for no ``ctx.source`` (:data:`NO_SOURCE`), a read the gateway refused
+    (``ctx.source.Refused``, an update's new permission the owner has not approved yet
+    included) and one that failed (``ctx.source.Failed``). Await it on the gateway's
+    event loop, the one the provider cache is bound to.
     """
-    # In-function ON PURPOSE, and one of `top-level-imports`' three documented exceptions:
-    # `try: import … except ImportError:` for an optional dependency. The app degrades to
-    # "provider unavailable" rather than failing to import, so a core layout change cannot
-    # take the whole builtin offline at gateway startup. Hoisting this to module scope was
-    # suggested by review; doing so would delete the guard, which is the point of it.
-    try:
-        sp = _host.require("dashboard.handlers", "source_providers")
-    except ImportError as exc:  # pragma: no cover - core always ships this
-        return {"ok": False, "error": f"source provider unavailable: {exc}", "url": url}
+    source = _host.seam("source")
+    if source is None:
+        return {"ok": False, "error": NO_SOURCE, "url": url}
 
     try:
-        pr = await sp.fetch_pull_request(url, refresh=refresh)
-    except Exception as exc:  # noqa: BLE001 - provider raises several error types
-        logger.info("PR fetch failed for %s: %s", url, exc)
-        return {"ok": False, "error": str(exc)[:300], "url": url}
+        pr = await source.pull_request(url, refresh=refresh)
+    except Exception as exc:  # noqa: BLE001 - refused, failed, or an error the seam did not name
+        error = _read_error(source, exc)
+        logger.info("PR fetch failed for %s: %s", url, error)
+        return {"ok": False, "error": error, "url": url}
 
     checks = list(pr.get("checks") or [])
     if refresh:
         # The full payload embeds a checks rollup, but an explicit refresh wants
         # the live check state, which has its own lighter endpoint.
         try:
-            checks = await sp.fetch_pull_request_checks(url)
+            checks = await source.pull_request_checks(url)
         except Exception as exc:  # noqa: BLE001
-            logger.debug("checks refresh failed for %s: %s", url, exc)
+            logger.debug("checks refresh failed for %s: %s", url, _read_error(source, exc))
 
     summary = summarize_checks(checks)
     enriched = {**pr, "unresolvedThreads": _count_unresolved(pr)}

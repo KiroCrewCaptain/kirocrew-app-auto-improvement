@@ -1,18 +1,11 @@
 {
   "name": "auto-improvement",
-  "version": "1.0.0",
+  "version": "1.0.13",
   "displayName": "Auto-Improvement",
   "description": "Measures a GitHub or GitLab repository before it changes it. Designs a calibrated performance metric (the ruler), proves the metric is trustworthy against a known win, then runs keep-or-revert improvement cycles: every candidate fix is written in an isolated worktree, gated against an edit allowlist and the repo's own tests, and kept only when the measured win clears the noise band. By default, survivors are drafted as GitHub pull requests or GitLab merge requests you review and publish yourself.",
   "author": "zedmor",
   "minKiroCrewVersion": "0.1.0",
-  "tags": [
-    "performance",
-    "code-quality",
-    "automation",
-    "agents",
-    "github",
-    "gitlab"
-  ],
+  "tags": ["performance", "code-quality", "automation", "agents", "github", "gitlab"],
   "highlights": [
     "Proves its own metric first — a run refuses to start on an untrustworthy ruler",
     "Every candidate is measured A/B, or RED/GREEN for bug fixes, never just 'looks right'",
@@ -29,16 +22,8 @@
       "windows"
     ]
   },
-  "skills": [
-    "skills/ai-discover",
-    "skills/metric-design"
-  ],
-  "agents": [
-    "agents/discovery.json",
-    "agents/pr-author.json",
-    "agents/scout.json",
-    "agents/engineer.json"
-  ],
+  "skills": ["skills/ai-discover", "skills/metric-design"],
+  "agents": ["agents/discovery.json", "agents/pr-author.json", "agents/scout.json", "agents/engineer.json"],
   "backend": {
     "routes": "backend.routes:register_routes",
     "hooks": {
@@ -72,21 +57,15 @@
       "/api/chat/folders",
       "/api/source/pull-request"
     ],
-    "events": [
-      "notification"
-    ],
+    "events": ["notification"],
     "network": true,
     "storage": true,
-    "members": true
+    "members": true,
+    "unattended": true
   },
   "dependencies": {
-    "commands": [
-      "git"
-    ],
-    "optionalCommands": [
-      "gh",
-      "glab"
-    ]
+    "commands": ["git"],
+    "optionalCommands": ["gh", "glab"]
   },
   "ui": {
     "pages": [

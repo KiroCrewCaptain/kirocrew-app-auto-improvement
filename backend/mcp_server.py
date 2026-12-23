@@ -26,10 +26,9 @@ from typing import Any, Callable
 
 
 from . import deps, progress, runner
+from .redaction import redact
+from .vendor_json_line import parse_json_object_line, recover_line_id
 
-parse_json_object_line = _host.need("json_line", "parse_json_object_line")
-recover_line_id = _host.need("json_line", "recover_line_id")
-redact = _host.need("security", "redact")
 sel = _host.need("sel", "sel")
 
 #: JSON-RPC 2.0 error codes used here.
@@ -191,9 +190,13 @@ def _tool_get_progress(_args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tool_get_deps(_args: dict[str, Any]) -> dict[str, Any]:
-    """Which external tools a run needs and whether they are present."""
+    """Which external tools a run needs and whether they are present.
 
-    return deps.check_deps()
+    This server starts no gate step, so it asks for the report that says so
+    (``deps.check_deps_for_chat``), whose pytest row asks only whether pytest is there.
+    """
+
+    return deps.check_deps_for_chat()
 
 
 #: Read-only tools, with the minimal schema ``tools/list`` needs. Every one is
@@ -308,16 +311,21 @@ def handle(request: dict[str, Any]) -> dict[str, Any] | None:
         # and an unknown key was silently ignored instead of refused. The shared validator
         # is fail-closed for exactly this boundary (untrusted `tools/call`), so use it
         # rather than a local check that would drift from the schema in `_schema()`.
-        # Stays function-local, unlike `redact`/`sel` which were hoisted: this one has an
-        # explicit `except ImportError` fallback, which is the `top-level-imports` rule's
-        # documented optional-dependency exemption. Hoisting it would make an absent
-        # validator an import-time crash of the whole server instead of a skipped check.
+        # Resolved at call time, so a gateway without the check still starts the server and
+        # answers `initialize` and `tools/list`; a `tools/call` it cannot check is refused
+        # here, never let through. `_host` reports a missing check as `HostCapabilityMissing`,
+        # an `ImportError`: the module does not import, it lacks the name, or (through
+        # `require_sdk`) the SDK is below the app's level. An `ImportError` raised by the
+        # check itself means it did not run either.
         try:
             validate_mcp_tool_arguments = _host.require("validation", "validate_mcp_tool_arguments")
 
             validate_mcp_tool_arguments(args, _input_schema(name))
-        except ImportError:  # pragma: no cover - the validator ships with the package
-            pass
+        except ImportError:
+            _audit(
+                safe_name, outcome="denied", request_id=req_id, error="argument_check_unavailable"
+            )
+            return _error(req_id, _INVALID_PARAMS, "invalid arguments: argument check unavailable")
         except Exception as exc:  # noqa: BLE001 - a schema violation is a client error
             # Redacted like the other error paths: a schema validator quotes the OFFENDING
             # VALUE, which is caller-supplied, so this reaches the model too. Not named by

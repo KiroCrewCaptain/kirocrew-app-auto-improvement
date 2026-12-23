@@ -1,7 +1,7 @@
 """Every place the app reaches the gateway, and what it does when the gateway lacks it.
 
 * ``_host.need`` binds the gateway's own object when it has one; otherwise a stand-in
-  that REFUSES every use (and is falsy), or a pure constant's host literal.
+  that REFUSES every use (and is falsy).
   ``_host.require`` (a call-time lookup) raises ``HostCapabilityMissing``, an
   ``ImportError``, as the built-in's failed import did. Every missing name is reported
   through ``ctx.health``.
@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import os
-import signal
+import shutil
 import stat
 import subprocess
 import sys
@@ -85,24 +85,6 @@ class TestResolution:
         with pytest.raises(ImportError):
             _host.require_module("acp")
         assert not _host.need_module("platform_compat")
-
-    def test_a_pure_constant_falls_back_to_the_hosts_literal(self, no_host: None) -> None:
-        assert _host.need("subprocess_utf8", "UTF8_TEXT") == {
-            "text": True,
-            "encoding": "utf-8",
-            "errors": "replace",
-        }
-        assert _host.need("sandbox", "_LAUNCHER_SCRIPT_SUFFIX") == ".py"
-        assert _host.require("platform_compat", "SIGKILL") == getattr(signal, "SIGKILL", 9)
-
-    def test_every_literal_fallback_is_the_hosts_current_value(self) -> None:
-        """The fallbacks restate the pinned host; a host that changed one fails here."""
-        import importlib
-
-        for key, literal in _host._LITERALS.items():
-            module, _, name = key.rpartition(".")
-            with pytest.MonkeyPatch.context():
-                assert getattr(importlib.import_module(f"kiro_crew.{module}"), name) == literal, key
 
 
 @pytest.fixture
@@ -233,6 +215,38 @@ class TestBackendSdkAlone:
         del hosts[_host.SDK]
         assert _host.sdk("rmtree_force") is None
 
+    def test_an_sdk_at_level_97_gives_the_app_no_spawn_and_no_host_git_check(
+        self, hosts: dict[str, Any]
+    ) -> None:
+        """The floor is level 98, where the hook listing and the nested-repository check for
+        a git this process runs itself are published: an SDK below it, one level older
+        included, gives neither of them, nor the spawns the gate and the admission checker
+        run through, so every host-side git call and both spawns refuse, and no private
+        name is taken in their place."""
+        assert _host.REQUIRED_SDK_LEVEL == 98
+        taken = {
+            "run_sandboxed": object(),
+            "run_sandboxed_async": object(),
+            "git_hook_disable_args_unsandboxed": object(),
+            "nested_repo_driver_reason_unsandboxed": object(),
+        }
+        hosts["kiro_crew.sandbox"] = SimpleNamespace(
+            sandboxed_spawn_argv=object(), popen_limited=object()
+        )
+        hosts["kiro_crew.git_config_hooks"] = SimpleNamespace(config_hook_disable_args=object())
+        hosts["kiro_crew.platform.update_governance"] = SimpleNamespace(
+            nested_repo_exec_driver_reason=object()
+        )
+        for level in (93, 94, 97):
+            hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=level, **taken)
+            for name in taken:
+                assert _host.sdk(name) is None, (level, name)
+                with pytest.raises(_host.HostCapabilityMissing, match=name):
+                    _host.need_sdk(name)()
+        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=98, **taken)
+        for name, value in taken.items():
+            assert _host.sdk(name) is value, name
+
     def test_an_sdk_that_cannot_load_provides_nothing(self, hosts: dict[str, Any]) -> None:
         class _Sdk:
             def __getattr__(self, name: str) -> Any:
@@ -240,6 +254,37 @@ class TestBackendSdkAlone:
 
         hosts[_host.SDK] = _Sdk()
         assert _host.sdk("rmtree_force") is None
+
+    def test_the_sdk_seam_level_is_the_level_the_sdk_reports(
+        self, hosts: dict[str, Any]
+    ) -> None:
+        """What a keyword added to an SDK name later is detected by: the SDK's own number,
+        at any level, and 0 for one that is absent or cannot be read."""
+        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=93)
+        assert _host.sdk_seam_level() == 93
+        hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=_host.REQUIRED_SDK_LEVEL - 1)
+        assert _host.sdk_seam_level() == _host.REQUIRED_SDK_LEVEL - 1
+        for level in (True, "99", None):
+            hosts[_host.SDK] = SimpleNamespace(SDK_LEVEL=level)
+            assert _host.sdk_seam_level() == 0, level
+        hosts[_host.SDK] = SimpleNamespace()
+        assert _host.sdk_seam_level() == 0
+        del hosts[_host.SDK]
+        assert _host.sdk_seam_level() == 0
+        assert _host.missing_names() == []
+
+    def test_an_sdk_whose_level_cannot_be_read_reports_none(
+        self, hosts: dict[str, Any]
+    ) -> None:
+        class _Sdk:
+            def __getattr__(self, name: str) -> Any:
+                raise ImportError(name)
+
+        hosts[_host.SDK] = _Sdk()
+        assert _host.sdk_seam_level() == 0
+
+    def test_on_the_pinned_host_the_sdk_level_is_the_contexts(self, bound_ctx: Any) -> None:
+        assert _host.sdk_seam_level() == _host.sdk_level(bound_ctx) >= _host.REQUIRED_SDK_LEVEL
 
     def test_require_sdk_with_a_name_alone_refuses_and_records_it(
         self, hosts: dict[str, Any]
@@ -344,6 +389,21 @@ class TestCapabilityReport:
             "names this app takes are not provided, and the operations that need them refuse"
         ]
 
+    def test_a_gateway_at_level_97_is_named_with_the_floor_message(self, bound_ctx: Any) -> None:
+        """The words an owner reads on a gateway one level below the floor: level 97 is
+        below 98, and the operations that need the SDK refuse."""
+        old = SimpleNamespace(
+            sdk_level=97,
+            require_owner=bound_ctx.require_owner,
+            audit=bound_ctx.audit,
+            lifecycle=_LIFECYCLE,
+            turns=_TURNS,
+        )
+        assert _host.capability_issues(old) == [
+            "App Kit level 97 is below 98: the backend SDK names this app takes are not "
+            "provided, and the operations that need them refuse"
+        ]
+
     def test_register_routes_reports_the_issues_through_health(self, bound_ctx: Any) -> None:
         bound_ctx.turns = None
         records = routes.register_routes(bound_ctx)
@@ -402,7 +462,13 @@ class TestDataDirectory:
         assert shipped_data_home.is_dir()
 
     @pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits")
-    def test_a_recreated_data_root_is_owner_only(self, shipped_data_home: Path) -> None:
+    def test_a_recreated_data_root_is_owner_only(
+        self, shipped_data_home: Path, tmp_path: Path
+    ) -> None:
+        # The fixture installs the data root; remove it and its app folder, so the call
+        # below is what makes them again.
+        assert shipped_data_home.resolve().is_relative_to(tmp_path.resolve())
+        shutil.rmtree(shipped_data_home.parent)
         store.data_dir()
         for path in (shipped_data_home, shipped_data_home.parent):
             assert stat.S_IMODE(path.stat().st_mode) == 0o700, path

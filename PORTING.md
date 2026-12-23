@@ -30,7 +30,7 @@ kirodotdev/KiroCrew#33449 (a tighter push destination check in
 `backend/clone_setup.py`, with its tests in `tests/test_dogfood_learnings_clone.py`). The
 wheel copy's other changes since then are test relocations into its own `tests/` and
 comment rewording (#30076, #30043), which carry no behaviour. The test suite runs
-against Kiro Crew `main` `0c80aef64ec` (App Kit level 71, `tests/requirements.txt`).
+against Kiro Crew `main` `1fa24312a30` (App Kit level 98, `tests/requirements.txt`).
 
 The opt-in candidate admission check of kirodotdev/KiroCrew#32301 (#28012) is ported
 with its tests: `candidateAdmissionCommand` names a project evidence checker that both
@@ -38,15 +38,14 @@ keep paths ask before the provisional commit, and only a fresh, matching `admitt
 answer keeps the candidate (`spine/candidate_admission.py`, `spine/driver.py`,
 `backend/runner.py`, `docs/MANUAL.md` section 7, `tests/test_candidate_admission.py`).
 The checker runs in a `strict` sandbox like the tests', so `write_protected_targets` moved
-from `profiles/github_repo/profile.py` to `spine/push_policy.py`, which both spawns share,
-and `popen_limited` and `sandboxed_spawn_argv` resolve through `_host.need` as the other
-`kiro_crew.sandbox` names do. The tests' own spawn has since moved onto the backend SDK's
-`run_sandboxed` with `hide_data_home` (below); the checker keeps the private pair until
-its child can be stopped as a process group through the SDK. The checker leads its own process group, and when the
-check ends, by an answer or a timeout, the whole group is killed before the clone is
-checked (`platform_compat.kill_popen_tree`, `kill_process_group` and `pgroup_exists`,
-through `_host.need`). The checker is POSIX only: a configured command refuses the run
-on Windows, where a process it left running could not be stopped with it. Both as
+from `profiles/github_repo/profile.py` to `spine/push_policy.py`, which both spawns share.
+The tests run through the backend SDK's `run_sandboxed` with `hide_data_home`, the rows
+of `write_protected_targets_beside` (below) and `hide_kiro_home=True` (App Kit level 94),
+and the checker runs through `run_sandboxed_async` with the
+same mask. The checker leads its own process group, and when the check ends, by an
+answer or a timeout, the SDK kills the whole group before the clone is checked
+(`reap_group=True`). The checker is POSIX only: a configured command refuses the run on
+Windows, where a process it left running could not be stopped with it, as
 kirodotdev/KiroCrew#32301 does.
 
 GitLab support, kirodotdev/KiroCrew#22408, is ported with its tests: a repository URL
@@ -97,9 +96,9 @@ places the repository name where its word order puts it.
 kirodotdev/KiroCrew#36083 is ported with its tests: the tests' sandbox mask leaves out
 the kiro-cli permission-rule leaves the gateway puts on its write tier, as it leaves out
 each harness's own permission files, so the mask never hides all of `~/.kiro` from the
-target repository's pytest or the admission checker (`spine/push_policy.py`). The leaves
-come from the gateway's own list (`_host.fallback`); a gateway without that list has none
-of them on its write tier, and the mask is what it was. kirodotdev/KiroCrew#31863
+target repository's pytest or the admission checker (`spine/push_policy.py`). Both come
+from the backend SDK's `harness_permission_leaves()` (App Kit level 89), the gateway's
+own lists read at each call. kirodotdev/KiroCrew#31863
 (synthetic credentials in four test fixtures, from a test helper the pinned test host
 does not have) and kirodotdev/KiroCrew#35994 (a test docstring this copy never carried)
 change no behaviour and are not ported.
@@ -125,6 +124,14 @@ recorded as `STATUS_ERROR` instead of reading as "no change" and dropping the ag
 as `no_defect` (`spine/agent_runner_authoring.py`,
 `tests/test_ai_agent_runner_coverage.py`, `tests/test_dogfood_learnings_tracks.py`).
 
+kirodotdev/KiroCrew#53234 is ported with its tests (#133): a ledger row whose `ts` is not
+a finite number reads with `ts` 0, a row whose `fp`, `kind`, `target` or `status` is not a
+string is left out, and a row stamped more than one retry window ahead is not a recent
+miss, so it can be retried; where an object is expected, a well-formed file that holds a
+list or a scalar reads as the default, as a corrupt file does (`spine/ledger.py`,
+`backend/store.py`, `tests/test_ledger_malformed_rows.py`,
+`tests/test_store_read_json_shape.py`).
+
 Paths with a line number below refer to the snapshot commit. A **gap** is something the
 built-in gets from Kiro Crew that an external app has no public way to get yet;
 closing one is a Kiro Crew change (a generic, app-agnostic App Kit seam), not a
@@ -132,16 +139,24 @@ change here.
 
 ## What carried over unchanged
 
-- `app.json` `name` (`auto-improvement`), `version` (`1.0.0`), `author`,
+- `app.json` `name` (`auto-improvement`), `author`,
   `permissions`, `dependencies`, `platform`, `defaultEnabled: false`, `agents`,
   `skills`, the MCP server's key and auto-approved tools, and every display field
   (`displayName`, `description`, `tags`, `highlights`, `useCases`, `configuration`).
   `tests/test_manifest_contract.py` compares them with the built-in's manifest
-  (`tests/fixtures/builtin-app.json`), because adoption refuses a manifest that
-  widens a grant or forces the app off. `permissions.members` (App Kit level 31: the
-  app's own Bots, created, run through `ctx.turns` and retired, never anyone else's)
-  is declared by the built-in too, so adoption sees no widening. It is kept for one
-  job: retiring the Scout and Engineer Bots an earlier version made (below).
+  (`tests/fixtures/builtin-app.json`, the copy at kirodotdev/KiroCrew@c6a006f7287),
+  because adoption refuses a manifest that widens a grant or forces the app off.
+  This tree's `version` is never below the built-in's, in
+  `tests/fixtures/builtin-app.json`, so a release here can move ahead of it
+  (`test_the_version_is_never_below_the_builtins`).
+  `permissions.members` (App Kit level 31: the app's own Bots, created, run through
+  `ctx.turns` and retired, never anyone else's) is declared by the built-in too, so
+  adoption sees no widening. It is kept for one job: retiring the Scout and Engineer
+  Bots an earlier version made (below).
+  `permissions.unattended` is declared by the built-in too (kirodotdev/KiroCrew#50818),
+  which keeps it held until the owner approves it, so it is no widening either.
+  `permissions.agentTurns` and `agents/pr-fixer.json` remain ahead of that copy, the
+  only difference `tests/test_manifest_contract.py` names (gap 15).
 - `agents/*.json` and `skills/*/SKILL.md`, byte for byte but for the Scout's and the
   Engineer's tools and prompts (below), so the materialized agent
   names (`auto-improvement-discovery`, `-pr-author`, `-scout`, `-engineer`) and skill
@@ -191,8 +206,8 @@ change here.
 | App Store copy keys in the dashboard catalogs (`website/src/components/appstore/appManifest.ts:84-98`) | `l10n` block in `app.json` for the 11 non-English locales | The listing copy travels with the app. It is the `apps.autoImprovement.manifest` subtree of `ui/i18n/<locale>.json`, kept equal by a test. |
 | Refused clones quarantined by a marker file under `<data home>/quarantined-clones/`, a leaf every agent sandbox masks (`backend/clone_setup.py:487-642`, `sandbox._CREW_HIDDEN_LEAVES`) | One entry per refused clone (the SHA-256 of its path, and why) in the app's sealed record, `ctx.sealed_record` (App Kit level 54): `<data home>/host-exec-grants/auto-improvement.record.json`, which only the gateway writes, with a Security Event Log row on each write, and which every sandbox mounts read-only. Every clone an earlier version made, and the configured one, is set aside once (`clone_setup.retire_legacy_clones`), before clone setup, run start or calibration first decides on reuse, and the record says it ran. Run start and calibration also refuse a marked clone, as setup does | The folder was a private Kiro Crew path, and the sealed record is the public seam for a record an agent must not write. A marker is now readable by sandboxed code but still not writable. The old markers are not read, so the clones they could have refused are retired instead: each is renamed aside (the three newest set-aside copies of a clone are kept), and the next setup clones fresh. Without the seam, with an unreadable record, a record that cannot be written or one with no room left for a marker, every clone is refused; a marker that cannot be written (64 KiB cap included) leaves the clone renamed aside or removed. |
 | Disposable clones and worktrees under `AUTO_IMPROVEMENT_SCRATCH`, default `~/.autoimprove-scratch` (`backend/store.py`) | The `scratch` folder of `ctx.data_dir`, or an `AUTO_IMPROVEMENT_SCRATCH` that resolves strictly inside `ctx.data_dir` (`store.scratch_path`, `store.recorded_clone`, `store.lies_in_scratch`). Any other override is refused (`store.ScratchRootRefused`; the setup route answers 400 `scratch_refused`), with no fallback | A child's working directory stays open under the backend SDK's `hide_data_home` mask only when it lies strictly inside the app's own data directory (App Kit level 71), so the gate's test run can keep its worktree while the rest of the data home is hidden. The copies now count against the data directory: an uninstall that does not keep app data deletes them. `~/.autoimprove-scratch` is named once in the log and never read, moved or deleted, since it can hold candidate branches that were never pushed. A recorded clone outside the new root reads as no clone, so the next connect clones fresh; the PR watchers' sweep and cleanup, and the quarantine's set-aside, act on nothing outside it. |
-| The gate's test child through `sandbox.sandboxed_spawn_argv` and `sandbox.run_limited`, with the worktree as a visible dir and `write_protected_targets()` masked (`profiles/github_repo/profile.py` `_run`) | `run_sandboxed(mode="strict", cwd=<worktree>, hide_data_home=ctx, extra_hidden_dirs=write_protected_targets_beside(ctx.data_home))` from the backend SDK (`_host.need_sdk`); no visible-dir lift | `hide_data_home` hides every root of the data home except the child's working directory and the four governance ceilings, which stay readable and never writable. The gate runs in the gateway's process (an in-process hook, the run's worker thread or a route), where `hide_data_home=True` names no app, so it passes the context. The old mask hid `~/.kiro` whole, and that folder holds the default data home, which the SDK refuses to hide by an ancestor; `spine/push_policy.write_protected_targets_beside` replaces such a folder with the folders in it, the data home left out, so kiro-cli's agents, hooks, mates and sessions stay hidden. `~/.kiro` is split even when the live data home is elsewhere: the SDK names the ceilings at both default spellings whether or not they exist, so it refuses to hide `~/.kiro` whole in every layout. The default data homes it leaves out are `push_policy.CREW_HOME_PREFIXES`, a copy of `security.crew_home_prefixes()` that `tests/test_gate_data_home_mask.py` holds equal to the pinned host's, so no private name is added. Costs: the target repository's tests can read the four ceilings; the gate creates each write-protected folder missing from `~/.kiro` (`agents`, `hooks`, `mates`, `settings`, and `crew` when the live data home is elsewhere), empty and owner-only and never over a file, before each spawn (`push_policy.make_write_protected_folders`), because the child could otherwise create one with a hook or an agent spec inside; a linked `~/.kiro` is followed at that one level, so the folders are made where it points, and no link below it is followed; each folder is named under its parent's resolved path, the spelling a Seatbelt rule matches; a file or a broken link at one of those folders' names, or a folder that cannot be made, now refuses the gate (`push_policy.WriteProtectedFolderRefused`, naming the path, with no unmasked fallback), where the old mask hid `~/.kiro` whole; a regular file directly in `~/.kiro`, and a folder that is not write-protected made there after the child starts, are no longer hidden; for a worktree, the clone's `.git` it points at is hidden, so a test that runs `git` in it fails; when `src` itself holds the tests only `src` is open, not the repository root beside it. Where no mask can apply the step refuses, except on Windows, which has no sandbox backend and runs it unmasked as before; a Linux or macOS host with no backend that opted into unsandboxed runs now refuses the gate. |
-| No `minKiroCrewVersion`, no `license` | `"minKiroCrewVersion": "0.16.0"`, `"license": "Apache-2.0"` | The first Kiro Crew release line whose App Kit level carries every backend SDK name and context seam the app takes (`_host.REQUIRED_SDK_LEVEL`, 71, for `hide_data_home` on `run_sandboxed`) and `permissions.members` (level 36), the grant this manifest declares. The 0.15.x line (level 59) predates `hide_data_home`, and the 0.13.x (level 9) and 0.14.x (level 20) lines predate the grant. The 0.16.0 release, its release candidates included, must be cut from a commit at or after `0c80aef64ec`, the commit that brought level 71. Level 1 (structural route records, `ctx.require_owner`) came with 0.13.0, and a 0.12.x gateway's registry skips every record that is not its own `AppRoute`, so every route would answer 404 there. The licence is the repository's. |
+| The gate's test child through `sandbox.sandboxed_spawn_argv` and `sandbox.run_limited`, with the worktree as a visible dir and `write_protected_targets()` masked (`profiles/github_repo/profile.py` `_run`) | `run_sandboxed(mode="strict", cwd=<worktree>, hide_data_home=ctx, extra_hidden_dirs=write_protected_targets_beside(ctx.data_home))` and `hide_kiro_home=True` from the backend SDK (`_host.need_sdk`); no visible-dir lift. One spawn, `spine/gate_child.py` `run_gate_child`, which every gate step (`_run`) and the dependency report's pytest probe (`backend/deps.py` `gate_pytest_problem`) call | `hide_data_home` hides every root of the data home except the child's working directory and the four governance ceilings, which stay readable and never writable. The gate runs in the gateway's process (an in-process hook, the run's worker thread or a route), where `hide_data_home=True` names no app, so it passes the context. The old mask hid `~/.kiro` whole, and that folder holds the default data home, which the SDK refuses to hide by an ancestor; `spine/push_policy.write_protected_targets_beside` replaces such a folder with the folders in it, the data home left out, so kiro-cli's agents, hooks, mates and sessions stay hidden. `~/.kiro` is split even when the live data home is elsewhere: the SDK names the ceilings at both default spellings whether or not they exist, so it refuses to hide `~/.kiro` whole in every layout. The default data homes it leaves out are `push_policy.CREW_HOME_PREFIXES`, a copy of `security.crew_home_prefixes()` that `tests/test_gate_data_home_mask.py` holds equal to the pinned host's, so no private name is added. Costs: the target repository's tests can read the four ceilings; the gate creates each write-protected folder missing from `~/.kiro` (`agents`, `hooks`, `mates`, `settings`, and `crew` when the live data home is elsewhere), empty and owner-only and never over a file, before each spawn (`push_policy.make_write_protected_folders`), because the child could otherwise create one with a hook or an agent spec inside; a linked `~/.kiro` is followed at that one level, so the folders are made where it points, and no link below it is followed; each folder is named under its parent's resolved path, the spelling a Seatbelt rule matches; a file or a broken link at one of those folders' names, or a folder that cannot be made, now refuses the gate (`push_policy.WriteProtectedFolderRefused`, naming the path, with no unmasked fallback), where the old mask hid `~/.kiro` whole; for a worktree, the clone's `.git` it points at is hidden, so a test that runs `git` in it fails; when `src` itself holds the tests only `src` is open, not the repository root beside it. Where no mask can apply the step refuses, except on Windows, which has no sandbox backend and runs it unmasked as before; a Linux or macOS host with no backend that opted into unsandboxed runs now refuses the gate. The spawn also passes `hide_kiro_home=True` (App Kit level 94), so `~/.kiro` and a relocated `KIRO_HOME` are hidden whole, the four ceilings in them still readable and never writable: a file directly in `~/.kiro`, a folder made there after the child starts and everything in a relocated `KIRO_HOME` are hidden too. The split list and the folders made before the spawn stay as they are: removing them would change what the gate refuses, so that is a change of its own. A layout that keyword refuses (a `KIRO_HOME` that is or holds the home folder, or `~/.kiro/crew` linked to the live data home) refuses the step like any mask that cannot apply, and is never retried with the smaller mask. Where gate steps start (a run start, a calibration and `GET /deps`), the pytest probe runs through the same spawn from a new empty folder in the scratch root, which the mask opens to it as it opens a worktree, so it also makes the missing write-protected folders, and where a mask cannot apply it reports the step's own refusal (`SandboxUnavailableError`, `WriteProtectedFolderRefused` or a refused working folder) instead of a missing pytest. The stdio MCP server's `get_deps` starts no gate step and says so (`deps.check_deps_for_chat`): it runs as the agent's child, inside the agent's sandbox whenever the agent is sandboxed, where every masked spawn is refused, so its pytest row asks only whether pytest is there, through `run_sandboxed(mode="standard")` with no mask keyword from a new empty folder in the temporary folder, as the probe did before; inside a sandbox the child runs in the sandbox it is in, which holds `standard` whatever its tier. On either report a refusal carries a fix of its own, never the install-pytest one, and so does an operating-system error while the probe's empty folder is made (the scratch root included) or removed, which is about that folder; only an error from starting the child itself reads as an interpreter that could not run pytest. |
+| No `minKiroCrewVersion`, no `license` | `"minKiroCrewVersion": "0.17.0"`, `"license": "Apache-2.0"` | The first Kiro Crew release line whose App Kit level carries every backend SDK name and context seam the app takes (`_host.REQUIRED_SDK_LEVEL`, 98, for `git_hook_disable_args_unsandboxed` and `nested_repo_driver_reason_unsandboxed`, the hook listing and the nested-repository check for a git the app runs itself) and `permissions.members` (level 36), the grant this manifest declares. A 0.17.0 development build below level 98 passes this check, and the capability report names its level, every backend SDK name refusing. The 0.16.x line (level 66) and the 0.15.x line (level 59) predate `hide_data_home` (level 71), and the 0.13.x (level 9) and 0.14.x (level 20) lines predate the grant. Level 1 (structural route records, `ctx.require_owner`) came with 0.13.0, and a 0.12.x gateway's registry ignores every record that is not its own `AppRoute`, so every route would answer 404 there. The licence is the repository's. |
 | `AgentRunner`, a `claude -p --dangerously-skip-permissions` subprocess runner, with its launch and per-tool `auto-improvement-subprocess` audit rows and its `stream-json` feed parser (`spine/agent_runner_feed.py`); and `SessionAgentRunner`, the in-process provider-session runner that answered each permission request itself through the gateway's hook manager and transport floor, with its tool gate (`spine/agent_runner_gate.py`) and its Security Event Log approval rows (`spine/agent_runner.py`) | Deleted | No path constructs either: the run supervisor and the PR watchers run on the gateway's turn pool (`spine/turn_pool.py`), or run offline, and never fall back to a subprocess or a session of their own (`backend/runner.py` `_build_runner`, `backend/pr_watchers.py` `_make_runner`). The pool's own gate judges each call of a pooled turn. The private names only they used went with them: `platform_compat.kill_process_tree` with `AgentRunner`, and 21 with `SessionAgentRunner` and its gate. `AgentResult` moved to `spine/turn_pool.py`, and the fix-authoring step stays in `spine/agent_runner_authoring.py`. |
 | Two persistent Crew Members, `auto-improvement-scout` and `auto-improvement-engineer`, made at enable with their ids, memory stores and workspaces and recorded in `crew.json` (`backend/crew.py`), their turns run on the dashboard's session runtime borrowed through `app["state"]`, with a project-shadow scan of the work dir, member transcripts and `record_activity` (`spine/crew_runner.py`); the Engineer with `execute_bash`, `glob` and memory tools | Two unattended turns on `ctx.turns.pool()` (`spine/turn_pool.py` `PoolTeam`): the Scout (`agents/scout.json`: `fs_read`, `grep`) for the pre-push review, the Engineer (`agents/engineer.json`: `fs_read`, `grep`, `fs_write`) for the fix, each with `includeMcpJson: false` and no `allowedTools`. `backend/crew.py` and `spine/crew_runner.py` are deleted. At each start the Bots `crew.json` records are retired through `ctx.members.retire` (`backend/legacy_bots.py`) | The member runtime borrowed the gateway's session state and took 29 private names; the pool is the public seam, and the Bots have nothing left to do. The gateway judges the engine by positive identity (`agent_turn_unattended.unasked_tools_refusal`): every tool of both agents asks on KAS, so they run there, unattended; Kiro CLI and every other engine are refused with the discovery turn's messages, and an MCP tool, `glob` or `thinking` is refused on KAS too. In an unattended turn the pool refuses every shell command and MCP tool, so the shell steps the Engineer ran (RED, GREEN, the suite, the lint) are the gate's own sandboxed steps after the turn, as they already were for the verdict. Costs: the Engineer cannot run its test, the suite or a linter before it answers, and has no memory, so a first attempt is likelier to fail the gate (the calibration round that measures this is pending); runs on Kiro CLI or another engine are refused; a run is offline until `permissions.agentTurns` and `permissions.unattended` are approved; the member transcripts, the member activity rows and the Bots' editable rules are gone. Retiring a Bot deletes its threads, worktrees and private template copy, as the dashboard's delete does, and keeps its memory store. A Bot the gateway says is not the app's (`not_owned`, `member_changed`, `invalid_member`) is left alone and dropped from the record; any other refusal keeps it for the next start. The project-shadow scan is the gateway's: a turn runs the spec it registered from the app, and an agent it cannot tell is the app's is refused by name. |
 | The pre-push review read `base_ref...HEAD` itself through the reviewer's `Bash` (`spine/driver_publish.py` `_prepush_review_clean`) | The driver reads the fix commit's own diff with its pinned git (`git diff-tree -p -r --root HEAD`, the credential scan's range), cuts it at 120,000 characters with a notice, and hands it to the Scout fenced as untrusted data under a per-call token; the review may only read and search | `base_ref...HEAD` is empty when `base_ref` is the local branch the commit sits on, so the old review could pass a change it never saw. A review with no shell cannot run git, so the driver reads the diff. A diff the driver cannot read is an unavailable review, which falls back to the build and test signal as before. |
@@ -208,16 +223,16 @@ through `_host._host_attr` (`importlib`), so a missing one never breaks the load
 `ctx.require_owner`, `ctx.data_dir` and `ctx.sdk_level` (read with `getattr`, with
 `ctx.health`) — plus `ctx.lifecycle` of level 2 (run-start admission), `ctx.data_home`
 of level 26, `ctx.members` of level 36 (the retire of the earlier Bots), `ctx.turns` (the
-agent turns), `ctx.sealed_record` of level 54 (the clone quarantine markers), and no
-`ctx.embed`, because the app embeds nothing.
+agent turns), `ctx.sealed_record` of level 54 (the clone quarantine markers), `ctx.source`
+of level 97 (`permissions.pullRequests`: each pull request status, read through the
+gateway's own provider cache, `backend/pr_checks.py`), and no `ctx.embed`, because the
+app embeds nothing.
 
 Everything else it needs is a gateway internal. Where the built-in bound a name at
 import, `_host.need` binds the gateway's own object, or, when the gateway has none, a
 stand-in that REFUSES every use (calling it, reading an attribute, iterating, entering
-it raises `HostCapabilityMissing`, an `ImportError`) and is falsy; a pure constant
-falls back to the host's current literal (`_host._LITERALS`, each checked against the
-pinned host by `tests/test_host_seams.py`), and an exception class to a
-`HostCapabilityMissing` subclass. Where the built-in imported inside a function,
+it raises `HostCapabilityMissing`, an `ImportError`) and is falsy; an exception class
+falls back to a `HostCapabilityMissing` subclass. Where the built-in imported inside a function,
 `_host.require` raises `HostCapabilityMissing` there, so the function's own
 `try`/`except ImportError` (or `except Exception`) is its fail-closed branch, as it was.
 A missing sandbox therefore never becomes an unsandboxed spawn, a missing redactor never
@@ -226,8 +241,8 @@ becomes unredacted text, and a missing tool gate never becomes an approved tool 
 (`_host.capability_issues`).
 
 A name the gateway's public backend SDK (`kiro_crew.apps.backend_sdk`) publishes is
-taken from that SDK alone, from an SDK at `_host.REQUIRED_SDK_LEVEL` (71, the level of
-`hide_data_home` on `run_sandboxed`) or later, and
+taken from that SDK alone, from an SDK at `_host.REQUIRED_SDK_LEVEL` (98, the level of
+`git_hook_disable_args_unsandboxed` and `nested_repo_driver_reason_unsandboxed`) or later, and
 never as the private name it wraps: `_host.need_sdk(name)` binds it at import, with the
 same refusing stand-in as `_host.need` when the gateway lacks it (this interpreter's own
 value for `IS_WINDOWS`, and a `HostCapabilityMissing` subclass for `GitHookScanError`,
@@ -241,21 +256,49 @@ in place of `write_text_owner_only_in_home`; `reap_stale_tmp_packs`; `IS_WINDOWS
 (bound as `ConfigHookScanError`, the same class); `SealedRecordUnreadable`, the
 quarantine record's unreadable state; `gitlab_hosts` and
 `gitlab_ambient_token_allowed`; `current_process_identity` and `pid_identity_alive`;
+`redact_log_line` (level 96), the pass the operational log lines take (below);
 `configured_sandbox_mode` and `effective_sandbox_mode`, the run start's strict-or-consent
-check; `isolated_python_argv`, the dependency install's pip argv; and `run_sandboxed` and
-`SandboxUnavailableError`, the gate's test child and the refusal when its mask cannot apply. The do-not-pollute
+check; `isolated_python_argv`, the dependency install's pip argv; `run_sandboxed` and
+`SandboxUnavailableError`, the gate's test child (the gate's pytest probe's too), the stdio
+MCP server's pytest check, and the refusal when a mask cannot apply;
+and `write_tier_home_paths` and `harness_permission_leaves` (level 89), the write-only tier
+whose folders the gate's test child and the admission checker hide, and the rows that mask
+leaves out (`spine/push_policy._masked_rows`); and `git_hook_disable_args_unsandboxed` and
+`nested_repo_driver_reason_unsandboxed` (level 98), the hook listing and the
+nested-repository check every host-side git call passes (`spine/git_safety.py`). The do-not-pollute
 snapshot covers the home `ctx.data_home` names (level 26, read through `_host.seam`). The
 table below no longer lists any of them.
 
-`git_config_hooks.config_hook_disable_args` stays private, although the SDK publishes
-`git_hook_disable_args`. The SDK's listing runs inside the gateway's sandbox, for a git
-call run in that sandbox at the same tier and environment, while the app's host-side git
-calls run outside it: the listing would read the repository through another view than
-the call it guards, and on a host with no sandbox backend every host-side git call the
-app makes would be refused, not only the listing. It moves when those calls do. The SDK
-names that would change behaviour are not switched yet: `scrub_outbound` for
-`security.redact`, `security.redact_and_truncate` and `platform.context.redact_via_context`
-adds the blocked-link pass and changes what the tests patch.
+The two git names are the SDK's forms for a git the caller runs itself, not
+`git_hook_disable_args` (level 17) or `nested_repo_driver_reason` (level 81). Those two run
+their git inside the gateway's sandbox, for a git call run in that sandbox at the same tier,
+while the app's host-side git calls run outside it: they would read the repository
+through another view than the call they guard, and on a host with no sandbox backend
+every host-side git call the app makes would be refused. The level-98 names run their git
+in the app's own process, where the call runs, and they call the same gateway checks the
+app called before, `git_config_hooks.config_hook_disable_args` and
+`platform.update_governance.nested_repo_exec_driver_reason`, with the same arguments (the
+work tree, the caller's `env` for the listing, and `git` by name), so each answers as before.
+
+Outbound redaction is the SDK's `scrub_outbound` (level 7), taken in one place,
+`backend/redaction.py`: `redact(text)` for every outbound site (the error payloads, the
+display diff, the stdio MCP server's results and errors, commit subjects, PR prose, the
+activity feed and the watcher log lines) and `credential_findings(text)` for the push secret
+scan. It is the credential pass `security.redact`, `security.redact_and_truncate`,
+`security.redact_credentials`, `security.redact_exfiltration_urls` and
+`platform.context.redact_via_context` ran, then the host's active credential policy, then a
+suspicious link (one the dashboard would show as a Blocked link) replaced whole with
+`[REDACTED: suspicious URL to <domain>]`. The push scan refuses on the pass's credential
+count, which counts a credential inside a URL too, so it refuses what the two private
+scanners refused. Each caller keeps its own fail-closed answer when the pass raises: below
+the app's level, or on a host whose credential policy cannot be composed.
+The operational log lines in `spine/driver_commit.py`, `spine/driver_publish.py` and
+`profiles/pr_recipe_base.py` take the SDK's `redact_log_line` (level 96), which is
+`platform.context.redact_log_via_context` by reference, the pass the gateway runs on its own
+log lines: it runs the credential pass whatever the owner's redaction setting says, inside an
+output seam opened while that setting is off too, and withholds a line it cannot scan
+instead of raising. Each of the 12 call sites cuts the pass's result to its bound, never
+the text before the pass.
 
 The shape every name moves onto is already in `_host.py`. `_host.SDK` is the one host
 name the app spells out (every private name is built from it). `_host.sdk(name)`,
@@ -264,33 +307,27 @@ else, from an SDK at `REQUIRED_SDK_LEVEL` or later. `_host.seam(name, level=)` r
 the App Kit level that published it, and `_host.SDK_NAMES` lists the SDK names the app
 takes. `tests/test_no_host_imports.py` holds the reach to what it is today and lets it
 only shrink: every private name handed to `_host` is on a frozen allowlist (107 names
-when it landed, 30 now), and a change that stops using one removes it from the list. The reads of the dashboard state and `ctx.http_app` are pinned the same way, and
+when it landed, 3 now), and a change that stops using one removes it from the list.
+Eight small pure helpers are copies in the app instead, in `backend/vendor_*.py`:
+`subprocess_utf8.UTF8_TEXT`, `llm_helpers._extract_json_of_type`,
+`platform_compat.env_key_allowed`, the sandbox launcher's `LAUNCHER_EXIT_PREFIXES`,
+`_LAUNCHER_SCRIPT_SUFFIX` and `_SANDBOX_ARTIFACT_PREFIX`, and the stdio MCP server's line
+reader, `json_line.parse_json_object_line` and `json_line.recover_line_id`.
+`tests/test_vendored_host_helpers.py` holds each equal to the pinned host's. The reads of the dashboard state and `ctx.http_app` are pinned the same way, and
 none is left: the member session runtime the crew runner borrowed went with it.
 
 | Kiro Crew module | Names | Built-in call sites | What it does for the app | Without it | Seam Kiro Crew needs |
 |---|---|---|---|---|---|
-| `kiro_crew` | `platform_compat` | `profiles/github_repo/profile.py:83` | `platform_compat` (`env_key_allowed`, the measurement environment's allowlist match) | no measurement environment (refused) | `platform_compat` is the module App Kit already names for platform decisions (`docs/app-kit/manifest-reference.md`) |
-| `kiro_crew.agent_sdk.native_allow_stores` | `home_leaves` | `spine/push_policy.py:300` | each harness's own permission files, which the write-protected mask of the measurement and admission-check children leaves out | no measurement (refused) | a sensitive-path predicate on the context |
 | `kiro_crew.apps` | `teardown` | `backend/routes.py:26` | `teardown.register_app_disable_hook` | not used: `on_shutdown` replaces it | none |
 | `kiro_crew.apps.manager` | `app_data_dir` | `backend/store.py:31` | `app_data_dir` (only for the stdio MCP server, which has no context). The run-start admission that disable races goes through `ctx.lifecycle.admit` alone: the fallback to `app_lifecycle_lock` and `is_app_enabled` for a gateway below App Kit level 2 is gone, since the app requires a far later level | the MCP server has no data root (its tools refuse); without `ctx.lifecycle` a run start is refused (reported through `ctx.health`) | the data directory as an environment variable for an app's own child processes; the lifecycle read is `ctx.lifecycle` (#32648) |
-| `kiro_crew.dashboard.handlers` | `source_providers` | `backend/pr_checks.py:187` | `source_providers.fetch_pull_request{,_checks}`, the gateway's own GitHub client | no PR status (the page shows Unavailable) | a source-provider read API on the context |
+| `kiro_crew.dashboard.handlers` | `source_providers` | `backend/pr_checks.py:187` | `source_providers.fetch_pull_request{,_checks}`, the gateway's own GitHub client | not used: `ctx.source` (level 97, `permissions.pullRequests`) replaces it | none |
 | `kiro_crew.dashboard.handlers._shared` | `require_owner_dashboard_request` | `backend/routes.py:28` | `require_owner_dashboard_request` | not used: `ctx.require_owner` (level 1) replaces it | none |
-| `kiro_crew.git_config_hooks` | `config_hook_disable_args` | `spine/git_safety.py:77` | disable `hook.<name>.command` config hooks on every host-side git call over an agent-writable tree | no host-side git (every call refuses) | a hook listing for a host-side git call the SDK does not sandbox, or the host-side git calls moved into the sandbox |
-| `kiro_crew.json_line` | `parse_json_object_line`, `recover_line_id` | `backend/mcp_server.py:25` | the line-delimited JSON reader contract (stdio MCP server) | no MCP server | none needed: pure, could be restated |
-| `kiro_crew.llm_helpers` | `_extract_json_of_type` | `spine/agent_discovery.py:58` | `_extract_json_of_type` (parse a model's JSON answer) | no discovery parse | none needed: pure, could be restated |
-| `kiro_crew.platform.context` | `redact_log_via_context`, `redact_via_context` | `backend/clone_setup.py:34` `backend/commit.py:24` `backend/pr_watchers.py:62` `profiles/github_repo/pr_recipe.py:46` `profiles/github_repo/profile.py:84` `spine/driver.py:45` `spine/driver_commit.py:25` `spine/driver_publish.py:25` `spine/gate.py:36` | `redact_via_context` / `redact_log_via_context`: the active platform context's redaction (enterprise policy on top of the baseline) | every redaction refuses, so the text is withheld | `ctx.scrub` covers the in-gateway hooks; the worker threads and the stdio server need the same scrubber outside a request |
-| `kiro_crew.platform.update_governance` | `nested_repo_exec_driver_reason` | `spine/git_safety.py:78` | `nested_repo_exec_driver_reason`: refuse a nested repository's exec drivers | no host-side git (refused) | part of the hardened host-git helper |
-| `kiro_crew.platform_compat` | `SIGKILL`, `kill_popen_tree`, `kill_process_group`, `pgroup_exists` | `spine/candidate_admission.py` (kirodotdev/KiroCrew#32301) | `SIGKILL` (a literal), and the admission checker's process-group kill | the literal falls back; the helpers refuse | none: App Kit names `platform_compat` as the module apps route platform decisions through |
-| `kiro_crew.sandbox` | `LAUNCHER_EXIT_PREFIXES`, `_LAUNCHER_SCRIPT_SUFFIX`, `_SANDBOX_ARTIFACT_PREFIX`, `popen_limited`, `sandboxed_spawn_argv` | `backend/clone_setup.py:51` `spine/candidate_admission.py:36` (kirodotdev/KiroCrew#32301) | `sandboxed_spawn_argv` and `popen_limited` (the admission-check child in the gateway's OS sandbox), and the launcher's refusal prefixes and file-name affixes; the measurement child moved to the SDK's `run_sandboxed`, so `run_limited` left the list | no child process at all (never an unsandboxed one); the affixes fall back to the host's literals | an app-scoped sandboxed subprocess on the context |
-| `kiro_crew.sandbox_spawn` | `scrub_env` | `backend/deps.py:25` | `scrub_env`, the credential scrub of a child's environment | no dependency install (refused) | part of the sandboxed-subprocess seam |
-| `kiro_crew.security` | `redact`, `redact_and_truncate`, `redact_credentials`, `redact_exfiltration_urls`, `write_protected_home_paths` | `backend/commit.py:25` `backend/deps.py:26` `backend/mcp_server.py:26` `backend/pr_watchers.py:1615` `backend/routes.py:29` `backend/runner.py:408` `profiles/github_repo/pr_recipe.py:116` `spine/driver_commit.py:110` `spine/push_policy.py:211` `spine/push_policy.py:301` | `redact`, `redact_and_truncate`, `redact_credentials`, `redact_exfiltration_urls`, `write_protected_home_paths` | every redaction refuses and its text is withheld; a push is refused as unscannable; no measurement | `ctx.scrub` in the hooks; a scrubber reachable from the app's own threads and child processes |
-| `kiro_crew.security.paths_lists` | `_KIRO_PERMISSION_RULE_LEAVES` | `spine/push_policy.py:304` | the kiro-cli permission-rule leaves on the write tier, which the write-protected mask of the tests and the checker leaves out | nothing is left out: a gateway without the list has none of them on its write tier | part of a sensitive-path predicate on the context |
+| `kiro_crew.platform.context` | `redact_log_via_context` | `profiles/github_repo/pr_recipe.py:46` `spine/driver_commit.py:25` `spine/driver_publish.py:25` | `redact_log_via_context`: the active platform context's redaction for an operational log line, run whatever the owner's redaction setting says; a line it cannot scan is withheld | not used: the SDK's `redact_log_line` (level 96) replaces it | none |
 | `kiro_crew.sel` | `sel` | `backend/mcp_server.py:27` | `sel()`: the Security Event Log rows the stdio MCP server writes for its tool calls (the owner-route allows go through `ctx.audit`, below; the pooled turns' rows are the gateway's own) | the audit write fails, and a tool call it cannot record is refused | `ctx.audit` covers in-gateway rows; the stdio server needs the same sink |
-| `kiro_crew.subprocess_utf8` | `UTF8_TEXT` | `backend/clone_setup.py:46` `backend/deps.py:27` `backend/pr_watchers.py:64` `profiles/github_repo/pr_recipe.py:47` `spine/agent_discovery.py:60` `spine/agent_runner_authoring.py:24` `spine/driver.py:46` `spine/driver_publish.py:26` `spine/gate.py:38` `spine/proposer.py:29` `spine/scope.py:26` | `UTF8_TEXT`, the UTF-8 subprocess keywords | the host's current literal | none: a literal |
-| `kiro_crew.validation` | `validate_mcp_tool_arguments` | `backend/mcp_server.py:312` | `validate_mcp_tool_arguments` for the stdio server's tool calls | the call is refused | none needed: pure |
+| `kiro_crew.validation` | `validate_mcp_tool_arguments` | `backend/mcp_server.py:318` | `validate_mcp_tool_arguments` for the stdio server's tool calls | the call is refused before its tool runs: `INVALID_PARAMS` and a `denied` row | none needed: pure |
 
-The redaction and audit rows deserve a note. `ctx.scrub` and `ctx.audit` are App Kit
-level-0 seams. The row a route writes when the owner gate allows an action, and the row
+The audit row deserves a note. `ctx.audit` is an App Kit level-0 seam. The row a route
+writes when the owner gate allows an action, and the row
 for an allowed dependency install, go through `ctx.audit` (`_host.audit`), written by
 the gate itself through the same context it asked, off the event loop (`record` queues
 the row, but the first write of a process builds the log). The gateway attributes them
@@ -304,19 +341,19 @@ the new rows. These route rows can no longer read as the dashboard's; that is no
 true of the app as a whole, because the stdio MCP server's rows still go through the
 private `sel.sel`. A context without `ctx.audit`
 writes no row, the action still runs, and `ctx.health` names the gap. Redaction is not
-moved: it runs in the run supervisor's worker thread, the PR watchers' threads and the
-stdio MCP server's own process, none of which has a context, and one redactor for every
-path is what the built-in had. The MCP server's rows stay on `sel()` until that path
-gets the same sink.
+tied to a context: `scrub_outbound` is the pass `ctx.scrub.outbound` runs, for code that
+holds none, so the run supervisor's worker thread, the PR watchers' threads and the stdio
+MCP server's own process redact as the hooks would. The MCP server's rows stay on `sel()`
+until that path gets the same sink.
 
 ## Remaining gaps
 
 1. **The private names above.** Each is a module a Kiro Crew refactor can move. The
    stand-ins keep that failure closed and reported (`ctx.health`), but the part of the
    app that needs the name stops working until the name is back or a seam replaces it.
-   The seams that would retire most of them: an app-scoped sandboxed subprocess, a
-   scrubber and an audit sink reachable from an app's own threads and child processes,
-   and a public file helper.
+   The seams that would retire most of them: an app-scoped sandboxed subprocess, an
+   audit sink reachable from an app's own threads and child processes, and a public file
+   helper.
 2. **The MCP server's own-tool auto-approve after adoption (closed).** Adoption carries
    the app's stdio MCP server (#32637, E10 in
    `docs/system-specs/modules/app-kit-platform.md`): this tree starts it with a bare
@@ -408,17 +445,34 @@ gets the same sink.
     member-provisioning names and the crew runner's member-execution names are gone.
     `ctx.members` stays for `ctx.members.retire`, which removes the two Bots an earlier
     version made (`backend/legacy_bots.py`).
-14. **The admission checker's sandbox.** The gate's test child runs through the backend
-    SDK's `run_sandboxed` with `hide_data_home`, but the candidate admission checker still
-    goes through the private `sandbox.sandboxed_spawn_argv` and `sandbox.popen_limited`
-    with `write_protected_targets()`, because it must lead its own process group so that
-    the whole group can be stopped when the check ends, and the SDK has no sandboxed
-    `Popen` that does that yet. Its request names no clone and its child starts in the
-    checker's own directory. Under the default data home the clones now sit inside the
-    `~/.kiro` that mask hides, so a checker that went looking for one no longer finds it;
-    under a relocated data home nothing changes for it. When the SDK grows
-    that spawn the checker moves onto it with `hide_data_home`, and the four private names
-    go.
+14. **The admission checker's sandbox (App Kit level 94).** The candidate admission
+    checker runs through the backend SDK's `run_sandboxed_async` with the mask the gate's
+    test child gets, `hide_data_home`, `hide_kiro_home=True` and
+    `write_protected_targets_beside`, built for both spawns by `spine/gate_child.gate_mask`,
+    and `reap_group=True`
+    stops its whole process group when the check ends. Its request names no clone and its
+    child starts in the checker's own directory. The data home is hidden from it in every
+    layout, a relocated one included, and so are `~/.kiro` and a relocated `KIRO_HOME`,
+    whole: the four governance ceilings in them stay readable to it and are never
+    writable, as they are to the gate's tests, and nothing it makes in those folders
+    stays on the machine. Each write-protected folder missing from `~/.kiro` is made
+    before it starts, and a file at one of those names refuses it. A layout
+    `hide_kiro_home` refuses (a `KIRO_HOME` that is or holds the home folder, or
+    `~/.kiro/crew` linked to the live data home) refuses the check, which is never
+    retried with a smaller mask. An answer over 64 KiB still refuses
+    the candidate. Its stderr is still discarded: the SDK reads both pipes under one cap
+    and has no keyword for stderr, so the checker is started inside the sandbox through
+    `/bin/sh -c 'exec "$@" 2>/dev/null'` (`candidate_admission.STDERR_TO_NULL`), which
+    keeps its process and group. Two cases refuse where the old private spawn
+    admitted: a process the checker moved into a session of its own that keeps its
+    stdout open holds the read to the time limit, so the check times out; and a Linux or
+    macOS host with no sandbox backend that opted into unsandboxed runs no longer runs
+    the checker unsandboxed. A checker path that is missing or not executable is also
+    refused with its own return code. The app requires level 94 or later
+    (`_host.REQUIRED_SDK_LEVEL`, now 98), so the older spawn is gone: the private `sandbox.sandboxed_spawn_argv` and
+    `sandbox.popen_limited` with `write_protected_targets()`, the three `platform_compat`
+    kill helpers that stopped its group, and `platform_compat.SIGKILL`, the one constant
+    the app took with a literal fallback (`_host._LITERALS`, gone with it).
 15. **Discovery on the gateway's turn pool (App Kit levels 38, 43, 44).** Discovery's
     read-only turn is an unattended pooled task (`spine/turn_pool.py`,
     `ctx.turns.pool().run(..., unattended=True)`) on the app's own
@@ -433,11 +487,12 @@ gets the same sink.
     (`agent_turn_unattended.unasked_tools_refusal`, keyed on `ACP_BACKEND_KAS` and
     `ACP_BACKEND_KIRO`): KAS asks before every read and search, so discovery runs there;
     Kiro CLI does not, so it is refused there, and any other engine is refused as
-    unknown, each with its own message. The adoption pin cannot move to a tree that
-    declares `permissions.unattended` until Kiro Crew's built-in copy declares it too:
-    adoption refuses an unattended grant the copy did not hold
-    (`builtin_adoption_checks.widening_refusal`), so `tests/test_manifest_contract.py`
-    names the two flags and the new agent as the only difference from that copy.
+    unknown, each with its own message. Adoption refuses an unattended grant the
+    built-in copy did not hold (`builtin_adoption_checks.widening_refusal`). Kiro Crew's
+    copy declares `permissions.unattended` as of kirodotdev/KiroCrew#50818 and holds it
+    until the owner approves it, so the adoption pin can move to this tree with the
+    release handoff (below). `permissions.agentTurns` and `agents/pr-fixer.json` remain
+    ahead of that copy, the only difference `tests/test_manifest_contract.py` names.
     The PR watcher's turn is a pooled task too, on its own `auto-improvement-pr-fixer`
     agent, which declares exactly `fs_read`, `grep` and `fs_write`. The shell steps its
     agent used to run are the app's (`backend/pr_watcher_steps.py`): the suite through the
@@ -463,6 +518,7 @@ paths, plural forms by `Intl.PluralRules`.
 | `components/SimpleSelect` | `Select` from `@kirocrew/app-sdk/ui` (a native `<select>` on an older host, `ui/src/hostSdk.ts`) |
 | `hooks/useImeGuard` | `useImeGuard` from `@kirocrew/app-sdk` |
 | `components/ErrorNotice` (the clone failure, kirodotdev/KiroCrew#33128) | `ErrorNotice` from `@kirocrew/app-sdk/ui` |
+| `components/ConfirmDialog` `useConfirm` (Commit to the branch, this repository's #135, for kirodotdev/KiroCrew#15976) | `ui/src/host/ConfirmDialog.tsx`, restated over the SDK's `Modal` and `Btn` as the Meetings app restates it, with `components.confirmDialog.cancel` in all 12 catalogs. The commit asks in-app instead of through `window.confirm`, takes the finding and the repository, URL, clone and branch when the question opens, and ignores a Commit press on another finding while the question is open. It sends nothing when any of the four in the page's cached configuration has changed by the time the request goes out. A refused commit shows as an inline `ErrorNotice`. Tests: `ui/tests/AutoImprovementPage.coverage.test.tsx`, `ui/tests/autoImprovementFindingsTruncation.test.tsx`, `ui/tests/confirmAction.ts` (new) |
 | `Trans` from `react-i18next` (`autoImprovement.currentRepoLine`, kirodotdev/KiroCrew#33344) | `tSlot` in `ui/src/i18n.ts`: the catalog text split on the `<repo/>` tag, with the repository name a component child, never a translated value |
 | `i18n/t.i18nT`, `i18n/format.fmtDateFields` | `ui/src/i18n.ts` over the app's own catalogs (`fmtDateFields` reads the host's active locale) |
 | `store/chatSlice` `createSlot`, `deleteSlot`, `switchSlot`, `requestSlotFolderOpen` and `api.chatFolders` / `createChatFolder` / `chatSlotDetail` (`lib/agentSession.ts:24-30`) | `ui/src/host/chat.ts`: the same `POST /api/chat/slots`, `DELETE /api/chat/slots/<key>`, `GET /api/chat/slots/<key>?limit=1`, `GET`/`POST /api/chat/folders` over the scoped client; the session is opened with `useChatLauncher().openChat({slotKey})`; no folder expand (gap 10) |
@@ -498,7 +554,7 @@ the hook manager, the turn pool's checks, the redactor and the file helpers are 
 | (none) | `tests/test_run_start_admission.py` | Run start through `ctx.lifecycle.admit` (admitted, disabled, timed out, the host's real `AppLifecycleSDK`), and no private lifecycle name in the app; the refusal and the capability report on a context without the seam. |
 | The quarantine-marker cases of `src/kiro_crew/apps/builtins/auto_improvement/tests/test_clone_setup_idempotent.py` | `tests/test_clone_quarantine_record.py` | The markers are entries of the real `ctx.sealed_record` (location, read-only leaf, the Security Event Log row); no context, a gateway below level 54, an unreadable record, a failed write, the 64 KiB cap and a record with no room for another marker each fail closed; the one-time retirement of an earlier version's clones, the configured one included, before clone setup, run start and calibration; and run start and calibration refusing a marked clone. `tests/conftest.py` starts every other test after that retirement. |
 | (none) | `tests/test_scratch_root.py` | The clones' root is `<data_dir>/scratch`; an `AUTO_IMPROVEMENT_SCRATCH` that is relative, holds `..`, is the data directory itself, lies outside it, in another app's folder or behind a link out is refused with no fallback; `~/.autoimprove-scratch` is logged once and left as it is; a recorded clone outside the root reads as none; the PR watchers' sweep and cleanup never remove through a link out of the root. |
-| (none) | `tests/test_gate_data_home_mask.py` | The gate's spawn through the SDK's real checks with the gateway's chokepoint recorded: a worktree in the scratch folder is the one open folder and the data home is hidden; a repository outside the data home opens none; without the app's context a worktree in the data home is refused; the write-protected folders beside the data home stay hidden; only Windows falls back to an unmasked run; `write_protected_targets_beside`'s walk, links included, and the SDK refusing `~/.kiro` whole under a relocated data home; the missing write-protected folders made empty and owner-only, only where the mask splits, never over a file or through a link below a linked `~/.kiro`, which is followed and its folders hidden by their resolved names; a broken link or a file at a folder's name refusing the gate before any child is prepared, and a link to a folder there hidden by its name; the rows directly in `~/.kiro` pinned to its two folders; the host's own namespace and Seatbelt plans masking each folder under a linked `~/.kiro`; and a real child, through a linked `~/.kiro` too, that cannot plant a file in a folder that was missing. |
+| (none) | `tests/test_gate_data_home_mask.py` | The gate's spawn through the SDK's real checks with the gateway's chokepoint recorded: a worktree in the scratch folder is the one open folder and the data home is hidden; a repository outside the data home opens none; without the app's context a worktree in the data home is refused; the write-protected folders beside the data home stay hidden; only Windows falls back to an unmasked run; `write_protected_targets_beside`'s walk, links included, and the SDK refusing `~/.kiro` whole under a relocated data home; the missing write-protected folders made empty and owner-only, only where the mask splits, never over a file or through a link below a linked `~/.kiro`, which is followed and its folders hidden by their resolved names; a broken link or a file at a folder's name refusing the gate before any child is prepared, and a link to a folder there hidden by its name; the rows directly in `~/.kiro` pinned to its two folders; the host's own namespace and Seatbelt plans masking each folder under a linked `~/.kiro`; and a real child, through a linked `~/.kiro` too, that cannot plant a file in a folder that was missing; the spawn passing `hide_kiro_home=True` beside `hide_data_home`, a refusal of that mask refusing the step with no smaller retry, Windows's unmasked fallback carrying no mask, and, once the pinned host has the keyword, `~/.kiro` itself handed to the chokepoint; and every keyword of the gate's sandbox call, its mask built by `gate_child.gate_mask`. |
 | `website/src/apps/auto-improvement/*.test.tsx`, `website/src/test/autoImprovement*.test.ts(x)` | `ui/tests/` | No Redux store or router; requests go through the stub host client (`ui/tests/stubs/`). |
 | The auto-improvement halves of `website/src/test/agentSessionFolderResolve.test.ts` and `agentSessionSeedReceipt.test.ts` | `ui/tests/agentSession.test.ts` | Against `ui/src/host/chat.ts`, plus resume. The folder-expand cases are gone with the call (gap 10). |
 | (none) | `ui/tests/externalSeams.test.tsx` | The chat endpoints' requests, the refusal mapping, the seed wire, catalog coverage and fallback, the host `Select`. |
@@ -517,10 +573,11 @@ neutral fixture when the built-in leaves.
 The release that adds adoption still ships the built-in. A user's built-in record moves
 onto this repository at the commit Kiro Crew pins, on the restart after the tree is
 fetched and verified; a record that cannot move keeps running the built-in copy,
-unchanged. The tree takes backend SDK names at App Kit level 71 (`hide_data_home` on
-`run_sandboxed`; `ctx.sealed_record` is level 54) and declares `permissions.members`
-(level 36), so its pin row carries `minAppSdkLevel` 71: a gateway below that level keeps
-the built-in copy.
+unchanged. The tree takes backend SDK names at App Kit level 98
+(`git_hook_disable_args_unsandboxed` and `nested_repo_driver_reason_unsandboxed`;
+`hide_kiro_home` on `run_sandboxed` and `run_sandboxed_async` is level 94, `hide_data_home`
+level 71 and `ctx.sealed_record` level 54) and declares `permissions.members` (level 36), so
+its pin row carries `minAppSdkLevel` 98: a gateway below that level keeps the built-in copy.
 
 ## Release handoff: one commit for both pins
 
@@ -530,7 +587,7 @@ the ported tree.
 1. Call the full 40-hex SHA of this repository's `main` `C` (`git rev-parse HEAD`).
 2. In the Kiro Crew pin PR, move the built-in's `app.json` `version` to this tree's (a
    first adoption needs them equal), run
-   `python3 scripts/adoption_pin.py compute <this URL> C --min-sdk-level 71` and add the row it prints to
+   `python3 scripts/adoption_pin.py compute <this URL> C --min-sdk-level 98` and add the row it prints to
    `src/kiro_crew/apps/adoption-pins.json`; then `python3 scripts/adoption_pin.py verify`.
    Until that row exists the release adopts nothing, and the catalog row must not switch.
 3. The KiroCrewApps row for `auto-improvement` switches to `"type": "git"`, this URL,

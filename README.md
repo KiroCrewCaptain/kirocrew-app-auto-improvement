@@ -93,7 +93,7 @@ empty.</sub>
 4. The app installs switched off. Choose **Enable** on its page. It then shows up
    as **Auto-Improve** under **Apps** in the sidebar and in **Apps → Library**.
 
-What it needs: a Mac, Linux or Windows computer running Kiro Crew 0.15.0 or
+What it needs: a Mac, Linux or Windows computer running Kiro Crew 0.17.0 or
 later, where ordinary chats already work on Kiro Crew's default agent engine
 (with Kiro CLI or another engine chosen, a run is refused with a message that
 says so); `git` on the same computer, with the

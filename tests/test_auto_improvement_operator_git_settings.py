@@ -179,7 +179,7 @@ def test_a_candidate_with_trailing_whitespace_applies_byte_for_byte(
 
     if site == "queued":
         monkeypatch.setattr(commit_mod, "resolve_origin_url", lambda _config: "")
-        monkeypatch.setattr(commit_mod, "redact_via_context", lambda text: text)
+        monkeypatch.setattr(commit_mod, "redact", lambda text: text)
         out = commit_mod.materialize_queued_diff(
             clone=clone, branch="work", config={}, diff_text=patch
         )
@@ -625,7 +625,7 @@ def test_a_failed_reset_still_removes_a_non_ascii_file_the_candidate_added(tmp_p
     _g(clone, "add", "-A")
     (clone / ".git" / "index.lock").write_text("")
     _operator(monkeypatch, tmp_path)
-    monkeypatch.setattr(driver_commit, "redact_log_via_context", lambda text: text)
+    monkeypatch.setattr(driver_commit, "redact_log_line", lambda text: text)
     quiet = SimpleNamespace(error=lambda *_a: None, warning=lambda *_a: None)
     driver = SimpleNamespace(clone=clone, log=quiet)
 
@@ -811,7 +811,7 @@ def test_a_failed_reset_still_removes_a_file_with_a_name_git_quotes(tmp_path, mo
     _g(clone, "add", "-A")
     (clone / ".git" / "index.lock").write_text("")
     _operator(monkeypatch, tmp_path)
-    monkeypatch.setattr(driver_commit, "redact_log_via_context", lambda text: text)
+    monkeypatch.setattr(driver_commit, "redact_log_line", lambda text: text)
     quiet = SimpleNamespace(error=lambda *_a: None, warning=lambda *_a: None)
     driver = SimpleNamespace(clone=clone, log=quiet)
 

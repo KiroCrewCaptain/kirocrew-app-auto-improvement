@@ -582,12 +582,12 @@ class TestRedact:
     ) -> None:
         """Fail CLOSED: this is the only scan between agent output and the operator's
         screen, so an unscannable line must not be served."""
-        import kiro_crew.security as security
+        from auto_improvement.backend import redaction
 
         def _boom(text: str) -> str:
             raise RuntimeError("redaction engine unavailable")
 
-        monkeypatch.setattr(security, "redact", _boom)
+        monkeypatch.setattr(redaction, "scrub_outbound", _boom)
         assert W._redact("anything") == "[withheld: redaction unavailable]"
 
 

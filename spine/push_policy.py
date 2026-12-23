@@ -36,6 +36,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..backend.redaction import credential_findings
+
 logger = logging.getLogger(__name__)
 
 # Branches that direct-push must NEVER target, even with the operator's checkbox on.
@@ -195,8 +197,8 @@ def scan_content_for_secrets(text: str) -> tuple[bool, str]:
     proved, so a hit refuses the push and leaves the change in the durable local queue
     for a human. That is why this returns a verdict rather than cleaned text.
 
-    FAIL-CLOSED: if the scanners cannot be imported, the content is treated as unsafe.
-    An unscannable push is indistinguishable from an unscanned one.
+    FAIL-CLOSED: if the scanner is unavailable or cannot run, the content is treated as
+    unsafe. An unscannable push is indistinguishable from an unscanned one.
 
     The note is built from LITERALS and an integer COUNT only — never from the scanned
     text, the scanner's own findings, or an exception's message. Two reasons, and the
@@ -211,22 +213,21 @@ def scan_content_for_secrets(text: str) -> tuple[bool, str]:
        Keeping the note demonstrably independent of ``text`` is what makes the property
        checkable by a machine instead of arguable in a comment.
     """
-    try:
-        redact_credentials = _host.require("security", "redact_credentials")
-        redact_exfiltration_urls = _host.require("security", "redact_exfiltration_urls")
-    except Exception:  # noqa: BLE001 - no scanner, no push
-        # The exception message is deliberately dropped rather than interpolated: an
-        # ImportError text can carry a filesystem path, and this string gets logged.
-        logger.warning("credential scanners unavailable — refusing the push", exc_info=True)
+    if _host.sdk("scrub_outbound") is None:
+        # No scanner, no push. Nothing from the resolver is interpolated: its text can
+        # carry a filesystem path, and this line gets logged.
+        logger.warning("credential scanners unavailable, refusing the push")
         return False, SCAN_NO_SCANNER
     if not (text or "").strip():
         return True, SCAN_OK
-    _, cred_hits = redact_credentials(text)
-    _, exfil_hits = redact_exfiltration_urls(text)
-    # Only the COUNT crosses out of this function. The findings themselves are discarded
-    # here, in the one place that has them, so no caller can log them by accident.
-    total = int(len(list(cred_hits)) + len(list(exfil_hits)))
-    del cred_hits, exfil_hits
+    # The backend SDK's outbound pass, read for its credential count only. A credential
+    # inside a URL is one of those findings too. Only the COUNT crosses out of here: the
+    # findings never leave the pass, so no caller can log them by accident.
+    try:
+        total = credential_findings(text)
+    except Exception:  # noqa: BLE001 - a scan that cannot run is not a clean scan
+        logger.warning("content scan could not run, refusing the push")
+        return False, SCAN_NO_SCANNER
     if total:
         # Only a CODE leaves this function — not a message, and not the count. The count
         # was still a value derived from `text`, which is enough for a taint-tracking
@@ -272,7 +273,7 @@ def strip_credential_env(env: dict[str, str]) -> dict[str, str]:
 def write_protected_targets() -> tuple[str, ...]:
     """Directories to bind-mount empty so agent-authored tests cannot write Kiro Crew's config.
 
-    Derived from ``security.write_protected_home_paths()`` rather than hardcoded, so a path
+    Derived from the SDK's ``write_tier_home_paths()`` rather than hardcoded, so a path
     added to the platform list is covered automatically instead of drifting. Two details that
     were wrong in the first attempt, both found by measuring rather than reasoning:
 
@@ -289,15 +290,15 @@ def write_protected_targets() -> tuple[str, ...]:
     child is the TARGET REPOSITORY's pytest or the candidate admission checker, and neither
     has a legitimate reason to read Kiro Crew's own configuration. It is a superset of the 18
     per-file entries ``strict`` already hides there, and measured not to disturb the
-    interpreter. The admission checker takes this list as it is; the gate's test child
-    hides the whole data home through the SDK and takes it through
-    :func:`write_protected_targets_beside`.
+    interpreter. The gate's test child and the admission checker hide the whole data home
+    through the SDK and take this list through :func:`write_protected_targets_beside`.
 
-    Each harness's own permission files (``native_allow_stores``) are left out: they are on
-    the write tier only to refuse the agent's file-edit tools, and masking their parents
-    would hide whole harness config directories (``~/.claude``, ``~/.codex`` ...) from the
-    child, reads included. The kiro-cli permission-rule leaves are left out for the same
-    reason: masking their parents would hide all of ``~/.kiro``.
+    The rows the SDK's ``harness_permission_leaves()`` names are left out. Each harness's
+    own permission files are on the write tier only to refuse the agent's file-edit tools,
+    and masking their parents would hide whole harness config directories (``~/.claude``,
+    ``~/.codex`` ...) from the child, reads included. The kiro-cli permission-rule leaves
+    in that list are left out for the same reason: masking their parents would hide all
+    of ``~/.kiro``.
 
     Fail-soft: if the helper is unavailable the sandbox is still applied without the extra
     masking, which beats refusing to run any test at all.
@@ -313,18 +314,17 @@ def write_protected_targets() -> tuple[str, ...]:
 def _masked_rows() -> tuple[Path, ...]:
     """The write-protected rows :func:`write_protected_targets` masks, under the home directory.
 
-    Every row of ``security.write_protected_home_paths()`` but the ones it leaves out (its
-    docstring). Raises when the gateway has no such list.
+    Every row of the backend SDK's ``write_tier_home_paths()``, in its order and with its
+    repeats, but the ones ``harness_permission_leaves()`` names (see
+    :func:`write_protected_targets`). Both are read from the gateway at call time. Raises
+    when the gateway does not provide them.
     """
-    home_leaves = _host.require("agent_sdk.native_allow_stores", "home_leaves")
-    write_protected_home_paths = _host.require("security", "write_protected_home_paths")
-    # A gateway without this list puts no kiro-cli permission-rule leaf on its write
-    # tier, so there is nothing of its own to leave out: the stand-in is falsy.
-    rule_leaves = _host.fallback("security.paths_lists", "_KIRO_PERMISSION_RULE_LEAVES")
+    harness_permission_leaves = _host.require_sdk("harness_permission_leaves")
+    write_tier_home_paths = _host.require_sdk("write_tier_home_paths")
 
     home = Path.home()
-    write_only_leaves = set(home_leaves()) | set(rule_leaves or ())
-    return tuple(home / rel for rel in write_protected_home_paths() if rel not in write_only_leaves)
+    write_only_leaves = set(harness_permission_leaves())
+    return tuple(home / rel for rel in write_tier_home_paths() if rel not in write_only_leaves)
 
 
 #: Where Kiro Crew keeps a data home under ``$HOME`` by default, the two spellings the

@@ -114,5 +114,10 @@
     "chatPage": {
       "could_not_start_a_new_session": "नया सेशन शुरू नहीं हो सका"
     }
+  },
+  "components": {
+    "confirmDialog": {
+      "cancel": "रद्द करें"
+    }
   }
 }

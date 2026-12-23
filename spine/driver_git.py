@@ -31,9 +31,79 @@ from .git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
 #: and they are placed BEFORE the subcommand so git applies them.
 _GIT_SAFE_CONFIG = GIT_SAFE_CONFIG
 
+#: How long the output of a killed child is read for once its tree is ended.
+_POST_KILL_DRAIN_S = 5.0
+
+
+def _run_bounded(
+    argv: list[str], *, timeout: float, env: dict[str, str] | None
+) -> subprocess.CompletedProcess:
+    """Run *argv* for at most *timeout* seconds, its output read back as UTF-8 text.
+
+    On a timeout the child's whole process tree is ended, not only the child, and
+    :class:`subprocess.TimeoutExpired` is raised. ``subprocess.run`` kills the direct child
+    alone: on Windows that is Git for Windows' ``cmd\\git.exe`` launcher, so the real
+    ``git.exe`` behind it could finish the push after the caller reported it failed, and on
+    POSIX the transport helper git started keeps running the same way. Here the child
+    leads its own session, its group is killed on POSIX and ``taskkill /T`` ends the tree
+    on Windows, and the read of the output after the kill is bounded.
+
+    shortcut: a smaller form of the host's ``platform_compat.run_killing_tree_on_timeout``,
+    which the backend SDK does not publish to apps; take that once the SDK does.
+    """
+    # Imported here: the driver facade serves this module's names and should gain none.
+    import contextlib
+    import os
+    import signal
+    from types import ModuleType
+
+    options = {
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "env": env,
+        "start_new_session": True,
+    }
+    stand_in = not isinstance(subprocess, ModuleType) or (
+        getattr(subprocess.run, "__module__", None) != "subprocess"
+    )
+    if stand_in:
+        # A test that swaps this module's ``subprocess``, or ``subprocess.run`` itself, for
+        # a stand-in keeps answering the spawn, as the host's helper forwards to one too.
+        return subprocess.run(argv, capture_output=True, timeout=timeout, **options)
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except BaseException:
+        if proc.returncode is None:  # unreaped, so its pid and group are still its own
+            if os.name == "nt":
+                root = os.environ.get("SystemRoot", r"C:\Windows")
+                taskkill = os.path.join(root, "System32", "taskkill.exe")
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    subprocess.run(
+                        [taskkill, "/T", "/F", "/PID", str(proc.pid)],
+                        capture_output=True,
+                        timeout=_POST_KILL_DRAIN_S,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+            elif proc.pid > 1:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.communicate(timeout=_POST_KILL_DRAIN_S)
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
 
 def _git(
-    args: list[str], cwd: Path, *, config: tuple[str, ...] = ()
+    args: list[str],
+    cwd: Path,
+    *,
+    config: tuple[str, ...] = (),
+    timeout: float | None = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess:
     require_pinned(cwd)
     # ``config`` carries EXTRA ``-c`` pairs for the callers that need them, spliced into the
@@ -54,18 +124,21 @@ def _git(
     # legitimately holds non-UTF-8 bytes. A strict decode raises inside
     # ``subprocess.communicate``, so the failure cannot be read off ``returncode`` — the
     # direct-push path would abort on any tree containing a PNG. See ``pr_watchers._git``.
+    argv = [
+        "git",
+        "-C",
+        str(cwd),
+        *_GIT_SAFE_CONFIG,
+        *hook_off_args(cwd),
+        "-c",
+        "core.useReplaceRefs=false",
+        *config,
+        *args,
+    ]
+    if timeout is not None:
+        return _run_bounded(argv, timeout=timeout, env=env)
     return subprocess.run(
-        [
-            "git",
-            "-C",
-            str(cwd),
-            *_GIT_SAFE_CONFIG,
-            *hook_off_args(cwd),
-            "-c",
-            "core.useReplaceRefs=false",
-            *config,
-            *args,
-        ],
+        argv,
         capture_output=True,
         text=True,
         encoding="utf-8",

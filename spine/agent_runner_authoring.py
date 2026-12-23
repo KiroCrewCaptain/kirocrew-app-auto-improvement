@@ -14,17 +14,14 @@ check runs under ``_GIT_SAFE_CONFIG``.
 
 from __future__ import annotations
 
-from ..backend import _host
-
 import logging
 import subprocess
 from pathlib import Path
 from typing import Any
 
 
+from ..backend.vendor_subprocess_utf8 import UTF8_TEXT
 from .git_safety import GIT_SAFE_CONFIG, hook_off_args, require_pinned
-
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 #: Named for the runner module this one was split from, so a log filter on that name still
 #: matches; built from this package so the app loader's copy shares it too.

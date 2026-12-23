@@ -78,10 +78,10 @@ from ..spine.git_safety import (
 )
 from . import pr_checks, store
 from .pr_watcher_steps import WATCHER_LABEL, WATCHER_TOOLS, PassPrep, WatcherSteps, one_line
+from .redaction import redact
+from .vendor_subprocess_utf8 import UTF8_TEXT
 
-redact_via_context = _host.need("platform.context", "redact_via_context")
 rmtree_force = _host.need_sdk("rmtree_force")
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 logger = logging.getLogger(__name__)
 
@@ -396,10 +396,7 @@ def setup_isolated_clone(
         if proc.returncode != 0:
             # Redact BEFORE the bound: a slice can cut a credential in the URL git
             # echoes mid-match, leaving a fragment no downstream pass recognises.
-            return "", (
-                f"git clone --local failed: "
-                f"{redact_via_context((proc.stderr or '').strip())[:200]}"
-            )
+            return "", f"git clone --local failed: {redact((proc.stderr or '').strip())[:200]}"
         if branch:
             checkout = _git("-C", dest, "checkout", branch, timeout=60)
             if checkout.returncode != 0:
@@ -413,7 +410,7 @@ def setup_isolated_clone(
                 rmtree_force(dest)
                 return "", (
                     f"could not check out the pull request head {branch!r}: "
-                    f"{redact_via_context((checkout.stderr or '').strip())[:160]}"
+                    f"{redact((checkout.stderr or '').strip())[:160]}"
                 )
         _fetch_base_ref(dest, base_ref)
         neutralize_origin(dest)
@@ -516,6 +513,15 @@ class WatcherState:
             "startedAt": self.started_at,
             "updatedAt": self.updated_at,
         }
+
+    def append_line(self, entry: tuple[str, str], ts: float) -> None:
+        """Append one line from :func:`_log_entry` and count it. The caller holds the lock.
+
+        The only writer of the ring, so ``log_total`` grows by exactly one per line.
+        """
+        kind, text = entry
+        self.log.append({"ts": ts, "kind": kind, "text": text})
+        self.log_total += 1
 
 
 # ── the prompt ───────────────────────────────────────────────────────────────
@@ -1031,7 +1037,16 @@ class PRWatcherRegistry:
         verdict: str | None = None,
         verdict_reason: str | None = None,
         fixing: list[str] | None = None,
+        line: tuple[str, str] | None = None,
     ) -> None:
+        """Write fields of a watcher's state and, with ``line``, the log line that explains them.
+
+        One lock section writes both, so a reader of :meth:`status` or :meth:`get_log` sees
+        the change and its line together or neither. A poller that stops at a terminal
+        status has therefore already been served the line saying why. The line is built
+        (and redacted) before the lock is taken, so no reader ever waits on the scan.
+        """
+        entry = None if line is None else _log_entry(*line)
         with self._lock:
             if status is not None:
                 st.status = status
@@ -1049,21 +1064,23 @@ class PRWatcherRegistry:
                 st.verdict_reason = verdict_reason[:300]
             if fixing is not None:
                 st.fixing = list(fixing)
-            st.updated_at = self._clock()
+            now = self._clock()
+            st.updated_at = now
+            if entry is not None:
+                st.append_line(entry, now)
 
     def _log(self, st: WatcherState, kind: str, text: str) -> None:
         """Append one line to a watcher's ring. ``kind`` ∈ stage|verdict|tool|thought|error.
 
         Redacted at the sink rather than at read time: these lines carry agent
         output that ingested untrusted PR text, and the UI is not the only reader.
+        A line that explains a state change goes through ``_set(..., line=...)`` instead.
         """
-        text = (text or "").strip()
-        if not text:
+        entry = _log_entry(kind, text)
+        if entry is None:
             return
-        text = _redact(text)
         with self._lock:
-            st.log.append({"ts": self._clock(), "kind": kind, "text": text[:MAX_LOG_CHARS]})
-            st.log_total += 1
+            st.append_line(entry, self._clock())
 
     # ── the loop body (worker thread) ────────────────────────────────────────
 
@@ -1165,8 +1182,8 @@ class PRWatcherRegistry:
         try:
             runner = self._make_runner(st, stop_ev, loop)
         except Exception as exc:  # noqa: BLE001 — a watcher never crashes the gateway
-            self._set(st, status=STATUS_ERROR, note=f"runner unavailable: {exc}")
-            self._log(st, "error", f"runner unavailable: {exc}")
+            why = f"runner unavailable: {exc}"
+            self._set(st, status=STATUS_ERROR, note=why, line=("error", why))
             return
 
         # ``shared`` is the run's clone; the per-PR clone is made lazily, on the first
@@ -1217,8 +1234,8 @@ class PRWatcherRegistry:
         if not clone:
             # Refusing beats degrading to the shared clone: that tree has a live fetch
             # URL and the run is using it.
-            self._set(st, status=STATUS_ERROR, note=f"isolated clone unavailable: {err}")
-            self._log(st, "error", f"isolated clone unavailable: {err}")
+            why = f"isolated clone unavailable: {err}"
+            self._set(st, status=STATUS_ERROR, note=why, line=("error", why))
             return "", False
         with self._lock:
             st.clone = clone
@@ -1261,17 +1278,30 @@ class PRWatcherRegistry:
 
             verdict = str(status.get("verdict") or "")
             reason = str(status.get("verdictReason") or "")
-            self._set(st, verdict=verdict, verdict_reason=reason, fixing=_work_items(status))
-            self._log(st, "stage", f"pass {attempt}/{st.max_nudges}: {verdict} — {reason}")
+            self._set(
+                st,
+                verdict=verdict,
+                verdict_reason=reason,
+                fixing=_work_items(status),
+                line=("stage", f"pass {attempt}/{st.max_nudges}: {verdict} \u2014 {reason}"),
+            )
 
             if verdict == pr_checks.VERDICT_READY:
-                self._set(st, status=STATUS_READY, note=reason or "ready")
-                self._log(st, "verdict", f"READY — {reason}")
+                self._set(
+                    st,
+                    status=STATUS_READY,
+                    note=reason or "ready",
+                    line=("verdict", f"READY \u2014 {reason}"),
+                )
                 return
             if verdict == pr_checks.VERDICT_BLOCKED:
                 # Not fixable by editing code (closed PR, provider refusal) — surface it.
-                self._set(st, status=STATUS_BLOCKED, note=reason or "blocked")
-                self._log(st, "verdict", f"BLOCKED — {reason}")
+                self._set(
+                    st,
+                    status=STATUS_BLOCKED,
+                    note=reason or "blocked",
+                    line=("verdict", f"BLOCKED \u2014 {reason}"),
+                )
                 return
 
             clone, isolated_ok = self._ensure_clone(st, shared, status)
@@ -1282,8 +1312,12 @@ class PRWatcherRegistry:
             if self._wait(st, stop_ev):
                 return
 
-        self._set(st, status=STATUS_EXHAUSTED, note=f"gave up after {st.max_nudges} passes")
-        self._log(st, "verdict", f"EXHAUSTED — gave up after {st.max_nudges} passes")
+        self._set(
+            st,
+            status=STATUS_EXHAUSTED,
+            note=f"gave up after {st.max_nudges} passes",
+            line=("verdict", f"EXHAUSTED \u2014 gave up after {st.max_nudges} passes"),
+        )
 
     def _run_agent_pass(
         self,
@@ -1324,8 +1358,8 @@ class PRWatcherRegistry:
                 timeout_s=DEFAULT_NUDGE_TIMEOUT_S,
             )
         except Exception as exc:  # noqa: BLE001 — a runner fault is one bad pass
-            self._set(st, note=f"agent error: {type(exc).__name__}: {exc}")
-            self._log(st, "error", f"agent error: {type(exc).__name__}: {exc}")
+            why = f"agent error: {type(exc).__name__}: {exc}"
+            self._set(st, note=why, line=("error", why))
             # A FAULTED pass may still have edited and COMMITTED before it faulted, and this
             # clone's origin is dead, so those commits exist nowhere else. Returning blind here
             # skipped the durability check below, leaving `unexported_work` False — and
@@ -1363,11 +1397,10 @@ class PRWatcherRegistry:
                         status=STATUS_ERROR,
                         note="post-turn git safety pin failed — retaining the clone and "
                         "not trusting this watcher further",
-                    )
-                    self._log(
-                        st,
-                        "error",
-                        f"post-turn git safety pin failed: {exc} — retaining the clone",
+                        line=(
+                            "error",
+                            f"post-turn git safety pin failed: {exc} \u2014 retaining the clone",
+                        ),
                     )
                     st.unexported_work = True
                     isolated = False
@@ -1384,8 +1417,8 @@ class PRWatcherRegistry:
             return True
         if not getattr(result, "ok", False):
             error = str(getattr(result, "error", "") or "unknown")
-            self._set(st, note=f"agent pass failed: {error}")
-            self._log(st, "error", f"agent pass failed: {error}")
+            why = f"agent pass failed: {error}"
+            self._set(st, note=why, line=("error", why))
             # Same reason as the exception path above, and the likelier one in practice: a
             # `timeout after …` or a step cap is an EXPECTED outcome of a long turn, and the
             # edits it made before stopping are committed above and hold the only copy of that
@@ -1438,8 +1471,8 @@ class PRWatcherRegistry:
             status=STATUS_ERROR,
             note=f"{why.split(':', 1)[0]} — retaining the clone and not trusting this watcher "
             "further",
+            line=("error", f"{why} \u2014 retaining the clone"),
         )
-        self._log(st, "error", f"{why} — retaining the clone")
         st.unexported_work = True
         return False
 
@@ -1465,8 +1498,11 @@ class PRWatcherRegistry:
             status=STATUS_ERROR,
             note="origin was re-pointed at a live remote during the pass — "
             "re-disabled; not trusting this watcher further",
+            line=(
+                "error",
+                f"origin re-pointed at a live remote: {offenders[:2]} \u2014 re-disabled",
+            ),
         )
-        self._log(st, "error", f"origin re-pointed at a live remote: {offenders[:2]} — re-disabled")
         return False
 
     def _export_is_durable(self, st: WatcherState, clone: str, attempt: int) -> bool:
@@ -1734,7 +1770,7 @@ def publish_if_authorized(pr: str, status: dict[str, Any]) -> tuple[bool, str]:
         verb = "gh pr ready"
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:] or [""]
-        return False, f"{verb} failed: {redact_via_context(tail[0])[:160]}"
+        return False, f"{verb} failed: {redact(tail[0])[:160]}"
     logger.info("watchers: marked %s ready for review (%s)", pr, reason)
     return True, reason
 
@@ -1880,11 +1916,23 @@ def _redact(text: str) -> str:
     unscanned text.
     """
     try:
-        redact = _host.require("security", "redact")
-
         return redact(text)
     except Exception:  # noqa: BLE001 - cannot scan → do not serve unscanned text
         return "[withheld: redaction unavailable]"
+
+
+def _log_entry(kind: str, text: str) -> tuple[str, str] | None:
+    """A watcher log line ready to append: stripped, redacted and capped. None when blank.
+
+    The one place a line is scanned, for both writers (``_log`` and ``_set(line=...)``).
+    Each calls it BEFORE taking the registry lock: the scan is the slow part, and a reader
+    must never wait on it. ``_redact`` returns a placeholder rather than raising, so building
+    the line first cannot keep the state change it explains from being written.
+    """
+    text = (text or "").strip()
+    if not text:
+        return None
+    return kind, _redact(text)[:MAX_LOG_CHARS]
 
 
 # ── module singleton (one answer to "which watchers are running?") ───────────

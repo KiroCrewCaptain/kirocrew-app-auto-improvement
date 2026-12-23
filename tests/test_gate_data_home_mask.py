@@ -1,15 +1,18 @@
 """What the gate's sandboxed child (the target repository's pytest) can reach.
 
-What is pinned: ``_run`` hides the whole data home through the SDK's ``hide_data_home``,
-named by the app's own context because it runs in the gateway's process, and keeps
-exactly one folder open, the clone or worktree it runs in. The write-protected folders
-outside the data home stay masked, and a folder that holds a data home, which the SDK
-refuses to hide even when the live data home is elsewhere, is replaced by the folders in
-it. A write-protected folder missing from it is made first, empty and owner-only, and
-never through a link below that folder, so a real child cannot plant a file there; a linked
-``~/.kiro`` is followed at that one level, and a folder is named where its link resolves.
-One that is still not a folder the mask hides (a file or a broken link at its name)
-refuses the step. No visible-dir lift is ever passed.
+What is pinned: ``_run``, through the gate's child (``spine/gate_child.py``), hides the
+whole data home through the SDK's ``hide_data_home``, named by the app's own context
+because it runs in the gateway's process, and keeps exactly one folder open, the clone or
+worktree it runs in. The write-protected folders outside the data home stay masked, and a
+folder that holds a data home, which the SDK refuses to hide even when the live data home
+is elsewhere, is replaced by the folders in it. A write-protected folder missing from it
+is made first, empty and owner-only, and never through a link below that folder, so a real
+child cannot plant a file there; a linked ``~/.kiro`` is followed at that one level, and a
+folder is named where its link resolves. One that is still not a folder the mask hides (a
+file or a broken link at its name) refuses the step. No visible-dir lift is ever passed.
+The spawn also passes ``hide_kiro_home=True`` (App Kit level 94), which
+hides kiro-cli's own folders whole. A refusal of that mask refuses the step and is never
+retried with the smaller mask.
 Only on Windows, where no mask reaches any child, does a mask that cannot apply fall back
 to an unmasked run; a refused working directory or folder never does.
 """
@@ -26,9 +29,9 @@ from typing import Any
 
 import pytest
 
-from auto_improvement.backend import _host, store
+from auto_improvement.backend import _host, deps, store
 from auto_improvement.profiles.github_repo import profile as prof
-from auto_improvement.spine import push_policy
+from auto_improvement.spine import gate_child, push_policy
 
 _POSIX_ONLY = pytest.mark.skipif(
     sys.platform == "win32", reason="no sandbox backend on Windows: every masked spawn refuses"
@@ -161,15 +164,15 @@ def _refusing(calls: list[dict], error: Exception):
 
 
 def _no_backend() -> Exception:
-    return prof.SandboxUnavailableError("no backend", kind="no_backend", detail="probe")
+    return gate_child.SandboxUnavailableError("no backend", kind="no_backend", detail="probe")
 
 
 def test_on_windows_a_mask_that_cannot_apply_runs_the_step_as_before(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[dict] = []
-    monkeypatch.setattr(prof, "IS_WINDOWS", True)
-    monkeypatch.setattr(prof, "run_sandboxed", _refusing(calls, _no_backend()))
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", True)
+    monkeypatch.setattr(gate_child, "run_sandboxed", _refusing(calls, _no_backend()))
     assert prof._run(["tool"], cwd=tmp_path, timeout=5).returncode == 0
     masked, unmasked = calls
     assert "extra_hidden_dirs" in masked and "hide_data_home" in masked
@@ -182,9 +185,9 @@ def test_elsewhere_a_mask_that_cannot_apply_refuses_the_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[dict] = []
-    monkeypatch.setattr(prof, "IS_WINDOWS", False)
-    monkeypatch.setattr(prof, "run_sandboxed", _refusing(calls, _no_backend()))
-    with pytest.raises(prof.SandboxUnavailableError):
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", False)
+    monkeypatch.setattr(gate_child, "run_sandboxed", _refusing(calls, _no_backend()))
+    with pytest.raises(gate_child.SandboxUnavailableError):
         prof._run(["tool"], cwd=tmp_path, timeout=5)
     assert len(calls) == 1
 
@@ -193,11 +196,141 @@ def test_a_refused_working_directory_is_never_run_unmasked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[dict] = []
-    monkeypatch.setattr(prof, "IS_WINDOWS", True)
-    monkeypatch.setattr(prof, "run_sandboxed", _refusing(calls, ValueError("cwd refused")))
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", True)
+    monkeypatch.setattr(gate_child, "run_sandboxed", _refusing(calls, ValueError("cwd refused")))
     with pytest.raises(ValueError, match="cwd refused"):
         prof._run(["tool"], cwd=tmp_path, timeout=5)
     assert len(calls) == 1
+
+
+# ── kiro-cli's own folders (App Kit level 94) ───────────────────────────────
+
+
+def _sdk_run(calls: list[dict], error: Exception | None = None):
+    """``run_sandboxed``, recording each call; *error* is raised for a masked one."""
+
+    def fake(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(kwargs)
+        if error is not None and "hide_kiro_home" in kwargs:
+            raise error
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    return fake
+
+
+def test_the_gate_hides_kiro_clis_folders_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict] = []
+    monkeypatch.setattr(gate_child, "run_sandboxed", _sdk_run(calls))
+    assert prof._run(["tool"], cwd=tmp_path, timeout=5).returncode == 0
+    (call,) = calls
+    assert call["hide_kiro_home"] is True
+    assert call["hide_data_home"] is _host.bound(), "the keyword goes beside hide_data_home"
+    assert "extra_hidden_dirs" in call
+    assert call["mode"] == "strict"
+
+
+def test_the_gates_child_passes_every_argument_it_passed_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every keyword of the gate's sandbox call, its mask from ``gate_child.gate_mask``
+    spread in as it is: the call the gate made when it built the mask itself."""
+    calls: list[dict] = []
+    monkeypatch.setattr(gate_child, "run_sandboxed", _sdk_run(calls))
+    assert prof._run(["tool"], cwd=tmp_path, timeout=5, env={"A": "1"}).returncode == 0
+    (call,) = calls
+    data_home = _host.seam("data_home", level=26)
+    assert call == {
+        "mode": "strict",
+        "env": push_policy.strip_credential_env({**os.environ, "A": "1"}),
+        "cwd": str(tmp_path.resolve()),
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "timeout": 5,
+        "extra_hidden_dirs": push_policy.write_protected_targets_beside(data_home),
+        "hide_data_home": _host.bound(),
+        "hide_kiro_home": True,
+    }
+
+
+def test_a_refused_kiro_folder_mask_refuses_the_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A layout the keyword refuses (``~/.kiro/crew`` linked to the data home, say) stops
+    the step; it is never retried with only the data home hidden."""
+    calls: list[dict] = []
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", False)
+    monkeypatch.setattr(gate_child, "run_sandboxed", _sdk_run(calls, _no_backend()))
+    with pytest.raises(gate_child.SandboxUnavailableError):
+        prof._run(["tool"], cwd=tmp_path, timeout=5)
+    (call,) = calls
+    assert call["hide_kiro_home"] is True
+
+
+def test_on_windows_the_unmasked_fallback_carries_no_mask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict] = []
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", True)
+    monkeypatch.setattr(gate_child, "run_sandboxed", _sdk_run(calls, _no_backend()))
+    assert prof._run(["tool"], cwd=tmp_path, timeout=5).returncode == 0
+    masked, unmasked = calls
+    assert masked["hide_kiro_home"] is True and "hide_data_home" in masked
+    assert "hide_kiro_home" not in unmasked and "hide_data_home" not in unmasked
+    assert unmasked["mode"] == "strict"
+
+
+def test_on_windows_the_unmasked_retry_repeats_every_other_argument(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retry drops the three mask keywords and nothing else: the same argv, mode,
+    environment, working directory, capture and timeout as the masked call."""
+    seen: list[tuple[list[str], dict]] = []
+
+    def fake(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append((list(argv), kwargs))
+        if "hide_data_home" in kwargs:
+            raise _no_backend()
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", True)
+    monkeypatch.setattr(gate_child, "run_sandboxed", fake)
+    assert prof._run(["tool", "-q"], cwd=tmp_path, timeout=5, env={"A": "1"}).returncode == 0
+    (masked_argv, masked), (retry_argv, retry) = seen
+    assert masked_argv == retry_argv == ["tool", "-q"]
+    mask = {"extra_hidden_dirs", "hide_data_home", "hide_kiro_home"}
+    assert set(masked) - set(retry) == mask
+    assert retry == {name: value for name, value in masked.items() if name not in mask}
+    assert retry["mode"] == "strict" and retry["cwd"] == str(tmp_path.resolve())
+    assert retry["env"]["A"] == "1" and retry["timeout"] == 5
+
+
+@_POSIX_ONLY
+def test_the_sdk_hands_the_kiro_folder_itself_to_the_chokepoint(
+    shipped_data_home: Path,
+    home: Path,
+    chokepoint: tuple[list[dict], list[dict]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Through the SDK's real checks, ``~/.kiro`` itself is hidden, not only the folders
+    in it, so a file directly in it is hidden too; the worktree stays the one open folder.
+    Skipped while the pinned host predates the app's level."""
+    if _host.sdk_seam_level() < _host.REQUIRED_SDK_LEVEL:
+        pytest.skip("the pinned Kiro Crew predates the app's App Kit level")
+    monkeypatch.delenv("KIRO_HOME", raising=False)
+    kiro = home / ".kiro"
+    (kiro / "agents").mkdir(parents=True)
+    (kiro / "loose.json").write_text("{}", encoding="utf-8")
+    worktree = store.scratch_dir() / "worktrees" / "cand-1"
+    worktree.mkdir(parents=True)
+
+    prof._run(["pytest"], cwd=worktree, timeout=5)
+
+    (call,) = chokepoint[0]
+    assert os.path.realpath(kiro) in call["extra_hidden_dirs"]
+    assert call["extra_private_dirs"] == (os.path.realpath(worktree),)
 
 
 # ── the write-protected folders beside the data home ────────────────────────
@@ -473,7 +606,7 @@ def test_a_folder_name_the_mask_cannot_hide_refuses_the_gate(
         os.symlink(nowhere, at, target_is_directory=True)
     worktree = store.scratch_dir() / "worktrees" / "cand-1"
     worktree.mkdir(parents=True)
-    monkeypatch.setattr(prof, "IS_WINDOWS", True)
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", True)
 
     with pytest.raises(push_policy.WriteProtectedFolderRefused, match=re.escape(str(at))):
         prof._run(["pytest"], cwd=worktree, timeout=5)
@@ -514,7 +647,7 @@ def test_a_folder_holding_a_data_home_that_cannot_be_listed_refuses_the_gate(
     naming that folder, before any child is prepared; there is no unmasked fallback."""
     worktree = store.scratch_dir() / "worktrees" / "cand-1"
     worktree.mkdir(parents=True)
-    monkeypatch.setattr(prof, "IS_WINDOWS", True)
+    monkeypatch.setattr(gate_child, "IS_WINDOWS", True)
 
     with pytest.raises(push_policy.WriteProtectedFolderRefused) as refused:
         prof._run(["pytest"], cwd=worktree, timeout=5)
@@ -633,6 +766,24 @@ with open("landed.txt", "w") as out:
 print("ran")
 """
 
+#: The name ``_PLANT`` writes in each folder it can make.
+_PLANTED = "planted.json"
+
+
+def _child_plants(kiro: Path) -> list[str]:
+    """What ``_PLANT`` left under *kiro*, relative to it.
+
+    Only the child's own writes count: its planted file anywhere, and the nested
+    ``mates/agents`` folder it tries to make. Kiro Crew itself may make files in these
+    folders while it seals them for the child (an empty Bot-move ledger in ``mates``),
+    so a folder is never required to be empty.
+    """
+    root = Path(os.path.realpath(kiro))
+    found = sorted(path.relative_to(root).as_posix() for path in root.rglob(_PLANTED))
+    if (root / "mates" / "agents").exists():
+        found.append("mates/agents")
+    return found
+
 
 @pytest.mark.skipif(not _masks_reach_a_child(), reason="no sandbox backend reaches a child here")
 @pytest.mark.parametrize("layout", ["relocated", "default folder", "linked kiro folder"])
@@ -664,7 +815,125 @@ def test_a_real_child_cannot_plant_a_file_in_a_folder_that_was_missing(
     assert (worktree / "landed.txt").read_text(encoding="utf-8") == "ok"
     for name in ("agents", "hooks", "mates", "settings", "crew"):
         assert (kiro / name).is_dir(), name
-        assert list((kiro / name).iterdir()) == [], f"the child planted something in {name}"
-    assert not list(Path(os.path.realpath(kiro)).rglob("planted.json"))
+    assert _child_plants(kiro) == [], "the child planted something"
     if layout == "linked kiro folder":
         assert kiro.is_symlink(), "the folders were made where the link points"
+
+
+def test_the_plant_check_sees_each_child_write_and_no_other_file(tmp_path: Path) -> None:
+    """The narrowed check still turns red on a child plant, and only on one."""
+    kiro = tmp_path / ".kiro"
+    for name in ("agents", "hooks", "mates", "settings"):
+        (kiro / name).mkdir(parents=True)
+    (kiro / "mates" / "migrated.json").write_text("{}", encoding="utf-8")
+    assert _child_plants(kiro) == []
+
+    (kiro / "hooks" / _PLANTED).write_text("{}", encoding="utf-8")
+    assert _child_plants(kiro) == ["hooks/planted.json"]
+
+    (kiro / "mates" / "agents").mkdir()
+    assert _child_plants(kiro) == ["hooks/planted.json", "mates/agents"]
+
+    (kiro / "mates" / "agents" / _PLANTED).write_text("{}", encoding="utf-8")
+    assert _child_plants(kiro) == [
+        "hooks/planted.json",
+        "mates/agents/planted.json",
+        "mates/agents",
+    ]
+
+
+# ── the dependency report's pytest probe, the same child ────────────────────
+
+
+@pytest.fixture
+def probe_through_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pytest probe through the gate's own child, where the suite's floor runs it plain."""
+    monkeypatch.setattr(deps, "run_gate_child", gate_child.run_gate_child)
+
+
+@_POSIX_ONLY
+def test_the_pytest_probe_opens_only_its_own_empty_folder(
+    shipped_data_home: Path,
+    home: Path,
+    chokepoint: tuple[list[dict], list[dict]],
+    probe_through_the_gate: None,
+) -> None:
+    """A new folder in the scratch root is the one open folder, as a worktree is for a
+    step, and the write-protected folders missing beside the data home are made first."""
+    kiro = home / ".kiro"
+    kiro.mkdir()
+
+    assert deps.gate_pytest_problem() == ""
+
+    prepared, ran = chokepoint
+    (call,) = prepared
+    (probe,) = call["extra_private_dirs"]
+    assert os.path.dirname(probe) == os.path.realpath(store.scratch_path())
+    assert os.path.basename(probe).startswith(".pytest-probe-")
+    assert call["tier"] == "strict"
+    assert _data_home() in call["extra_hidden_dirs"], "the data home is not hidden"
+    assert "extra_visible_dirs" not in call
+    assert ran[0]["cwd"] == probe
+    assert not os.path.exists(probe), "the probe's folder outlives it"
+    for name in ("agents", "hooks", "mates", "settings"):
+        assert (kiro / name).is_dir(), name
+        assert str(kiro / name) in call["extra_hidden_dirs"], name
+
+
+@_POSIX_ONLY
+def test_the_pytest_probe_hands_the_chokepoint_the_environment_it_had(
+    shipped_data_home: Path,
+    home: Path,
+    chokepoint: tuple[list[dict], list[dict]],
+    probe_through_the_gate: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What the chokepoint's scrub leaves is what the probe's own scrub left before it ran
+    here: the same names with the same values, ``PYTEST_ADDOPTS`` cleared."""
+    from kiro_crew.sandbox_spawn import scrub_env
+
+    monkeypatch.setenv("APPDATA", "appdata-for-user-site")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-p no_such_plugin_for_this_probe")
+    monkeypatch.setenv("GITHUB_TOKEN", "not-a-real-token")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/nowhere/agent.sock")
+
+    assert deps.gate_pytest_problem() == ""
+
+    (call,) = chokepoint[0]
+    handed = call["env"]
+    assert "GITHUB_TOKEN" not in handed and handed["PYTEST_ADDOPTS"] == ""
+    before = {**push_policy.strip_credential_env(scrub_env()), "PYTEST_ADDOPTS": ""}
+    assert "SSH_AUTH_SOCK" not in before and before["APPDATA"] == "appdata-for-user-site"
+    assert scrub_env(handed) == before
+
+
+#: Prints its working directory, reads the marker there, writes beside it, and says
+#: whether it can see the path it is given.
+_LOOK = """
+import os, sys
+print(os.getcwd())
+print(open("marker").read())
+open("written", "w").write("ok")
+print(os.path.exists(sys.argv[1]))
+"""
+
+
+@pytest.mark.skipif(not _masks_reach_a_child(), reason="no sandbox backend reaches a child here")
+def test_a_real_child_runs_in_the_probes_folder_and_sees_no_other_part_of_the_data_home(
+    shipped_data_home: Path, home: Path, probe_through_the_gate: None
+) -> None:
+    (home / ".kiro").mkdir()
+    assert deps.gate_pytest_problem() == ""
+
+    beside = store.scratch_dir() / "beside.txt"
+    beside.write_text("hidden", encoding="utf-8")
+    with deps._empty_probe_folder() as empty:
+        Path(empty, "marker").write_text("seen", encoding="utf-8")
+        proc = gate_child.run_gate_child(
+            [sys.executable, "-c", _LOOK, str(beside)], cwd=Path(empty), timeout=120
+        )
+        assert proc.returncode == 0, proc.stderr
+        cwd, marker, beside_seen = proc.stdout.split()
+        assert cwd == os.path.realpath(empty) and marker == "seen"
+        assert Path(empty, "written").read_text(encoding="utf-8") == "ok"
+    assert beside_seen == "False", "the rest of the data home is not hidden"
