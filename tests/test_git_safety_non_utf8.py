@@ -20,6 +20,8 @@ from auto_improvement.backend import pr_watchers as W
 from auto_improvement.backend import store
 from auto_improvement.spine import git_safety
 
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
+
 _UTF16 = "* -diff\r\n".encode("utf-16")
 _PIN = git_safety._ATTRIBUTES_PIN.encode("utf-8")
 
@@ -35,7 +37,7 @@ def _isolated_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _git(*args: str) -> None:
-    subprocess.run(["git", *args], check=True, capture_output=True)
+    subprocess.run(["git", *args], check=True, capture_output=True, timeout=FALLBACK_TIMEOUT_SECS)
 
 
 def _repo(tmp_path: Path) -> Path:

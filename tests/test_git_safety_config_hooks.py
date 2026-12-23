@@ -17,10 +17,13 @@ from pathlib import Path
 import pytest
 
 from auto_improvement.spine import gate, git_safety
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 
 def _git_version() -> tuple[int, int]:
-    out = subprocess.run(["git", "--version"], capture_output=True, check=True).stdout.decode()
+    out = subprocess.run(
+        ["git", "--version"], capture_output=True, check=True, timeout=FALLBACK_TIMEOUT_SECS
+    ).stdout.decode()
     m = re.search(r"(\d+)\.(\d+)", out)
     assert m, out
     return int(m.group(1)), int(m.group(2))
@@ -49,7 +52,9 @@ def _isolated_git_config(tmp_path, _floor_monkeypatch):
 
 
 def _git(cwd: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=str(cwd), check=True, capture_output=True)
+    subprocess.run(
+        ["git", *args], cwd=str(cwd), check=True, capture_output=True, timeout=FALLBACK_TIMEOUT_SECS
+    )
 
 
 @pytest.fixture()

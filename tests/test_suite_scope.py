@@ -26,6 +26,7 @@ from auto_improvement.profiles.github_repo.profile import (
     _suite_scope_for_globs,
 )
 from auto_improvement.spine import scope as scope_util
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -135,12 +136,26 @@ class TestUnresolvableScopeRefuses:
         # ``cwd=root`` on every spawn: a test's git must never inherit pytest's working
         # directory (the checkout) as the child's cwd.
         subprocess.run(
-            ["git", "init", "-q", "-b", "main", str(root)], check=True, env=env, cwd=str(root)
+            ["git", "init", "-q", "-b", "main", str(root)],
+            check=True,
+            env=env,
+            cwd=str(root),
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         (root / "f.txt").write_text("x\n", encoding="utf-8")
-        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, env=env, cwd=str(root))
         subprocess.run(
-            ["git", "-C", str(root), "commit", "-qm", "init"], check=True, env=env, cwd=str(root)
+            ["git", "-C", str(root), "add", "-A"],
+            check=True,
+            env=env,
+            cwd=str(root),
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
+        subprocess.run(
+            ["git", "-C", str(root), "commit", "-qm", "init"],
+            check=True,
+            env=env,
+            cwd=str(root),
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         return root
 

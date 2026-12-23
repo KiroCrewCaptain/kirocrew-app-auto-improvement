@@ -22,6 +22,7 @@ from ai_spine_driver_coverage_helpers import _isolate_env  # noqa: F401
 from ai_spine_driver_coverage_helpers import _make
 from driver_family import patch_family
 from auto_improvement.spine import proposer as P
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -32,13 +33,19 @@ def _git(repo: Path, *args: str) -> str:
         text=True,
         encoding="utf-8",
         cwd=str(repo),
+        timeout=FALLBACK_TIMEOUT_SECS,
     )
     return done.stdout
 
 
 def _repo(root: Path) -> Path:
     root.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True, cwd=str(root))
+    subprocess.run(
+        ["git", "init", "-q", "-b", "main", str(root)],
+        check=True,
+        cwd=str(root),
+        timeout=FALLBACK_TIMEOUT_SECS,
+    )
     _git(root, "config", "user.email", "test@example.invalid")
     _git(root, "config", "user.name", "Test")
     (root / "m.py").write_text("x = 1\n")

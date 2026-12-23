@@ -18,6 +18,7 @@ from auto_improvement.tests.dogfood_learnings_helpers import (  # noqa: F401
     _cwd_is_the_scratch_dir,
     synthetic_clone_is_safe,
 )
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 
 def _scratch_clone() -> str:
@@ -1005,13 +1006,28 @@ class TestUncommittedWorkIsNotMistakenForNoWork:
             )
 
         # A real repo with one commit, then an UNCOMMITTED edit on top.
-        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=str(clone), check=True)
+        subprocess.run(
+            ["git", "init", "-q", "-b", "main"],
+            cwd=str(clone),
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         (clone / "seed.py").write_text("x = 1\n", encoding="utf-8")
-        subprocess.run(["git", "add", "-A"], cwd=str(clone), check=True)
-        subprocess.run(["git", "commit", "-qm", "seed"], cwd=str(clone), check=True)
+        subprocess.run(
+            ["git", "add", "-A"], cwd=str(clone), check=True, timeout=FALLBACK_TIMEOUT_SECS
+        )
+        subprocess.run(
+            ["git", "commit", "-qm", "seed"],
+            cwd=str(clone),
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
+        )
         # Point the base ref at HEAD so the committed diff is empty …
         subprocess.run(
-            ["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=str(clone), check=True
+            ["git", "update-ref", "refs/remotes/origin/main", "HEAD"],
+            cwd=str(clone),
+            check=True,
+            timeout=FALLBACK_TIMEOUT_SECS,
         )
         # … then leave a fix uncommitted, as a rejected-commit turn would.
         (clone / "fix.py").write_text("# the agent's uncommitted work\n", encoding="utf-8")

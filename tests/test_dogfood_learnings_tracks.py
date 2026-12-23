@@ -16,6 +16,7 @@ import pytest
 from auto_improvement.tests.dogfood_learnings_helpers import (  # noqa: F401
     _cwd_is_the_scratch_dir,
 )
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 
 class TestNestedTargetJoinsItsEvidence:
@@ -346,7 +347,12 @@ class TestAConfiguredScopeNeverFailsOpen:
 
         def _git(*args, cwd):
             return subprocess.run(
-                ["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8"
+                ["git", *args],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=FALLBACK_TIMEOUT_SECS,
             )
 
         # Two unrelated histories in one clone: `imported` resolves, but shares no ancestor
@@ -389,7 +395,12 @@ class TestAConfiguredScopeNeverFailsOpen:
 
         def _git(*args, cwd=None):
             return subprocess.run(
-                ["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8"
+                ["git", *args],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=FALLBACK_TIMEOUT_SECS,
             )
 
         clone = tmp_path / "ok-clone"
