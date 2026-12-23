@@ -1100,11 +1100,12 @@ class PytestBugRunner:
         if proc.returncode == 1:
             # Exit 1 covers both an assertion failure and a collection ERROR. Only the
             # former is a valid RED, so read the summary: an ``ERROR`` line means the
-            # test could not run (invalid), a ``FAILED`` line means it ran and failed.
+            # test could not run (invalid), a ``FAILED`` line means it ran and failed. A
+            # failure only inside ``self.subTest`` has just a ``SUBFAILED[...]`` line.
             out = _ANSI_RE.sub("", proc.stdout or "")
             if re.search(r"^ERROR\s", out, re.MULTILINE) or "errors during collection" in out:
                 return None
-            if not re.search(r"^FAILED\s", out, re.MULTILINE):
+            if not re.search(r"^(?:FAILED\s|SUBFAILED\W)", out, re.MULTILINE):
                 raise gate_pytest.GatePytestGoneError("pytest exited 1 and reported no result")
             return False
         return None
