@@ -455,3 +455,84 @@ class TestAutoPublishIsActuallyReachable:
 
         src = inspect.getsource(pr_watchers.PRWatcherRegistry.reconcile_failing_prs)
         assert "publish_if_authorized(" in src, "autoPublish is a dead switch again"
+
+
+class TestReconcileUsesTheConfiguredClone:
+    """A watcher the reconcile (or the deferred queue) starts
+    must get the recorded shared clone and base branch, as the Start route's watcher does.
+    With an empty clone the first fix pass refused isolation and the watcher ended in error.
+    """
+
+    @staticmethod
+    def _configure(**extra: object) -> str:
+        from auto_improvement.backend import store
+
+        shared = store.scratch_path() / "shared"
+        shared.mkdir(parents=True, exist_ok=True)
+        store.write_json_atomic(store.config_path(), {"clone": str(shared), **extra})
+        return str(shared)
+
+    def test_a_reconciled_watcher_gets_the_clone_and_base_branch(
+        self, registry: W.PRWatcherRegistry
+    ) -> None:
+        shared = self._configure(branch="origin/dev")
+        out = registry.reconcile_failing_prs(
+            findings=[_finding("aa")], status_for=lambda _u: _red(), force=True
+        )
+        assert out["started"] == ["aa"]
+        st = registry._watchers["aa"]
+        assert (st.clone, st.base_ref) == (shared, "origin/dev")
+
+    def test_the_base_branch_defaults_like_the_start_route(
+        self, registry: W.PRWatcherRegistry
+    ) -> None:
+        from auto_improvement.backend import clone_setup
+
+        self._configure()
+        registry.reconcile_failing_prs(
+            findings=[_finding("aa")], status_for=lambda _u: _red(), force=True
+        )
+        assert registry._watchers["aa"].base_ref == clone_setup.FALLBACK_BASE
+
+    def test_a_promoted_deferred_watcher_gets_the_clone(
+        self, registry: W.PRWatcherRegistry
+    ) -> None:
+        shared = self._configure()
+        registry._defer({"fp": "dd", "pr": "https://github.com/o/r/pull/7"})
+        assert registry.promote_deferred() == 1
+        assert registry._watchers["dd"].clone == shared
+
+    def test_a_terminal_watcher_is_not_reported_as_started_again(
+        self, registry: W.PRWatcherRegistry
+    ) -> None:
+        """``start`` returns the existing error entry unchanged, so nothing new runs; the
+        sweep must not list that PR under ``started`` on every poll."""
+        self._configure()
+        first = registry.reconcile_failing_prs(
+            findings=[_finding("aa")], status_for=lambda _u: _red(), force=True
+        )
+        assert first["started"] == ["aa"]
+        registry._set(registry._watchers["aa"], status=W.STATUS_ERROR, note="boom")
+        again = registry.reconcile_failing_prs(
+            findings=[_finding("aa")], status_for=lambda _u: _red(), force=True
+        )
+        assert again["started"] == []
+
+    def test_the_export_base_is_the_base_the_clone_fetched(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With no branch configured the watcher starts on ``origin/main``; a PR whose live
+        base is ``develop`` fetches ``develop``, so the patch export must diff against it,
+        not against a ``main`` the clone may not hold."""
+        self._configure()
+        monkeypatch.setattr(W, "setup_isolated_clone", lambda _s, dest, **_k: (dest, ""))
+        reg = W.PRWatcherRegistry(
+            autostart=False, isolate_clone=True, clones_root=str(tmp_path / "clones")
+        )
+        reg.reconcile_failing_prs(
+            findings=[_finding("aa")], status_for=lambda _u: _red(), force=True
+        )
+        st = reg._watchers["aa"]
+        assert st.base_ref == "origin/main"
+        reg._ensure_clone(st, st.clone, _red(baseBranch="develop"))
+        assert W.PRWatcherRegistry._base_rev(st) == "refs/remotes/origin/develop"
