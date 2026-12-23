@@ -390,7 +390,7 @@ def _measure_env(tree: Path) -> dict[str, str]:
     existing = env.get("PYTHONPATH", "")
     if existing:
         roots.append(existing)
-    gate_path = gate_pytest.pythonpath()
+    gate_path = gate_pytest.step_pythonpath()
     if gate_path:
         roots.append(gate_path)
     env["PYTHONPATH"] = os.pathsep.join(roots)
@@ -1076,6 +1076,10 @@ class PytestBugRunner:
         the test never really ran. The gate maps None to ``BUG_TEST_INVALID`` rather
         than accepting it as RED, which is what stops a test that merely fails to
         import from masquerading as a reproduction.
+
+        An interpreter with no pytest exits 1 too. That raises
+        ``gate_pytest.GatePytestGoneError``, which the gate reads as its own error and
+        :meth:`run_named_tests` passes on, so it never counts as a failure on base.
         """
         root = _repo_root(src)
         nodeid = (test_id or "").strip()
@@ -1093,6 +1097,8 @@ class PytestBugRunner:
         if proc.returncode == 0:
             return True
         if proc.returncode == 1:
+            if gate_pytest.says_no_pytest(proc.stderr):
+                raise gate_pytest.GatePytestGoneError("the test gate found no pytest to run")
             # Exit 1 covers both an assertion failure and a collection ERROR. Only the
             # former is a valid RED, so read the summary: an ``ERROR`` line means the
             # test could not run (invalid), a ``FAILED`` line means it ran and failed.

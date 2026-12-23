@@ -20,7 +20,6 @@ from . import _host
 
 import logging
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -54,6 +53,16 @@ _PYTEST_MISSING = "pytest is not installed in the interpreter the test gate uses
 #: The pip requirement the preflight installs for the gate.
 _GATE_PYTEST_REQUIREMENT = "pytest>=9,<10"
 
+#: The only pip settings the gate's install takes from the gateway's environment, so a mirror
+#: works: Kiro Crew's own installers keep the same ones.
+_PIP_INDEX_ENV = (
+    "PIP_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "PIP_TRUSTED_HOST",
+    "PIP_CERT",
+    "PIP_CLIENT_CERT",
+)
+
 #: The pytest row's fix when the probe found no pytest.
 _INSTALL_PYTEST_FIX = (
     "start a run or a calibration to install pytest for the test gate, with this "
@@ -65,9 +74,6 @@ _INSTALL_PYTEST_FIX = (
 _BROKEN_PYTEST_FIX = "run Kiro Crew from a Python environment that has a working pytest installed"
 
 _INSTALL_LOCK = threading.Lock()
-
-#: The interpreter's own ``-m pytest`` diagnostic, never an exception's message.
-_PYTHON_SAYS_NO_PYTEST = re.compile(r"(?!\w+(Error|Exception): )(.*: )?No module named pytest$")
 
 #: The pytest row's fix when the sandbox refused the probe's child. The refusal says nothing
 #: about pytest, so the row never asks for an install that may not be needed.
@@ -172,8 +178,7 @@ def _probe_pytest(
         )
     if proc.returncode == 0:
         return _PytestCheck("", _INSTALL_PYTEST_FIX)
-    lines = (proc.stderr or "").splitlines()
-    if any(_PYTHON_SAYS_NO_PYTEST.match(line.rstrip()) for line in lines):
+    if gate_pytest.says_no_pytest(proc.stderr):
         return _PytestCheck(
             f"{_PYTEST_MISSING} ({sys.executable}), so no test can run",
             _INSTALL_PYTEST_FIX,
@@ -188,13 +193,15 @@ def _probe_pytest(
 def _gate_pytest_check() -> _PytestCheck:
     """:func:`gate_pytest_problem`'s answer, with the pytest row's fix."""
     inherited = {"PYTHONPATH": os.environ["PYTHONPATH"]} if os.environ.get("PYTHONPATH") else {}
-    env = gate_pytest.with_gate_pytest(
-        {**inherited, "PYTEST_ADDOPTS": ""}, gate_pytest.pythonpath()
-    )
-    return _probe_pytest(
+    gate_path = gate_pytest.pythonpath()
+    env = gate_pytest.with_gate_pytest({**inherited, "PYTEST_ADDOPTS": ""}, gate_path)
+    check = _probe_pytest(
         _empty_probe_folder,
         lambda argv, cwd: run_gate_child(argv, cwd=cwd, timeout=_PROBE_TIMEOUT_S, env=env),
     )
+    if not check.problem:
+        gate_pytest.probe_passed(gate_path)
+    return check
 
 
 def _safe_tail(stderr: str | None) -> str:
@@ -223,18 +230,39 @@ def _remove(path: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
+def _pip_env(temp: Path) -> dict[str, str]:
+    """The environment of the gate's pip, whose temporary folder is *temp*.
+
+    The gateway's, without its credential-shaped, ``PIP_*`` and ``PYTHON*`` names, and with no
+    pip configuration file. Only the index and certificate variables (``_PIP_INDEX_ENV``) are
+    put back.
+    """
+    env = {
+        name: value
+        for name, value in strip_credential_env(dict(os.environ)).items()
+        if not name.upper().startswith(("PIP_", "PYTHON"))
+    }
+    env.update({name: os.environ[name] for name in _PIP_INDEX_ENV if os.environ.get(name)})
+    env["PIP_CONFIG_FILE"] = os.devnull
+    env.update(dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temp)))
+    return env
+
+
 def install_gate_pytest() -> str:
     """Install pytest into ``gate_pytest.folder()``; ``""`` on success, else why not.
 
     pip runs with ``-I`` from a new empty folder, so it imports nothing from the cache
     folder or ``PYTHONPATH``, takes wheels only, so no package code runs outside the
-    sandbox, and writes no bytecode. pip's own configuration still applies, so a mirror
-    or a private index works. It installs into a new folder beside the target, records
-    that folder's manifest (``gate_pytest.record``), and then swaps it into place. Leftovers
-    of an earlier install that did not finish are removed first. Call under
+    sandbox, and writes no bytecode. It reads no pip configuration file (:func:`_pip_env`).
+    It works in a new folder in the data directory, which the gate child cannot reach, and
+    without pip's cache, which that child can write, so the manifest (``gate_pytest.record``)
+    is of what pip downloaded. The files are then copied beside the target and swapped into
+    place. Leftovers of an earlier install that did not finish are removed first. Call under
     ``_INSTALL_LOCK``.
     """
     target = gate_pytest.folder()
+    if target is None:
+        return "could not install pytest for the test gate: this user has no home folder"
     if gate_pytest.is_link(target.parent) or gate_pytest.is_link(target):
         return f"refusing to install pytest for the test gate: {target} is reached through a link"
     if gate_pytest.inside_data_home(target):
@@ -243,40 +271,50 @@ def install_gate_pytest() -> str:
             "data folder, which the test gate hides; set XDG_CACHE_HOME (LOCALAPPDATA on "
             "Windows) to a folder outside it"
         )
+    data = gate_pytest.manifest_path().parent
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        for leftover in target.parent.glob(".gate-pytest-*"):
+        for leftover in [*target.parent.glob(".gate-pytest-*"), *data.glob(".gate-pytest-*")]:
             _remove(leftover)
-        staging = Path(tempfile.mkdtemp(dir=target.parent, prefix=".gate-pytest-"))
+        work = Path(tempfile.mkdtemp(dir=data, prefix=".gate-pytest-"))
     except OSError as exc:
         return f"could not make a folder for the test gate's pytest under {target.parent}: {exc}"
+    staging: Path | None = None
     try:
-        with tempfile.TemporaryDirectory() as empty:
-            proc = subprocess.run(
-                isolated_python_argv(
-                    "-I",
-                    "-m",
-                    "pip",
-                    "install",
-                    "--quiet",
-                    "--disable-pip-version-check",
-                    "--no-input",
-                    "--no-compile",
-                    "--only-binary=:all:",
-                    "--target",
-                    str(staging),
-                    _GATE_PYTEST_REQUIREMENT,
-                ),
-                cwd=empty,
-                env={**os.environ, "PIP_USER": "0", "PIP_REQUIRE_VIRTUALENV": "0"},
-                capture_output=True,
-                timeout=_PIP_TIMEOUT_S,
-                **UTF8_TEXT,
-            )
+        fresh, temp, empty = work / "new", work / "tmp", work / "cwd"
+        for made in (fresh, temp, empty):
+            made.mkdir()
+        proc = subprocess.run(
+            isolated_python_argv(
+                "-I",
+                "-m",
+                "pip",
+                "install",
+                "--quiet",
+                "--disable-pip-version-check",
+                "--no-input",
+                "--no-cache-dir",
+                "--no-compile",
+                "--only-binary=:all:",
+                "--target",
+                str(fresh),
+                _GATE_PYTEST_REQUIREMENT,
+            ),
+            cwd=str(empty),
+            env=_pip_env(temp),
+            capture_output=True,
+            timeout=_PIP_TIMEOUT_S,
+            **UTF8_TEXT,
+        )
         if proc.returncode != 0:
             tail = _safe_tail(proc.stderr)
             return f"could not install pytest for the test gate: pip failed: {tail}"
-        gate_pytest.record(staging)
+        files = gate_pytest.record(fresh)
+        staging = Path(tempfile.mkdtemp(dir=target.parent, prefix=".gate-pytest-"))
+        for name in files:
+            copy = staging / name
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(fresh / name, copy)
         stale = target.with_name(f"{staging.name}-old")
         if target.exists():
             target.rename(stale)
@@ -292,7 +330,9 @@ def install_gate_pytest() -> str:
     except (OSError, subprocess.SubprocessError) as exc:
         return f"could not install pytest for the test gate: {exc}"
     finally:
-        _remove(staging)
+        _remove(work)
+        if staging is not None:
+            _remove(staging)
     logger.warning("%s: installed pytest for the test gate into %s", APP_NAME, target)
     return ""
 
