@@ -1915,7 +1915,7 @@ function SetupPanel({ config }) {
 	};
 	const storedBranch = () => String(qc.getQueryData(["auto-improvement-config"])?.branch || "");
 	const saveConfig = useMutation({
-		mutationFn: (patch) => postJson("/config", patch, "PUT"),
+		mutationFn: (patch) => postJson("/settings", patch, "PUT"),
 		onSuccess: (r) => {
 			if (r?.error) setBranch(storedBranch());
 		},
@@ -2939,7 +2939,7 @@ function AutoImprovementPage() {
 	const [expanded, setExpanded] = useState(null);
 	const { data: config } = useQuery({
 		queryKey: ["auto-improvement-config"],
-		queryFn: () => getJson(`${API}/config`)
+		queryFn: () => getJson(`${API}/settings`)
 	});
 	const { data: ruler } = useQuery({
 		queryKey: ["auto-improvement-ruler"],

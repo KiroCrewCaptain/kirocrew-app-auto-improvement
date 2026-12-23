@@ -2,7 +2,7 @@
  * The Repository card on a repository whose default branch is `trunk` (#47526).
  *
  * A fake backend keeps the config the page writes, so a branch pick goes through the
- * real PUT /config, the config refetch and the re-render that follows. The host's
+ * real PUT /settings, the config refetch and the re-render that follows. The host's
  * picker is the test stub's native list, so a pick is one change event.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -21,7 +21,7 @@ const API = '/api/apps/auto-improvement'
 const BRANCHES = ['origin/trunk', 'trunk', 'origin/feature']
 const REFUSAL = 'refusing to start: could not check out main'
 // Every wait below sits behind a chain of reads: the picker and Start run render after
-// GET /config and then GET /branches settle, and a pick is PUT /config followed by the
+// GET /settings and then GET /branches settle, and a pick is PUT /settings followed by the
 // config refetch. The default 1000 ms can expire on a loaded runner.
 const CHAIN = { timeout: 5000 }
 
@@ -33,12 +33,12 @@ function installBackend(startResponse: () => Response) {
     const method = init?.method ?? 'GET'
     if (path === '/run' && method === 'POST') return startResponse()
     let body: unknown = {}
-    if (path === '/config' && method === 'PUT') {
+    if (path === '/settings' && method === 'PUT') {
       const patch = JSON.parse(String(init?.body)) as Record<string, unknown>
       puts.push(patch)
       config = { ...config, ...patch }
       body = { config, rejected: [] }
-    } else if (path === '/config') body = config
+    } else if (path === '/settings') body = config
     else if (path === '/branches') body = { branches: BRANCHES }
     else if (path === '/run') body = { status: 'idle' }
     else if (path === '/findings') body = { findings: [] }
