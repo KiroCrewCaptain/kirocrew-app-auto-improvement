@@ -1077,7 +1077,8 @@ class PytestBugRunner:
         than accepting it as RED, which is what stops a test that merely fails to
         import from masquerading as a reproduction.
 
-        An interpreter with no pytest exits 1 too. That raises
+        An interpreter with no pytest, or one that breaks before it reports, exits 1 too.
+        Exit 1 with no result from pytest raises
         ``gate_pytest.GatePytestGoneError``, which the gate reads as its own error and
         :meth:`run_named_tests` passes on, so it never counts as a failure on base.
         """
@@ -1097,14 +1098,14 @@ class PytestBugRunner:
         if proc.returncode == 0:
             return True
         if proc.returncode == 1:
-            if gate_pytest.says_no_pytest(proc.stderr):
-                raise gate_pytest.GatePytestGoneError("the test gate found no pytest to run")
             # Exit 1 covers both an assertion failure and a collection ERROR. Only the
             # former is a valid RED, so read the summary: an ``ERROR`` line means the
             # test could not run (invalid), a ``FAILED`` line means it ran and failed.
             out = _ANSI_RE.sub("", proc.stdout or "")
             if re.search(r"^ERROR\s", out, re.MULTILINE) or "errors during collection" in out:
                 return None
+            if not re.search(r"^FAILED\s", out, re.MULTILINE):
+                raise gate_pytest.GatePytestGoneError("pytest exited 1 and reported no result")
             return False
         return None
 

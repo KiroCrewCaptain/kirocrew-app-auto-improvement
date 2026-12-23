@@ -31,7 +31,7 @@ from typing import Any, Callable, NamedTuple
 
 from ..profiles import target_provider
 from ..profiles.gitlab_repo.glab_cli import gitlab_url_host, glab_env
-from ..spine import gate_pytest
+from ..spine import gate_pytest, new_tree
 from ..spine.gate_child import SandboxUnavailableError, run_gate_child
 from ..spine.push_policy import strip_credential_env
 from .clone_setup import PROVIDER_GITHUB, PROVIDER_GITLAB
@@ -256,8 +256,9 @@ def install_gate_pytest() -> str:
     sandbox, and writes no bytecode. It reads no pip configuration file (:func:`_pip_env`).
     It works in a new folder in the data directory, which the gate child cannot reach, and
     without pip's cache, which that child can write, so the manifest (``gate_pytest.record``)
-    is of what pip downloaded. The files are then copied beside the target and swapped into
-    place. Leftovers of an earlier install that did not finish are removed first. Call under
+    is of what pip downloaded. The files are then copied into a new folder beside the target
+    (``new_tree.copy_into_new_folder``), which is swapped into place. Leftovers of an earlier
+    install that did not finish are removed first. Call under
     ``_INSTALL_LOCK``.
     """
     target = gate_pytest.folder()
@@ -310,11 +311,7 @@ def install_gate_pytest() -> str:
             tail = _safe_tail(proc.stderr)
             return f"could not install pytest for the test gate: pip failed: {tail}"
         files = gate_pytest.record(fresh)
-        staging = Path(tempfile.mkdtemp(dir=target.parent, prefix=".gate-pytest-"))
-        for name in files:
-            copy = staging / name
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(fresh / name, copy)
+        staging = new_tree.copy_into_new_folder(fresh, files, target.parent, ".gate-pytest-")
         stale = target.with_name(f"{staging.name}-old")
         if target.exists():
             target.rename(stale)

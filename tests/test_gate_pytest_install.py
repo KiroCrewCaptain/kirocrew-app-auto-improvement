@@ -303,6 +303,15 @@ def test_a_missing_pytest_is_never_a_failure_on_base(
     assert (result.passed, result.reason) == (False, reason)
 
 
+def test_an_exit_of_1_without_a_result_from_pytest_is_not_a_failed_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = subprocess.CompletedProcess([], 1, "", "ImportError: cannot import name 'main'")
+    monkeypatch.setattr(prof, "_run", lambda *a, **k: broken)
+    with pytest.raises(gate_pytest.GatePytestGoneError):
+        prof.PytestBugRunner().run_named_tests(src=tmp_path, test_ids=["tests/test_x.py::test_a"])
+
+
 def test_with_gate_pytest_appends_and_turns_bytecode_off() -> None:
     env = {"PYTHONPATH": "a"}
     assert gate_pytest.with_gate_pytest(env, None) is env
@@ -488,15 +497,90 @@ def test_a_copy_changed_during_the_install_is_never_accepted(
 ) -> None:
     """The manifest is of what pip downloaded, not of what is in the cache folder."""
 
-    def _changed(source: Path, copy: Path) -> None:
-        Path(copy).write_text("forged", encoding="utf-8")
+    def _changed(source: Any, copy: Any) -> None:
+        copy.write(b"forged")
 
     monkeypatch.setattr(deps.subprocess, "run", _FakePip())
-    monkeypatch.setattr(deps.shutil, "copyfile", _changed)
+    monkeypatch.setattr(deps.shutil, "copyfileobj", _changed)
     assert deps.install_gate_pytest() == ""
     recorded = json.loads(gate_pytest.manifest_path().read_text(encoding="utf-8"))
     assert recorded == {"pytest/__init__.py": [0, hashlib.sha256(b"").hexdigest()]}
     assert gate_pytest.pythonpath() is None
+
+
+def _link(at: Path, to: Path) -> None:
+    """A link at *at*: a junction on Windows, where a symbolic link needs a privilege."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(to), str(at))
+    else:
+        at.symlink_to(to)
+
+
+@pytest.mark.parametrize("planted", ["file", "folder", "swapped-folder", "staging"])
+def test_an_entry_already_in_the_staging_folder_ends_the_install(
+    planted: str, cache_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No link is followed at any level, and what it points at is left as it was.
+
+    A link at a file's own name, at the package folder above it (there first, or in its place
+    once it was made), and at the staging folder itself.
+    """
+    if planted == "file" and sys.platform == "win32":
+        pytest.skip("a symbolic link to a file needs a privilege there")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "__init__.py").write_text("kept", encoding="utf-8")
+    target = gate_pytest.folder()
+    target.mkdir(parents=True)
+    (target / "old").write_text("kept", encoding="utf-8")
+    mkdir, done = os.mkdir, []
+
+    def _mkdir(path: Any, *args: Any, **kwargs: Any) -> None:
+        mkdir(path, *args, **kwargs)
+        staging = next(target.parent.glob(".gate-pytest-*"), None)
+        if staging is None or done:
+            return
+        if planted == "file" and Path(path).name == "pytest":
+            _link(staging / "pytest" / "__init__.py", outside / "__init__.py")
+        elif planted == "folder":
+            _link(staging / "pytest", outside)
+        elif planted == "swapped-folder" and Path(path).name == "pytest":
+            (staging / "pytest").rmdir()
+            _link(staging / "pytest", outside)
+        elif planted == "staging":
+            staging.rmdir()
+            _link(staging, outside)
+        else:
+            return
+        done.append(planted)
+
+    monkeypatch.setattr(deps.subprocess, "run", _FakePip())
+    monkeypatch.setattr(os, "mkdir", _mkdir)
+    assert deps.install_gate_pytest().startswith("could not install pytest for the test gate: ")
+    assert done == [planted]
+    assert os.listdir(outside) == ["__init__.py"]
+    assert (outside / "__init__.py").read_text(encoding="utf-8") == "kept"
+    assert os.listdir(target) == ["old"]
+    # The next install clears what is left and leaves the link's target alone too.
+    assert deps.install_gate_pytest() == ""
+    assert _leftovers(target) == [] and os.listdir(target) == ["pytest"]
+    assert (outside / "__init__.py").read_text(encoding="utf-8") == "kept"
+
+
+def test_a_copy_that_fails_removes_only_what_it_made(
+    cache_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _full(source: Any, copy: Any) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(deps.subprocess, "run", _FakePip())
+    monkeypatch.setattr(deps.shutil, "copyfileobj", _full)
+    assert deps.install_gate_pytest() == (
+        "could not install pytest for the test gate: no space left"
+    )
+    assert _leftovers(gate_pytest.folder()) == []
 
 
 def test_a_failed_install_keeps_the_folder_and_says_why_redacted(
