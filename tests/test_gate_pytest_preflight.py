@@ -43,7 +43,12 @@ _SDK_MASK_KEYWORDS = (
     "hide_kiro_home",
 )
 
-_INSTALL_PYTEST_FIX = "run Kiro Crew from a Python environment that has pytest installed"
+_INSTALL_PYTEST_FIX = (
+    "start a run or a calibration to install pytest for the test gate, with this "
+    "computer able to reach your package index, or run Kiro Crew from a Python "
+    "environment that has pytest installed"
+)
+_BROKEN_PYTEST_FIX = "run Kiro Crew from a Python environment that has a working pytest installed"
 
 _IMPORT_PATH_OVERRIDES = ("PYTHONPATH", "PYTHONHOME")
 
@@ -236,7 +241,8 @@ def test_chats_get_deps_asks_only_whether_pytest_is_there_from_inside_a_sandbox(
 
     def _presence(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         seen.append({"argv": list(argv), "listed": os.listdir(kwargs["cwd"]), **kwargs})
-        return subprocess.CompletedProcess(argv, returncode, "", "")
+        stderr = "" if returncode == 0 else f"{sys.executable}: No module named pytest"
+        return subprocess.CompletedProcess(argv, returncode, "", stderr)
 
     monkeypatch.setattr(deps, "run_sandboxed", _presence)
     asked: list[str] = []
@@ -410,8 +416,8 @@ def test_a_probe_folder_that_cannot_be_removed_carries_its_own_fix(
 def test_only_an_error_from_starting_the_child_says_pytest_could_not_run(
     tmp_path: Path,
 ) -> None:
-    """The other side of the split: an ``OSError`` from the child's start keeps the
-    install-pytest fix, and the probe's folder is still removed."""
+    """The other side of the split: an ``OSError`` from the child's start says the
+    interpreter could not run pytest, and the probe's folder is still removed."""
     probes = tmp_path / "probes"
     probes.mkdir()
     error = FileNotFoundError(errno.ENOENT, "No such file or directory", sys.executable)
@@ -421,7 +427,7 @@ def test_only_an_error_from_starting_the_child_says_pytest_could_not_run(
 
     check = deps._probe_pytest(lambda: tempfile.TemporaryDirectory(dir=probes), _run)
     assert check == deps._PytestCheck(
-        f"could not run {sys.executable} -m pytest: {error}", _INSTALL_PYTEST_FIX
+        f"could not run {sys.executable} -m pytest: {error}", _BROKEN_PYTEST_FIX
     )
     assert os.listdir(probes) == [], "the probe's folder outlives it"
 

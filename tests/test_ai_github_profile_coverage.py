@@ -921,6 +921,8 @@ def test_bug_runner_test_collects_false_on_spawn_failure(tmp_path, monkeypatch):
     [
         (_Proc(0, "1 passed"), True),
         (_Proc(1, "FAILED tests/test_x.py::test_bug - assert 1 == 2"), False),
+        (_Proc(1, "SUBFAILED[case a] tests/test_x.py::T::test_bug - assert 1 == 2"), False),
+        (_Proc(1, "SUBFAILED(i=1) tests/test_x.py::T::test_bug - assert 1 == 2"), False),
         (_Proc(1, "ERROR tests/test_x.py\n1 error"), None),
         (_Proc(1, "!!! 2 errors during collection !!!"), None),
         (_Proc(2, "usage error"), None),

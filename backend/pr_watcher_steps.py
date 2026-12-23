@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..spine.git_safety import STAGE_CONFIG
+from . import deps
 from .redaction import redact
 
 IS_WINDOWS = _host.need_sdk("IS_WINDOWS")
@@ -135,6 +136,9 @@ class WatcherSteps:
         src = Path(self.clone) / "src"
         if not self._bug_runner.has_suite(src=src):
             return [], "no test suite found in this clone, so none was run"
+        problem = deps.gate_pytest_problem()
+        if problem:
+            return [], f"the suite was not run: {problem}"
         try:
             green, failing = self._bug_runner.run_suite(src=src)
         except Exception as exc:  # noqa: BLE001 - a refused mask or no sandbox: never unmasked

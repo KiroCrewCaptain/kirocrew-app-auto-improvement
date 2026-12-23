@@ -87,6 +87,7 @@ from typing import Callable
 from ...backend.redaction import redact
 from ...backend.vendor_platform_compat import env_key_allowed
 from ...spine import agent_discovery
+from ...spine import gate_pytest
 from ...spine import scope as scope_util
 from ...spine.contracts import (
     TRACK_BUG,
@@ -389,6 +390,9 @@ def _measure_env(tree: Path) -> dict[str, str]:
     existing = env.get("PYTHONPATH", "")
     if existing:
         roots.append(existing)
+    gate_path = gate_pytest.step_pythonpath()
+    if gate_path:
+        roots.append(gate_path)
     env["PYTHONPATH"] = os.pathsep.join(roots)
     # Drop any PYTEST_ADDOPTS INHERITED from the gateway's environment, so our runs do
     # not silently pick up flags the operator's shell happened to export (the arms must
@@ -647,6 +651,12 @@ class SuiteRuler:
             "runner": self.benchmark_cmd or "python -m pytest -q",
             "timer": "time.perf_counter around the subprocess",
         }
+        gate_path = gate_pytest.pythonpath()
+        if gate_path:
+            installed = sorted(Path(gate_path).glob("pytest-*.dist-info"))
+            self.measurement_constants["gate_pytest"] = (
+                installed[-1].name.removesuffix(".dist-info") if installed else gate_path
+            )
         #: Baseline medians captured during calibration; they DERIVE the guardrail
         #: tolerance the driver adopts (see :meth:`guardrail_tolerances`).
         self._baseline_median: float | None = None
@@ -1066,6 +1076,11 @@ class PytestBugRunner:
         the test never really ran. The gate maps None to ``BUG_TEST_INVALID`` rather
         than accepting it as RED, which is what stops a test that merely fails to
         import from masquerading as a reproduction.
+
+        An interpreter with no pytest, or one that breaks before it reports, exits 1 too.
+        Exit 1 with no result from pytest raises
+        ``gate_pytest.GatePytestGoneError``, which the gate reads as its own error and
+        :meth:`run_named_tests` passes on, so it never counts as a failure on base.
         """
         root = _repo_root(src)
         nodeid = (test_id or "").strip()
@@ -1085,10 +1100,13 @@ class PytestBugRunner:
         if proc.returncode == 1:
             # Exit 1 covers both an assertion failure and a collection ERROR. Only the
             # former is a valid RED, so read the summary: an ``ERROR`` line means the
-            # test could not run (invalid), a ``FAILED`` line means it ran and failed.
+            # test could not run (invalid), a ``FAILED`` line means it ran and failed. A
+            # failure only inside ``self.subTest`` has just a ``SUBFAILED[...]`` line.
             out = _ANSI_RE.sub("", proc.stdout or "")
             if re.search(r"^ERROR\s", out, re.MULTILINE) or "errors during collection" in out:
                 return None
+            if not re.search(r"^(?:FAILED\s|SUBFAILED\W)", out, re.MULTILINE):
+                raise gate_pytest.GatePytestGoneError("pytest exited 1 and reported no result")
             return False
         return None
 
@@ -1175,12 +1193,27 @@ class PytestBugRunner:
         gates the run on the folder change, and a quoted command word runs only
         behind the call operator ``&``."""
         root = _repo_root(Path(worktree) / "src")
+        gate_path = gate_pytest.pythonpath()
         if IS_WINDOWS:
+            run = f"& {_powershell_single_quoted(sys.executable)} -m pytest -q <test_path>"
+            if gate_path:
+                run = (
+                    f"$p = $env:PYTHONPATH; try {{ $env:PYTHONPATH = (@($p, "
+                    f"{_powershell_single_quoted(gate_path)}) -ne $null -ne '') -join ';'; "
+                    f"& {_powershell_single_quoted(sys.executable)} -B -m pytest -q <test_path> "
+                    "} finally { $env:PYTHONPATH = $p }"
+                )
             return (
                 f"Set-Location -LiteralPath {_powershell_single_quoted(str(root))}; "
-                f"if ($?) {{ & {_powershell_single_quoted(sys.executable)} -m pytest -q <test_path> }}"
+                f"if ($?) {{ {run} }}"
             )
-        return f"cd {_shell_quoted(root)} && {_shell_quoted(sys.executable)} -m pytest -q <test_path>"
+        run = f"{_shell_quoted(sys.executable)} -m pytest -q <test_path>"
+        if gate_path:
+            run = (
+                f'PYTHONPATH="${{PYTHONPATH:+$PYTHONPATH:}}"{_shell_quoted(gate_path)} '
+                f"{_shell_quoted(sys.executable)} -B -m pytest -q <test_path>"
+            )
+        return f"cd {_shell_quoted(root)} && {run}"
 
 
 # ── ③ the edit allowlist: source in, tests-of-record out ────────────────────
