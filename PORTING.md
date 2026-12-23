@@ -83,7 +83,13 @@ kirodotdev/KiroCrew#30602 was ported with its tests and went with the session ru
 the runner's shell-command gate (`spine/agent_runner_gate.py`) and
 `tests/test_ai_agent_runner_shell_gate.py` are deleted. The agent turns run on the
 gateway's turn pool, which refuses every shell command of an unattended task, so no
-turn runs a shell for that gate to judge.
+turn runs a shell for that gate to judge. kirodotdev/KiroCrew#54688, which makes that
+gate read Windows program spellings, is not needed here for the same reason.
+
+kirodotdev/KiroCrew#56398 is ported with its tests (`spine/gate.py`,
+`tests/test_ai_spine_gate_fence.py`): the RED base keeps a Windows junction that leads
+out of the worktree as a link instead of copying its target. The junction is made again
+with `_winapi.CreateJunction`, because the backend SDK has no name that makes one.
 
 The setup panel takes two later wheel-copy fixes. kirodotdev/KiroCrew#33128: the Clone
 button stays in the tab order while a clone runs (`aria-disabled`, not `disabled`), a
