@@ -31,9 +31,11 @@ from __future__ import annotations
 from ..backend import _host
 
 import logging
+import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Callable
 
 
 from ..backend.redaction import redact
@@ -54,6 +56,7 @@ from .git_safety import (
     require_pinned,
 )
 
+is_link_or_junction = _host.need_sdk("is_link_or_junction")
 rmtree_force = _host.need_sdk("rmtree_force")
 
 # Module logger — the gate is Phase C, where candidates are mechanically rejected before
@@ -115,6 +118,46 @@ def _changed_paths(worktree: Path, base_sha: str) -> list[str]:
             f"{redact((r.stderr or '').strip())[:200]}"
         )
     return [p for p in r.stdout.split("\0") if p]
+
+
+def _junctions_leaving(
+    wt: Path, skipped: list[tuple[str, str]]
+) -> Callable[[str, list[str]], set[str]]:
+    """A ``copytree`` ignore callback: leave out each Windows junction whose target is not
+    a folder strictly inside *wt*, or is a folder the junction sits in, and record its path
+    relative to *wt* and its resolved target in *skipped*.
+
+    ``symlinks=True`` keeps a symlink a link, but ``copytree`` copies a junction's target.
+    A junction to another folder of *wt* is still copied: npm workspaces make those, and
+    the RED run needs them to resolve."""
+    root = os.path.normcase(os.path.realpath(wt)).rstrip(os.sep) + os.sep
+
+    def ignore(src: str, names: list[str]) -> set[str]:
+        out: set[str] = set()
+        for name in names:
+            path = os.path.join(src, name)
+            if os.path.islink(path) or not is_link_or_junction(path):
+                continue
+            target = os.path.realpath(path)
+            folder = os.path.normcase(target).rstrip(os.sep) + os.sep
+            own = os.path.normcase(os.path.join(os.path.realpath(src), name)) + os.sep
+            if folder.startswith(root) and folder != root and not own.startswith(folder):
+                continue
+            out.add(name)
+            skipped.append((os.path.relpath(path, wt), target))
+        return out
+
+    return ignore
+
+
+def _make_junction(target: str, link: Path) -> None:
+    """Make *link* a Windows junction to the folder *target*.
+
+    Only a junction found on this host is ever made again, so this never runs elsewhere:
+    ``_winapi`` does not exist off Windows, hence the import here."""
+    import _winapi
+
+    _winapi.CreateJunction(target, str(link))  # type: ignore[attr-defined]
 
 
 def _changed_status_paths(worktree: Path, base_sha: str) -> list[tuple[str, str]]:
@@ -393,8 +436,15 @@ class Gate:
             # (`symlinks=False`) would copy the TARGET's contents into `base_tree`, where the
             # repo's own `conftest.py`/tests run against the RED tree and could read and
             # exfiltrate the secret. Copying the link verbatim leaves a dangling/out-of-tree
-            # link with no secret content behind it.
-            shutil.copytree(wt, base_tree, symlinks=True)
+            # link with no secret content behind it. A Windows junction leading out of the
+            # tree is left out here and made again as a link after the source revert below.
+            junctions: list[tuple[str, str]] = []
+            shutil.copytree(wt, base_tree, symlinks=True, ignore=_junctions_leaving(wt, junctions))
+            # A changed source path at or behind one of those junctions cannot be put back
+            # without writing through the link, so this is a RED base it cannot build.
+            if any(Path(p).is_relative_to(rel) for rel, _target in junctions for p in non_test):
+                rmtree_force(base_tree)
+                return wt / "src"
             # Git-isolate the snapshot: a linked worktree's ``.git`` is a FILE pointing
             # at the shared git dir — git commands in the snapshot would read/write the
             # original worktree's index. The snapshot only needs to be a runnable tree
@@ -414,6 +464,12 @@ class Gate:
                     dest.write_bytes(show.stdout)
                 else:
                     dest.unlink(missing_ok=True)
+            # After the revert, so its writes never go through one of these links.
+            for rel, target in junctions:
+                try:
+                    _make_junction(target, base_tree / rel)
+                except OSError as exc:
+                    _log.warning("gate: left junction %s out of the RED base: %s", rel, exc)
             return base_tree / "src"
         except Exception as exc:  # noqa: BLE001 — never crash the gate on staging
             _log.warning(
