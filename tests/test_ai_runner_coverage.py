@@ -26,7 +26,6 @@ import json
 import logging
 import os
 import subprocess
-import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -342,40 +341,49 @@ class TestCoercion:
 # ── the activity-feed redactor (an egress path) ───────────────────────────────
 
 
+def _without_the_outbound_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bind what ``_host.need_sdk`` binds when the gateway lacks ``scrub_outbound``."""
+    from auto_improvement.backend import _host, redaction
+
+    stand_in = _host.Unavailable(f"{_host.SDK}.scrub_outbound")
+    monkeypatch.setattr(redaction, "scrub_outbound", stand_in)
+
+
 class TestRedactActivity:
     def test_recurses_into_nested_events(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("kiro_crew.security.redact", lambda text: text.replace("s3cret", "***"))
+        monkeypatch.setattr(R, "redact", lambda text: text.replace("s3cret", "***"))
         out = R._redact_activity({"agent": {"detail": ["s3cret", 3, None]}, "n": 1})
         assert out == {"agent": {"detail": ["***", 3, None]}, "n": 1}
 
     def test_passthrough_for_non_text_scalars(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("kiro_crew.security.redact", lambda text: text)
+        monkeypatch.setattr(R, "redact", lambda text: text)
         assert R._redact_activity(4.5) == 4.5
 
     def test_fails_closed_when_the_redactor_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def _boom(_text: str) -> str:
             raise RuntimeError("scanner down")
 
-        monkeypatch.setattr("kiro_crew.security.redact", _boom)
+        monkeypatch.setattr(R, "redact", _boom)
         assert R._redact_activity("aws_secret_access_key=abc") == R._UNSCANNED
         assert R._redact_activity({"k": "aws_secret_access_key=abc"}) == {"k": R._UNSCANNED}
 
-    def test_fails_closed_for_a_bare_string_when_the_redactor_cannot_be_imported(
+    def test_fails_closed_for_a_bare_string_when_the_gateway_lacks_the_pass(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setitem(sys.modules, "kiro_crew.security", None)
+        _without_the_outbound_pass(monkeypatch)
         assert R._redact_activity("some-credential=abc") == R._UNSCANNED
 
-    def test_an_unimportable_redactor_fails_closed_inside_containers_too(
+    def test_a_missing_pass_fails_closed_inside_containers_too(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The built-in characterised a defect here: when ``redact`` could not be
         IMPORTED, ``_redact_activity`` returned a dict or list verbatim without
         recursing, so every agent-authored string inside reached ``GET /run``
-        unscanned. Fixed in this port: without a redactor the recursion still runs, so
-        each string leaf becomes the placeholder while the structure survives, as the
-        docstring promises."""
-        monkeypatch.setitem(sys.modules, "kiro_crew.security", None)
+        unscanned. Without the pass (the refusing stand-in ``_host.need_sdk`` binds
+        for a gateway that lacks it) the recursion still runs, so each string leaf
+        becomes the placeholder while the structure survives, as the docstring
+        promises."""
+        _without_the_outbound_pass(monkeypatch)
         served = R._redact_activity({"agent": {"detail": "some-credential=abc"}, "n": 1})
         assert served == {"agent": {"detail": R._UNSCANNED}, "n": 1}
         assert R._redact_activity(["some-credential=abc", 2]) == [R._UNSCANNED, 2]
@@ -498,7 +506,7 @@ class TestProgressSinks:
     def test_agent_activity_is_tagged_and_redacted(
         self, sup: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("kiro_crew.security.redact", lambda text: text.replace("k3y", "***"))
+        monkeypatch.setattr(R, "redact", lambda text: text.replace("k3y", "***"))
         sup._on_agent_activity({"detail": "read the k3y"})
         entry = sup.status()["activity"][-1]
         assert entry["agent"] == {"detail": "read the ***"}
@@ -520,7 +528,7 @@ class TestProgressSinks:
         assert snapshot["activity"][-1]["error"] == "PermissionError: push is enabled"
 
     def test_fail_message_is_fail_closed(self, sup: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setitem(sys.modules, "kiro_crew.security", None)
+        _without_the_outbound_pass(monkeypatch)
         sup._fail(RuntimeError("aws_secret_access_key=abc"))
         assert sup.status()["error"] == f"RuntimeError: {R._UNSCANNED}"
 

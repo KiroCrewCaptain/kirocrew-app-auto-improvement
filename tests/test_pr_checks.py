@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
+from kiro_crew.apps.source_sdk import AppSourceFailed, AppSourceRefused
+from pr_source_helpers import FakeSource
 
 from auto_improvement.backend import pr_checks as pc
+from auto_improvement.backend import store
 
 
 class TestSummarizeChecks:
@@ -157,25 +162,65 @@ class TestCountUnresolved:
 
 
 class TestFetchPrStatusDegradation:
+    """Every way ``ctx.source`` does not answer degrades one row with its reason."""
+
+    URL = "https://github.com/o/r/pull/1"
+
     @pytest.mark.asyncio
-    async def test_provider_error_degrades_instead_of_raising(self, monkeypatch) -> None:
-        """A provider hiccup must degrade one row, never fail a whole run."""
-        import kiro_crew.dashboard.handlers.source_providers as sp
+    async def test_no_source_degrades_with_its_reason(self, bound_ctx: Any) -> None:
+        """A gateway that gives the app no ``ctx.source`` (the manifest it read does not
+        declare ``permissions.pullRequests``) is one row with :data:`NO_SOURCE`."""
+        bound_ctx.source = None
+        out = await pc.fetch_pr_status(self.URL)
+        assert out == {"ok": False, "error": pc.NO_SOURCE, "url": self.URL}
 
-        async def boom(url: str, *, refresh: bool = False) -> dict:
-            raise RuntimeError("gh exploded")
-
-        monkeypatch.setattr(sp, "fetch_pull_request", boom)
-        out = await pc.fetch_pr_status("https://github.com/o/r/pull/1")
+    @pytest.mark.asyncio
+    async def test_a_refused_read_degrades_and_names_the_fix(self, bound_ctx: Any) -> None:
+        """An update's new permission the owner has not approved yet is refused by the
+        gateway; the row says so and what lifts it."""
+        bound_ctx.source = FakeSource(error=AppSourceRefused("not_approved"))
+        out = await pc.fetch_pr_status(self.URL)
         assert out["ok"] is False
-        assert "gh exploded" in out["error"]
+        assert out["error"] == (
+            "pull request read refused (not_approved): approve the app's pull request "
+            "permission on its page"
+        )
 
     @pytest.mark.asyncio
-    async def test_happy_path_shapes_the_record(self, monkeypatch) -> None:
-        import kiro_crew.dashboard.handlers.source_providers as sp
+    async def test_provider_error_degrades_instead_of_raising(self, bound_ctx: Any) -> None:
+        """A provider hiccup must degrade one row, never fail a whole run."""
+        bound_ctx.source = FakeSource(error=AppSourceFailed("provider_error", "gh exploded"))
+        out = await pc.fetch_pr_status(self.URL)
+        assert out == {
+            "ok": False,
+            "error": "pull request read failed: provider_error: gh exploded",
+            "url": self.URL,
+        }
 
-        async def fake(url: str, *, refresh: bool = False) -> dict:
-            return {
+    @pytest.mark.asyncio
+    async def test_an_error_the_seam_did_not_name_still_degrades(self, bound_ctx: Any) -> None:
+        bound_ctx.source = FakeSource(error=RuntimeError("x" * 400))
+        out = await pc.fetch_pr_status(self.URL)
+        assert out["ok"] is False
+        assert out["error"].startswith("pull request read failed: x")
+        assert len(out["error"]) == 300
+
+    @pytest.mark.asyncio
+    async def test_the_pinned_hosts_seam_refuses_an_ungranted_app(self, bound_ctx: Any) -> None:
+        """The gateway's own ``AppSourceSDK``: this test home grants the app nothing, so the
+        call is refused before anything is read, and the row names the refusal."""
+        from kiro_crew.apps.source_sdk import AppSourceSDK
+
+        bound_ctx.source = AppSourceSDK(store.APP_NAME)
+        out = await pc.fetch_pr_status(self.URL)
+        assert out["ok"] is False
+        codes = {"not_declared", "not_approved", "not_enabled"}
+        assert any(out["error"].startswith(f"pull request read refused ({c})") for c in codes)
+
+    @pytest.mark.asyncio
+    async def test_happy_path_shapes_the_record(self, bound_ctx: Any) -> None:
+        source = FakeSource(
+            {
                 "number": 42,
                 "title": "Speed up the parser",
                 "state": "OPEN",
@@ -184,11 +229,46 @@ class TestFetchPrStatusDegradation:
                 "checks": [{"name": "ci", "conclusion": "SUCCESS"}],
                 "comments": [],
             }
-
-        monkeypatch.setattr(sp, "fetch_pull_request", fake)
+        )
+        bound_ctx.source = source
         out = await pc.fetch_pr_status("https://github.com/o/r/pull/42")
         assert out["ok"] is True
         assert out["number"] == 42
         assert out["draft"] is True
         assert out["verdict"] == pc.VERDICT_READY
+        assert out["checks"]["label"] == "all passed"
+        assert source.calls == [("pull_request", "https://github.com/o/r/pull/42", False)]
+
+    @pytest.mark.asyncio
+    async def test_a_refresh_reads_the_live_checks(self, bound_ctx: Any) -> None:
+        source = FakeSource(
+            {
+                "state": "OPEN",
+                "mergeable": "mergeable",
+                "checks": [{"name": "ci", "state": "PENDING"}],
+            },
+            checks=[{"name": "ci", "conclusion": "SUCCESS"}],
+        )
+        bound_ctx.source = source
+        out = await pc.fetch_pr_status(self.URL, refresh=True)
+        assert out["checks"]["label"] == "all passed"
+        assert source.calls == [
+            ("pull_request", self.URL, True),
+            ("pull_request_checks", self.URL),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_failed_checks_refresh_keeps_the_payloads_checks(
+        self, bound_ctx: Any
+    ) -> None:
+        bound_ctx.source = FakeSource(
+            {
+                "state": "OPEN",
+                "mergeable": "mergeable",
+                "checks": [{"name": "ci", "conclusion": "SUCCESS"}],
+            },
+            checks_error=AppSourceFailed("source_busy"),
+        )
+        out = await pc.fetch_pr_status(self.URL, refresh=True)
+        assert out["ok"] is True
         assert out["checks"]["label"] == "all passed"

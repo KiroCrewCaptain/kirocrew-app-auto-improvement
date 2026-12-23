@@ -245,7 +245,7 @@ class TestQueuedDiffTransport:
             decoded.append(text)
             return redacted
 
-        monkeypatch.setattr(commit_mod, "redact_via_context", _redact)
+        monkeypatch.setattr(commit_mod, "redact", _redact)
         out = commit_mod.materialize_queued_diff(
             clone=tmp_path, branch="work", config={}, diff_text="patch\n"
         )

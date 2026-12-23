@@ -212,8 +212,255 @@ def test_a_repo_without_gitlinks_spawns_no_nested_probe(tmp_path, monkeypatch):
     def _no_probe(*_a, **_k):  # pragma: no cover - must not be called
         raise AssertionError("the nested probe ran for an index with no gitlink")
 
-    monkeypatch.setattr(git_safety, "nested_repo_exec_driver_reason", _no_probe)
+    monkeypatch.setattr(git_safety, "nested_repo_driver_reason_unsandboxed", _no_probe)
     git_safety.require_pinned(clone)
+
+
+# ── the two checks every host-side git call passes ──────────────────────────
+#
+# Both are the backend SDK's names for a git this process runs itself (App Kit level
+# 98): every git they start runs here, outside the sandbox, where the call they guard
+# runs, so they read the files that call reads.
+
+
+def test_the_host_git_checks_are_the_backend_sdks_own():
+    import importlib
+
+    from auto_improvement.backend import _host
+    from auto_improvement.spine import git_safety
+
+    published = importlib.import_module(_host.SDK)
+    for name in ("git_hook_disable_args_unsandboxed", "nested_repo_driver_reason_unsandboxed"):
+        assert getattr(git_safety, name) is getattr(published, name), name
+    for old in ("config_hook_disable_args", "nested_repo_exec_driver_reason"):
+        assert not hasattr(git_safety, old), old
+
+
+def test_each_host_git_check_reaches_the_gateways_own_check_with_the_same_arguments(
+    tmp_path, monkeypatch
+):
+    # Looked up at call time, so the gateway's own listing and nested probe answer, each
+    # handed what the app handed it before: the probe the work tree as a string and `git`
+    # by name, the listing the work tree, `git` by name and the caller's `env`.
+    from kiro_crew import git_config_hooks
+    from kiro_crew.platform import update_governance
+    from auto_improvement.spine import git_safety
+
+    clone, _marker_path, _patch = _poisoned_clone(tmp_path)
+    asked: list[tuple[str, object, dict]] = []
+
+    def probe(proj, **kwargs):
+        asked.append(("probe", proj, kwargs))
+        return "repository declares filter.x.clean"
+
+    def listing(cwd, **kwargs):
+        asked.append(("listing", cwd, kwargs))
+        return ["-c", "hook.y.enabled=false"]
+
+    monkeypatch.setattr(git_safety, "_index_may_hold_gitlink", lambda _cwd: True)
+    monkeypatch.setattr(update_governance, "nested_repo_exec_driver_reason", probe)
+    monkeypatch.setattr(git_config_hooks, "config_hook_disable_args", listing)
+    env = {"PATH": os.environ.get("PATH", "")}
+
+    with pytest.raises(git_safety.GitSafetyError) as refused:
+        git_safety.git_argv(clone, "status")
+    assert str(refused.value) == (
+        f"refusing host-side git in {clone}: a nested repository declares filter.x.clean"
+    )
+    assert git_safety.hook_off_args(clone, env=env) == ["-c", "hook.y.enabled=false"]
+    assert asked == [
+        ("probe", str(clone), {"git": "git"}),
+        ("listing", clone, {"git": "git", "env": env}),
+    ]
+    assert asked[1][2]["env"] is env
+
+
+def test_neither_host_git_check_starts_a_git_in_the_sandbox(tmp_path, monkeypatch):
+    # With every sandboxed git start refusing, a nested driver is still refused by name
+    # and a hook the clone's own config defines is still turned off.
+    from kiro_crew import git_config_hooks, sandbox
+    from auto_improvement.spine import git_safety
+
+    def _never(*_args, **_kwargs):
+        raise AssertionError("a host-side git check started a git in the sandbox")
+
+    monkeypatch.setattr(sandbox, "sandboxed_spawn_argv", _never)
+    monkeypatch.setattr(git_config_hooks, "run_sandboxed_git", _never)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    clone = _plain_repo(tmp_path / "r")
+    nested = _gitlinked(clone, "vendor/n")
+    _append_config(nested, '[filter "x"]\n\tclean = planted-program\n')
+    _ok(clone, "config", "hook.planted.command", "planted-program")
+
+    assert "hook.planted.enabled=false" in git_safety.hook_off_args(clone)
+    with pytest.raises(git_safety.GitSafetyError, match="repository declares filter.x.clean"):
+        git_safety.require_pinned(clone)
+
+
+def _ok(cwd: Path, *args: str) -> None:
+    done = _g(cwd, *args)
+    assert done.returncode == 0, done.stderr
+
+
+def _plain_repo(path: Path) -> Path:
+    path.mkdir(parents=True)
+    _ok(path, "init", "-q")
+    (path / "a.txt").write_text("one\n")
+    _ok(path, "add", "-A")
+    _ok(path, "commit", "-qm", "one")
+    return path
+
+
+def _gitlinked(parent: Path, rel: str) -> Path:
+    """An initialized repository at *parent*/*rel*, committed into *parent* as a gitlink."""
+    nested = _plain_repo(parent / rel)
+    _ok(parent, "add", rel)
+    _ok(parent, "commit", "-qm", f"gitlink {rel}")
+    return nested
+
+
+def _append_config(repo: Path, text: str) -> None:
+    with (repo / ".git" / "config").open("a") as fh:
+        fh.write(text)
+
+
+#: Each key the nested check refuses, written into a nested repository's own config, with
+#: the key as the refusal names it.
+_NESTED_KEYS = [
+    ('[filter "x"]\n\tclean = {p}\n', "filter.x.clean"),
+    ('[filter "x"]\n\tsmudge = {p}\n', "filter.x.smudge"),
+    ('[filter "x"]\n\tprocess = {p}\n', "filter.x.process"),
+    ('[filter ""]\n\tclean = {p}\n', "filter..clean"),
+    ('[diff "x"]\n\ttextconv = {p}\n', "diff.x.textconv"),
+    ('[diff "x"]\n\tcommand = {p}\n', "diff.x.command"),
+    (
+        '[credential "https://example.invalid"]\n\thelper = {p}\n',
+        "credential.https://example.invalid.helper",
+    ),
+    ('[remote "x"]\n\tvcs = {p}\n', "remote.x.vcs"),
+    ('[hook "x"]\n\tcommand = {p}\n', "hook.x.command"),
+    ('[hook "x"]\n\tevent = pre-commit\n', "hook.x.event"),
+    ('[remote "x"]\n\tuploadpack = {p}\n', "remote.x.uploadpack"),
+    ('[remote "x"]\n\treceivepack = {p}\n', "remote.x.receivepack"),
+    ("[core]\n\tgitProxy = {p}\n", "core.gitproxy"),
+    ("[gc]\n\trecentObjectsHook = {p}\n", "gc.recentobjectshook"),
+]
+
+
+def _declares(text: str):
+    def build(tmp_path: Path) -> Path:
+        clone = _plain_repo(tmp_path / "r")
+        _append_config(_gitlinked(clone, "vendor/n"), text.replace("{p}", "planted-program"))
+        return clone
+
+    return build
+
+
+def _relative_include(tmp_path: Path) -> Path:
+    clone = _plain_repo(tmp_path / "r")
+    nested = _gitlinked(clone, "vendor/n")
+    (nested / ".git" / "included.cfg").write_text('[filter "rel"]\n\tclean = planted-program\n')
+    _ok(nested, "config", "include.path", "included.cfg")
+    return clone
+
+
+def _include_outside_the_tree(tmp_path: Path) -> Path:
+    clone = _plain_repo(tmp_path / "r")
+    nested = _gitlinked(clone, "vendor/n")
+    included = tmp_path / "elsewhere" / "x.cfg"
+    included.parent.mkdir()
+    included.write_text('[filter "out"]\n\tsmudge = planted-program\n')
+    _ok(nested, "config", "include.path", str(included))
+    return clone
+
+
+def _worktree_scope(tmp_path: Path) -> Path:
+    clone = _plain_repo(tmp_path / "r")
+    nested = _gitlinked(clone, "vendor/n")
+    _ok(nested, "config", "--local", "extensions.worktreeConfig", "true")
+    _ok(nested, "config", "--worktree", "diff.wt.textconv", "planted-program")
+    return clone
+
+
+def _doubly_nested(tmp_path: Path) -> Path:
+    clone = _plain_repo(tmp_path / "r")
+    inner = _gitlinked(_gitlinked(clone, "vendor/n"), "m")
+    _append_config(inner, '[filter "deep"]\n\tclean = planted-program\n')
+    return clone
+
+
+def _gitfile_nested(tmp_path: Path) -> Path:
+    clone = _plain_repo(tmp_path / "r")
+    nested = clone / "vendor" / "g"
+    nested.parent.mkdir(parents=True)
+    _ok(clone, "init", "-q", f"--separate-git-dir={tmp_path / 'g.git'}", str(nested))
+    (nested / "x.txt").write_text("x\n")
+    _ok(nested, "add", "-A")
+    _ok(nested, "commit", "-qm", "g")
+    _ok(clone, "add", "vendor/g")
+    _ok(clone, "commit", "-qm", "gitlink vendor/g")
+    assert (nested / ".git").is_file()
+    _ok(nested, "config", "filter.sep.clean", "planted-program")
+    return clone
+
+
+def _nested_config_deleted(tmp_path: Path) -> Path:
+    clone = _plain_repo(tmp_path / "r")
+    (_gitlinked(clone, "vendor/n") / ".git" / "config").unlink()
+    return clone
+
+
+def _clean_nested(tmp_path: Path) -> Path:
+    clone = _plain_repo(tmp_path / "r")
+    _gitlinked(clone, "vendor/n")
+    return clone
+
+
+def _uninitialized_gitlink(tmp_path: Path) -> Path:
+    clone = _plain_repo(tmp_path / "r")
+    nested = _gitlinked(clone, "vendor/n")
+    _append_config(nested, '[filter "x"]\n\tclean = planted-program\n')
+    os.replace(nested / ".git", tmp_path / "parked.git")
+    return clone
+
+
+_INCOMPLETE = "repository could not be fully checked for exec drivers"
+
+#: Each repository with the refusal its git calls get, or ``""`` for none.
+_NESTED_CASES = [
+    *(
+        pytest.param(
+            _declares(text), f"repository declares {key}", id=f"declares-{key.split('.')[-1]}-{n}"
+        )
+        for n, (text, key) in enumerate(_NESTED_KEYS)
+    ),
+    pytest.param(_relative_include, "repository declares filter.rel.clean", id="relative-include"),
+    pytest.param(
+        _include_outside_the_tree,
+        "repository declares filter.out.smudge",
+        id="include-outside-the-tree",
+    ),
+    pytest.param(_worktree_scope, "repository declares diff.wt.textconv", id="worktree-scope"),
+    pytest.param(_doubly_nested, "repository declares filter.deep.clean", id="doubly-nested"),
+    pytest.param(_gitfile_nested, "repository declares filter.sep.clean", id="gitfile-nested"),
+    pytest.param(_nested_config_deleted, _INCOMPLETE, id="nested-config-deleted"),
+    pytest.param(_clean_nested, "", id="clean-nested"),
+    pytest.param(_uninitialized_gitlink, "", id="uninitialized-gitlink"),
+]
+
+
+@pytest.mark.parametrize(("build", "refusal"), _NESTED_CASES)
+def test_each_host_git_call_gets_the_nested_checks_refusal(tmp_path, monkeypatch, build, refusal):
+    from auto_improvement.spine import git_safety
+
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    clone = build(tmp_path)
+    if not refusal:
+        assert git_safety.git_argv(clone, "add", "-A")[-2:] == ["add", "-A"]
+        return
+    with pytest.raises(git_safety.GitSafetyError) as refused:
+        git_safety.git_argv(clone, "add", "-A")
+    assert str(refused.value) == f"refusing host-side git in {clone}: a nested {refusal}"
 
 
 @pytest.mark.parametrize("macro", ["merge", "diff"])

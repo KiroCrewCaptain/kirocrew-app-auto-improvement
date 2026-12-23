@@ -160,7 +160,12 @@ def _await_status(
 
 
 def _await_gone(path: Path, timeout: float = WAIT_S) -> None:
-    """Poll until ``path`` is gone. Fails the test on timeout."""
+    """Poll until ``path`` is gone. Fails the test on timeout.
+
+    A watcher thread removes its isolated clone after it publishes the terminal status, so a
+    test that returns on that status waits here for the clone: the wait keeps that removal
+    from running alongside pytest's own removal of the test's ``tmp_path``.
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if not path.exists():
@@ -417,6 +422,7 @@ class TestNudgeLoop:
         assert len(breaches) == 1  # stopped after the breaching pass, not 5 passes
         log = reg.get_log("fp-breach")
         assert any("re-pointed" in line["text"] for line in log["lines"])
+        _await_gone(Path(reg._clone_dir("fp-breach")))
 
 
 # ── start / stop / status / log surface ──────────────────────────────────────
@@ -931,6 +937,7 @@ class TestCloneLifecycleAndExport:
         assert seen == ["feature/from-provider"]
         assert snap["branch"] == "feature/from-provider"
         assert snap["baseRef"] == "main"
+        _await_gone(Path(reg._clone_dir("fp-branch")))
 
     def test_the_clone_is_made_once_across_passes(
         self, loop: Any, scripted: Any, tmp_path: Path
@@ -968,6 +975,7 @@ class TestCloneLifecycleAndExport:
         # early, not a stuck watcher.
         _await_status(reg, "fp-once", {pr_watchers.STATUS_EXHAUSTED}, timeout=WAIT_S * 3)
         assert marks == [False, True, True], "the clone must persist across passes"
+        _await_gone(Path(reg._clone_dir("fp-once")))
 
 
 # ── the prompt ───────────────────────────────────────────────────────────────

@@ -14,9 +14,9 @@ import subprocess
 from urllib.parse import urlparse
 
 from ...backend import _host
+from ...backend.vendor_subprocess_utf8 import UTF8_TEXT
 
 gitlab_ambient_token_allowed = _host.need_sdk("gitlab_ambient_token_allowed")
-UTF8_TEXT = _host.need("subprocess_utf8", "UTF8_TEXT")
 
 #: GitLab SaaS. ``www.gitlab.com`` is folded to ``gitlab.com``.
 GITLAB_SAAS_HOSTS = frozenset({"gitlab.com", "www.gitlab.com"})

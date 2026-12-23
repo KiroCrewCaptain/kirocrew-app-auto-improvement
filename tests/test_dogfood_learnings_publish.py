@@ -43,8 +43,8 @@ class TestProvisionalCommitMessageCarriesNoModelText:
 
     def test_a_credential_shaped_symbol_survives_into_cand_id(self) -> None:
         """The premise: sanitising to alnum/_/- does NOT remove a key-shaped token."""
+        from auto_improvement.backend.redaction import redact
         from auto_improvement.spine.proposer import _disambig, _short
-        from kiro_crew.security import redact
 
         target = f"src/m.py::{_GLPAT}"
         cand_id = f"c1_wide_{_short(target)}_{_disambig(target)}"

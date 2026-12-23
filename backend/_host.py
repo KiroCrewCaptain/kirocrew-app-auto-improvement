@@ -19,13 +19,15 @@ needs two kinds of host surface:
    published it.
 
 2. **Gateway services with no App Kit seam yet.** The run spawns every
-   repository command inside the gateway's OS sandbox, redacts through the
-   active platform context, and writes owner-only files the way the data home
-   requires. None of that has a public seam, so each name is resolved from
-   the running gateway here, by name, through :func:`_host_attr`
-   (``importlib``). ``PORTING.md`` lists every one with its call sites and the
-   generic seam that would replace it. The agent turns take none of these
-   names: they run on ``ctx.turns``, whose own gate judges each tool call.
+   repository command inside the gateway's OS sandbox and writes owner-only
+   files the way the data home requires. None of that has a public seam, so each
+   name is resolved from the running gateway here, by name, through
+   :func:`_host_attr` (``importlib``). ``PORTING.md`` lists every one with its
+   call sites and the generic seam that would replace it. Outbound redaction
+   is the backend SDK's ``scrub_outbound`` (``backend/redaction.py``), and the
+   operational log lines take its ``redact_log_line``. The agent turns take none
+   of these names: they run on ``ctx.turns``, whose own
+   gate judges each tool call.
 
    :func:`need` resolves a name when the importing module binds it, exactly
    where the built-in bound it with ``from kiro_crew.<module> import <name>``,
@@ -35,9 +37,7 @@ needs two kinds of host surface:
    entering it raises :class:`HostCapabilityMissing`, so the operation that
    needed it stops instead of running some other way (a missing sandbox never
    becomes an unsandboxed spawn, a missing redactor never becomes unredacted
-   text). A pure literal constant (a signal number, a sandbox file-name affix,
-   the UTF-8 subprocess keywords) falls back to the host's current literal, which
-   carries no policy. :func:`capability_issues` names every missing one, and
+   text). :func:`capability_issues` names every missing one, and
    ``register_routes`` reports them through ``ctx.health``.
 
    A helper the gateway's public backend SDK (:data:`SDK`) publishes is taken
@@ -61,28 +61,38 @@ from __future__ import annotations
 
 import importlib
 import logging
-import signal
 import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, Awaitable, Callable
 
 logger = logging.getLogger("kirocrew.app.auto-improvement")
 
 APP_NAME = "auto-improvement"
 
-#: The App Kit level that publishes every backend SDK name and context seam this app
-#: takes. Level 71 added ``hide_data_home`` on ``run_sandboxed``, the mask that keeps a
-#: clone or worktree in the data directory open to the gate's own test run; every other
-#: name used here is older (``ctx.sealed_record`` and ``SealedRecordUnreadable`` 54;
-#: ``current_process_identity`` and ``pid_identity_alive`` 27; ``ctx.data_home`` 26; the
-#: owner-only file, git-pack, GitLab-host, sandbox-tier and ``isolated_python_argv`` names
-#: 21 and 22; ``GitHookScanError`` 17; the rest of the SDK, ``run_sandboxed`` and
-#: ``SandboxUnavailableError`` among it, 7; ``ctx.lifecycle`` 2; structural route records
-#: and ``ctx.require_owner`` 1).
-REQUIRED_SDK_LEVEL = 71
+#: The App Kit level that publishes every backend SDK name, keyword and context seam this
+#: app takes. Level 98 added ``git_hook_disable_args_unsandboxed`` and
+#: ``nested_repo_driver_reason_unsandboxed``, the hook listing and the nested-repository
+#: check for a git this process runs itself, which every host-side git call passes
+#: (``spine/git_safety.py``). Every other name used here is older (``redact_log_line`` 96,
+#: the gateway's own pass for an operational log line; ``hide_kiro_home`` on
+#: ``run_sandboxed`` and ``run_sandboxed_async`` 94, which hides kiro-cli's own folders
+#: whole, ``~/.kiro`` and the one ``KIRO_HOME`` names, with the four governance ceilings in
+#: them still readable and never writable; the gate's test child and the admission checker
+#: both pass it beside ``hide_data_home``; ``write_tier_home_paths`` and
+#: ``harness_permission_leaves`` 89, the write-only tier the gate's test child and the
+#: admission checker hide and the rows that mask leaves out; ``reap_group`` on
+#: ``run_sandboxed_async`` 82; ``hide_data_home`` on ``run_sandboxed`` 71, the mask that
+#: keeps a clone or worktree in the data directory open to the gate's own test run;
+#: ``ctx.sealed_record`` and ``SealedRecordUnreadable`` 54; ``current_process_identity`` and
+#: ``pid_identity_alive`` 27; ``ctx.data_home`` 26; the owner-only file, git-pack,
+#: GitLab-host, sandbox-tier and ``isolated_python_argv`` names 21 and 22;
+#: ``GitHookScanError`` 17; the rest of the SDK, ``run_sandboxed``, ``run_sandboxed_async``
+#: and ``SandboxUnavailableError`` among it, 7; ``ctx.lifecycle`` 2; structural route
+#: records and ``ctx.require_owner`` 1). Below this level every SDK name is the refusing
+#: stand-in, so each operation that needs one refuses, and :func:`capability_issues` says so.
+REQUIRED_SDK_LEVEL = 98
 
 #: The App Kit level of structural route records and ``ctx.require_owner``.
 OWNER_GATE_LEVEL = 1
@@ -184,41 +194,14 @@ class Unavailable:
         return f"<unavailable host name {self._qualified}>"
 
 
-#: Pure constants the app reads from the gateway, with the host's current literal
-#: as the fallback. Each is a name (a file-name affix, an exit-line prefix, a
-#: platform fact), never a policy, so a gateway that moved one still runs with the
-#: value it had. Each key is a name on ``tests/test_no_host_imports.py``'s
-#: allowlist, so the table shrinks with it.
-_LITERALS: dict[str, Any] = {
-    "platform_compat.SIGKILL": getattr(signal, "SIGKILL", 9),
-    "sandbox.LAUNCHER_EXIT_PREFIXES": (
-        "sandbox: BLOCKED",
-        "sandbox: FATAL",
-        "sandbox: unshare(",
-        "sandbox_launcher:",
-    ),
-    "sandbox._LAUNCHER_SCRIPT_SUFFIX": ".py",
-    "sandbox._SANDBOX_ARTIFACT_PREFIX": "kirocrew_sandbox_",
-    "subprocess_utf8.UTF8_TEXT": MappingProxyType(
-        {"text": True, "encoding": "utf-8", "errors": "replace"}
-    ),
-}
-
-
 def need(module: str, name: str) -> Any:
-    """The gateway's ``kiro_crew.<module>.<name>``, or a stand-in.
-
-    The stand-in refuses every use (:class:`Unavailable`), except for the pure
-    constants in :data:`_LITERALS` (the host's current literal).
-    """
-    key = f"{module}.{name}"
+    """The gateway's ``kiro_crew.<module>.<name>``, or a stand-in that refuses every use
+    (:class:`Unavailable`)."""
     qualified = f"{_qualify(module)}.{name}"
     value = _host_attr(_qualify(module), name)
     if value is not None:
         return value
     _note_missing(qualified)
-    if key in _LITERALS:
-        return _LITERALS[key]
     return Unavailable(qualified)
 
 
@@ -228,16 +211,13 @@ def require(module: str, name: str) -> Any:
     For a name resolved at CALL time (the built-in's function-local imports): the
     caller's own ``try``/``except`` around the import is its fail-closed branch, so
     a missing name raises :class:`HostCapabilityMissing` there, as the failed
-    import did. A pure constant still falls back to the host's literal.
+    import did.
     """
-    key = f"{module}.{name}"
     qualified = f"{_qualify(module)}.{name}"
     value = _host_attr(_qualify(module), name)
     if value is not None:
         return value
     _note_missing(qualified)
-    if key in _LITERALS:
-        return _LITERALS[key]
     raise HostCapabilityMissing(
         f"the Kiro Crew gateway does not provide {qualified}, which {APP_NAME} needs "
         "for this operation"
@@ -267,24 +247,28 @@ def require_module(module: str) -> Any:
     )
 
 
-def fallback(module: str, name: str) -> Any:
-    """The gateway's ``kiro_crew.<module>.<name>`` for an older host, or a stand-in.
-
-    For a name the app uses only on a gateway that lacks the public seam replacing
-    it, or reads only when the gateway still has it.
-    The stand-in refuses like :func:`need`'s, but a missing name is NOT recorded:
-    a host that moved it also has the seam, so it is no capability gap there.
-    :func:`capability_issues` reports the case where neither is present.
-    """
-    value = _host_attr(_qualify(module), name)
-    return value if value is not None else Unavailable(f"{_qualify(module)}.{name}")
-
-
 # ── the public backend SDK ──────────────────────────────────────────────────
 
 
 def _int_level(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def sdk_seam_level() -> int:
+    """The App Kit seam level the gateway's backend SDK reports (its ``SDK_LEVEL``).
+
+    0 when the gateway has no backend SDK or its level cannot be read. A keyword added
+    to an SDK name after the name itself is no attribute to look up, so the SDK's
+    reference has it detected by this level: pass it only from the level that published
+    it, since an older name raises ``TypeError`` for it.
+    """
+    module = _host_module(SDK)
+    if module is None:
+        return 0
+    try:
+        return _int_level(getattr(module, "SDK_LEVEL", 0))
+    except Exception:  # noqa: BLE001 - a level that cannot be read is no level
+        return 0
 
 
 def sdk(name: str) -> Any | None:
@@ -313,7 +297,12 @@ _SDK_LITERALS: dict[str, Any] = {"IS_WINDOWS": sys.platform == "win32"}
 #: SDK exception classes the app names in an ``except`` clause. Without the SDK the
 #: stand-in is a fresh :class:`HostCapabilityMissing` subclass, which nothing raises.
 _SDK_EXCEPTIONS = frozenset(
-    {"GitHookScanError", "SandboxUnavailableError", "SealedRecordUnreadable"}
+    {
+        "GitHookScanError",
+        "OutputLimitExceeded",
+        "SandboxUnavailableError",
+        "SealedRecordUnreadable",
+    }
 )
 
 
@@ -362,6 +351,7 @@ def require_sdk(name: str) -> Any:
 SDK_NAMES: tuple[str, ...] = (
     "GitHookScanError",
     "IS_WINDOWS",
+    "OutputLimitExceeded",
     "SandboxUnavailableError",
     "SealedRecordUnreadable",
     "atomic_write",
@@ -370,17 +360,24 @@ SDK_NAMES: tuple[str, ...] = (
     "effective_sandbox_mode",
     "ensure_owner_only_dir",
     "first_linked_ancestor",
+    "git_hook_disable_args_unsandboxed",
     "gitlab_ambient_token_allowed",
     "gitlab_hosts",
+    "harness_permission_leaves",
     "is_link_or_junction",
     "isolated_python_argv",
+    "nested_repo_driver_reason_unsandboxed",
     "owner_only_opener_for",
     "pid_identity_alive",
     "read_json_or",
     "reap_stale_tmp_packs",
+    "redact_log_line",
     "replace_with_retry",
     "rmtree_force",
     "run_sandboxed",
+    "run_sandboxed_async",
+    "scrub_outbound",
+    "write_tier_home_paths",
 )
 
 

@@ -39,8 +39,7 @@ from . import (
     sse,
     store,
 )
-
-redact = _host.need("security", "redact")
+from .redaction import redact
 
 logger = logging.getLogger(__name__)
 
@@ -274,6 +273,13 @@ def _redact_tree(value: Any) -> Any:
     return value
 
 
+def _config_unreadable(exc: store.RecordUnreadable) -> web.Response:
+    return web.json_response(
+        {"code": "config_unreadable", "ok": False, "error": f"{exc}; nothing was written."},
+        status=500,
+    )
+
+
 async def _json_body(request: web.Request) -> dict[str, Any]:
     """Parse a JSON object body, tolerating an empty one.
 
@@ -344,12 +350,15 @@ async def _handle_put_config(request: web.Request) -> web.StreamResponse:
         with commit_mod.clone_lock():
             if _run_is_active():
                 return None
-            current = store.read_json(store.config_path(), {}) or {}
+            current = store.read_json_for_update(store.config_path(), {})
             current.update({k: v for k, v in patch.items() if k in _CONFIG_WRITABLE})
             store.write_json_atomic(store.config_path(), current)
             return current
 
-    config = await asyncio.to_thread(_apply)
+    try:
+        config = await asyncio.to_thread(_apply)
+    except store.RecordUnreadable as exc:
+        return _config_unreadable(exc)
     if config is None:
         return web.json_response(
             {
@@ -411,7 +420,7 @@ async def _handle_setup_clone(request: web.Request) -> web.StreamResponse:
     # written, so the app cannot be set up at all). Passing it explicitly makes the dependency
     # visible instead of scope-dependent.
     def _persist(result: dict) -> dict[str, Any]:
-        current = store.read_json(store.config_path(), {}) or {}
+        current = store.read_json_for_rewrite(store.config_path(), {})
         target_url = result["target_url"]
         # Compare the repository, not the URL text: an older config holds the URL as
         # pasted (a `.git` or `/tree/main` tail), which is still the same repository.
@@ -462,7 +471,10 @@ async def _handle_setup_clone(request: web.Request) -> web.StreamResponse:
                 return result, err, None
             return result, "", _persist(result)
 
-    result, err, config = await asyncio.to_thread(_clone_and_persist)
+    try:
+        result, err, config = await asyncio.to_thread(_clone_and_persist)
+    except store.RecordUnreadable as exc:
+        return _config_unreadable(exc)
     if err == _RUN_STARTED_WHILE_WAITING:
         # Same shape as the pre-lock guard: a run conflict is 409 `run_in_progress`, not a
         # 400 about the URL — the operator's url was fine, the timing was not.
@@ -580,6 +592,10 @@ async def _handle_save_session(request: web.Request) -> web.StreamResponse:
         record = await asyncio.to_thread(store.save_session, key, payload)
     except ValueError as exc:
         return web.json_response({"code": "invalid_request", "error": str(exc)}, status=400)
+    except store.RecordUnreadable as exc:
+        return web.json_response(
+            {"code": "session_unreadable", "error": f"{exc}; nothing was written."}, status=500
+        )
     return web.json_response(_redact_tree({"session": record}))
 
 
@@ -1425,8 +1441,8 @@ async def _handle_commit(request: web.Request) -> web.StreamResponse:
         )
         return web.json_response(result, status=200)
     # Redacted, like every sibling error response here. `commit.py` builds its `error`
-    # from git stderr — which quotes the ref, the path, and anything a repository's own
-    # hook printed — scrubbed at the source with `redact_via_context` so its bound can
+    # from git stderr (which quotes the ref, the path, and anything a repository's own
+    # hook printed), scrubbed at the source with `redaction.redact` so its bound can
     # never cut a credential mid-match. Latent while nothing rendered it; D-97 started
     # showing it at the finding row, which made it a live egress path to the browser, so
     # this pass stays as the output-boundary backstop.

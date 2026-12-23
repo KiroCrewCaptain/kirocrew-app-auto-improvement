@@ -83,10 +83,11 @@ from pathlib import Path
 
 atomic_write = _host.need_sdk("atomic_write")
 ConfigHookScanError = _host.need_sdk("GitHookScanError")
-config_hook_disable_args = _host.need("git_config_hooks", "config_hook_disable_args")
-nested_repo_exec_driver_reason = _host.need(
-    "platform.update_governance", "nested_repo_exec_driver_reason"
-)
+#: The backend SDK's hook listing and nested-repository check for a git this process runs
+#: itself (App Kit level 98). Every git they start runs here, outside the sandbox, where
+#: each host-side git call below runs, so they read the files the call they guard reads.
+git_hook_disable_args_unsandboxed = _host.need_sdk("git_hook_disable_args_unsandboxed")
+nested_repo_driver_reason_unsandboxed = _host.need_sdk("nested_repo_driver_reason_unsandboxed")
 is_link_or_junction = _host.need_sdk("is_link_or_junction")
 
 #: Config-named host execution/read vectors, disabled on OUR argv (``-c`` beats any repo
@@ -442,9 +443,10 @@ def require_pinned(cwd: Path | str) -> None:
     # runs only when the index can hold a gitlink at all (see _index_may_hold_gitlink).
     if not _index_may_hold_gitlink(Path(cwd)):
         return
-    # Probed with the same bare `git` every host-side call here runs, so a host
-    # whose git is outside the trusted system dirs is still checked.
-    refused = nested_repo_exec_driver_reason(str(cwd), git="git")
+    # Probed with `git` by name (the SDK's default, as no `git` is passed), the same bare
+    # `git` every host-side call here runs, so a host whose git is outside the trusted
+    # system dirs is still checked.
+    refused = nested_repo_driver_reason_unsandboxed(str(cwd))
     if refused:
         raise GitSafetyError(f"refusing host-side git in {cwd}: a nested {refused}")
 
@@ -534,15 +536,17 @@ def hook_off_args(
 
     Goes right after :data:`GIT_SAFE_CONFIG` on every host-side call. A hook defined in
     config (``hook.<name>.command``, git 2.54+) is not reached by ``core.hooksPath``, and its
-    name is chosen by whoever wrote the config, so a fixed ``-c`` cannot cover it. See
-    :mod:`kiro_crew.git_config_hooks`. Empty when no such hook exists. Fail-closed: raises
-    :class:`GitSafetyError` when the names cannot be listed safely.
+    name is chosen by whoever wrote the config, so a fixed ``-c`` cannot cover it. The
+    names are listed by the backend SDK's ``git_hook_disable_args_unsandboxed``, whose git
+    runs in this process as the real call does; the entries end with the pins that stop
+    submodule recursion, which are all there is when no such hook exists. Fail-closed:
+    raises :class:`GitSafetyError` when the names cannot be listed safely.
 
     ``env`` should be the sanitized environment the real git call uses. Pass it when the
     caller strips variables like ``GIT_DIR`` that could otherwise redirect the scan to a
     different repository.
     """
     try:
-        return config_hook_disable_args(cwd, env=env)
+        return git_hook_disable_args_unsandboxed(cwd, env=env)
     except ConfigHookScanError as exc:
         raise GitSafetyError(str(exc)) from exc

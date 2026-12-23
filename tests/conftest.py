@@ -48,6 +48,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -339,14 +340,15 @@ def _earlier_clones_already_retired(_isolated_kirocrew_home: Path) -> Path:
 def _no_folder_made_in_the_machines_home(
     tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The gate makes kiro-cli's missing write-protected folders in ``~/.kiro`` before each
-    spawn (``push_policy.make_write_protected_folders``), and refuses the spawn when one is
-    still not a folder its mask hides. A test does both only in a home directory of its own
-    under ``tmp_path``: in the home of the machine running it nothing is made, and nothing
-    there decides whether the gate runs.
+    """The gate and the admission checker make kiro-cli's missing
+    write-protected folders in ``~/.kiro`` before each spawn
+    (``push_policy.make_write_protected_folders``), and refuse the spawn when one is still
+    not a folder its mask hides. A test does both only in a home directory of its own under
+    ``tmp_path``: in the home of the machine running it nothing is made, and nothing there
+    decides whether either spawn runs. Both spawns take their mask from
+    ``gate_child.gate_mask``, so the name is replaced there alone.
     """
-    from auto_improvement.profiles.github_repo import profile
-    from auto_improvement.spine import push_policy
+    from auto_improvement.spine import gate_child, push_policy
 
     make = push_policy.make_write_protected_folders
     root = os.path.realpath(tmp_path)
@@ -360,7 +362,37 @@ def _no_folder_made_in_the_machines_home(
             return make(data_home)  # type: ignore[arg-type]
         return push_policy.WriteProtectedFolders()
 
-    _floor_monkeypatch.setattr(profile, "make_write_protected_folders", in_the_tests_home_only)
+    _floor_monkeypatch.setattr(gate_child, "make_write_protected_folders", in_the_tests_home_only)
+
+
+@pytest.fixture(autouse=True)
+def _pytest_probe_runs_unsandboxed(_floor_monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the dependency report's pytest probe as a plain child, with no sandbox.
+
+    The probe runs through the gate's own child (``spine/gate_child.py``), which refuses
+    on a machine where the gate's mask cannot apply, as a CI runner with no user
+    namespaces is. Many tests start a run or read the dependency report to reach another
+    subject, so for them the probe runs as a plain child: the same argv, working folder,
+    timeout and layered environment, credential-shaped names dropped.
+    ``test_gate_pytest_preflight.py`` puts the gate's child back for the probe's own tests.
+    """
+    from auto_improvement.backend import deps
+    from auto_improvement.spine.push_policy import strip_credential_env
+
+    def unsandboxed(
+        argv: list[str], *, cwd: Path, timeout: float, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            list(argv),
+            cwd=str(cwd),
+            env=strip_credential_env({**os.environ, **(env or {})}),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
+        )
+
+    _floor_monkeypatch.setattr(deps, "run_gate_child", unsandboxed)
 
 
 @pytest.fixture(autouse=True)

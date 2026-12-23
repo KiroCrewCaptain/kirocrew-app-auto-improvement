@@ -67,9 +67,7 @@ class TestSecurityDecisionsAreNotDuplicated:
 
     def test_the_gate_uses_the_same_object(self) -> None:
         """Importing it is not enough — it must resolve to ONE function."""
-        from auto_improvement.profiles.github_repo.profile import (
-            strip_credential_env as gate,
-        )
+        from auto_improvement.spine.gate_child import strip_credential_env as gate
         from auto_improvement.spine.push_policy import (
             strip_credential_env as canonical,
         )

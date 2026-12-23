@@ -708,9 +708,7 @@ class TestMeasureEnvDoesNotUndoTheSandboxScrub:
         """Defends against gaps in the SHARED scrub list: measured on this host,
         `GITHUB_TOKEN` survives `kiro_crew.sandbox.scrub_env` (its list covers
         SLACK_*/AWS_SECRET but not GITHUB_*), so the gate strips by shape as well."""
-        from auto_improvement.profiles.github_repo.profile import (
-            strip_credential_env,
-        )
+        from auto_improvement.spine.gate_child import strip_credential_env
 
         out = strip_credential_env(
             {
@@ -784,6 +782,7 @@ class TestGateRunsInStrictSandboxMode:
 
     def test_the_gate_requests_strict_mode(self, monkeypatch, tmp_path, bound_ctx) -> None:
         from auto_improvement.profiles.github_repo import profile as prof
+        from auto_improvement.spine import gate_child
         from auto_improvement.spine.push_policy import write_protected_targets_beside
 
         seen: dict = {}
@@ -793,11 +792,11 @@ class TestGateRunsInStrictSandboxMode:
             seen["kw"] = kw
             return None
 
-        # Patch the name where it is BOUND, not where it is defined: `profile.py` binds
-        # `run_sandboxed` at module scope, so patching the SDK leaves the already-bound
+        # Patch the name where it is BOUND, not where it is defined: `spine/gate_child.py`
+        # binds `run_sandboxed` at module scope, so patching the SDK leaves the already-bound
         # reference, and the REAL sandbox, in place, and this test then asserts nothing
         # while still passing.
-        monkeypatch.setattr(prof, "run_sandboxed", _fake)
+        monkeypatch.setattr(gate_child, "run_sandboxed", _fake)
         prof._run(["/bin/true"], cwd=tmp_path, timeout=5)
 
         assert seen["mode"] == "strict", "agent-authored tests must not see credential dirs"

@@ -107,12 +107,13 @@ _STATIC_IMPORT = re.compile(
 
 
 #: What this tree declares beyond the built-in copy, and nothing else: the agent-turns flag
-#: the pooled turns need (``spine/turn_pool.py``) and the PR watcher's own agent. An update
-#: that adds the flag holds it until the owner approves it. Kiro Crew's copy declares
+#: the pooled turns need (``spine/turn_pool.py``), the pull request flag ``ctx.source``
+#: needs (``backend/pr_checks.py``) and the PR watcher's own agent. An update that adds a
+#: flag holds it until the owner approves it. Kiro Crew's copy declares
 #: ``permissions.unattended`` and keeps it held until the owner approves it
 #: (kirodotdev/KiroCrew#50818), so that flag is no difference (PORTING gap 15).
 AHEAD_OF_THE_BUILTIN: dict[str, object] = {
-    "permissions": {"agentTurns": True},
+    "permissions": {"agentTurns": True, "pullRequests": True},
     "agents": ["agents/pr-fixer.json"],
 }
 

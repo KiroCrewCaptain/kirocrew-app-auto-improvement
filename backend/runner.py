@@ -51,6 +51,7 @@ from typing import Any
 
 from ..spine.candidate_admission import parse_command
 from . import clone_setup, deps, store
+from .redaction import redact
 
 current_process_identity = _host.need_sdk("current_process_identity")
 pid_identity_alive = _host.need_sdk("pid_identity_alive")
@@ -479,29 +480,14 @@ def _redact_activity(value: Any) -> Any:
     timestamps and every other field survive, so the operator still sees that a run is
     progressing and what kind of step it is on.
     """
-    # Function-local ON PURPOSE despite `top-level-imports`. The `try/except` around
-    # the import IS the fail-closed mechanism: if
-    # the redactor cannot be imported, this returns a placeholder and the run keeps going with
-    # nothing unscanned served. Hoisted to module scope, the same failure becomes an
-    # ImportError at MODULE LOAD, which takes the whole app's backend down instead of
-    # degrading one field — strictly worse for an egress guard whose entire job is to never
-    # fail open. The rule's own intent (make dependencies visible) is served by this comment.
-    try:
-        redact = _host.require("security", "redact")
-    except Exception:  # noqa: BLE001 - cannot scan → do not serve unscanned agent text
-        redact = None
-    if redact is None:
-        # Recurse anyway, so every string LEAF of a dict or list becomes the placeholder:
-        # returning the container as it is would serve each string inside it unscanned.
-        if isinstance(value, dict):
-            return {k: _redact_activity(v) for k, v in value.items()}
-        if isinstance(value, list):
-            return [_redact_activity(v) for v in value]
-        return _UNSCANNED if isinstance(value, str) else value
+    # A gateway without the SDK's outbound pass binds a stand-in that raises on every
+    # call (``_host.need_sdk``), so that case lands in the same placeholder, string leaf
+    # by string leaf, and the recursion below still runs: returning a container as it
+    # is would serve each string inside it unscanned.
     if isinstance(value, str):
         try:
             return redact(value)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - cannot scan → do not serve unscanned agent text
             return _UNSCANNED
     if isinstance(value, dict):
         return {k: _redact_activity(v) for k, v in value.items()}
@@ -1617,35 +1603,43 @@ class RunSupervisor:
 
 
 def _pos_int(value: Any, default: int) -> int:
+    if isinstance(value, bool):  # float(True) is 1.0, not a setting
+        return default
     try:
         out = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return out if out > 0 else default
 
 
 def _pos_float(value: Any, default: float) -> float:
+    if isinstance(value, bool):  # float(True) is 1.0, not a setting
+        return default
     try:
         out = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
-    return out if out > 0 else default
+    return out if out > 0 and math.isfinite(out) else default
 
 
 def _opt_int(value: Any, default: int | None) -> int | None:
+    if isinstance(value, bool):  # float(True) is 1.0, not a setting
+        return default
     try:
         out = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return out if out > 0 else default
 
 
 def _opt_float(value: Any, default: float | None) -> float | None:
+    if isinstance(value, bool):  # float(True) is 1.0, not a setting
+        return default
     try:
         out = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
-    return out if out > 0 else default
+    return out if out > 0 and math.isfinite(out) else default
 
 
 def _as_bool(value: Any, default: bool) -> bool:
