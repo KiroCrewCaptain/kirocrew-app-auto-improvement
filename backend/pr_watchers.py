@@ -1258,7 +1258,9 @@ class PRWatcherRegistry:
             st.clone = clone
             if branch and not st.branch:
                 st.branch = branch
-            if base and not st.base_ref:
+            # The base this clone fetched, so the patch export diffs against a ref the
+            # clone holds: the live PR's base wins over a configured default.
+            if base:
                 st.base_ref = base
         self._log(st, "stage", f"isolated clone ready at {clone} (origin disabled)")
         return clone, True

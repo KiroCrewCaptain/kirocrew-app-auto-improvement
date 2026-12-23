@@ -458,7 +458,7 @@ class TestAutoPublishIsActuallyReachable:
 
 
 class TestReconcileUsesTheConfiguredClone:
-    """kirodotdev/KiroCrew#57746: a watcher the reconcile (or the deferred queue) starts
+    """A watcher the reconcile (or the deferred queue) starts
     must get the recorded shared clone and base branch, as the Start route's watcher does.
     With an empty clone the first fix pass refused isolation and the watcher ended in error.
     """
@@ -517,3 +517,22 @@ class TestReconcileUsesTheConfiguredClone:
             findings=[_finding("aa")], status_for=lambda _u: _red(), force=True
         )
         assert again["started"] == []
+
+    def test_the_export_base_is_the_base_the_clone_fetched(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With no branch configured the watcher starts on ``origin/main``; a PR whose live
+        base is ``develop`` fetches ``develop``, so the patch export must diff against it,
+        not against a ``main`` the clone may not hold."""
+        self._configure()
+        monkeypatch.setattr(W, "setup_isolated_clone", lambda _s, dest, **_k: (dest, ""))
+        reg = W.PRWatcherRegistry(
+            autostart=False, isolate_clone=True, clones_root=str(tmp_path / "clones")
+        )
+        reg.reconcile_failing_prs(
+            findings=[_finding("aa")], status_for=lambda _u: _red(), force=True
+        )
+        st = reg._watchers["aa"]
+        assert st.base_ref == "origin/main"
+        reg._ensure_clone(st, st.clone, _red(baseBranch="develop"))
+        assert W.PRWatcherRegistry._base_rev(st) == "refs/remotes/origin/develop"
