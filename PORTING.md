@@ -138,6 +138,17 @@ list or a scalar reads as the default, as a corrupt file does (`spine/ledger.py`
 `backend/store.py`, `tests/test_ledger_malformed_rows.py`,
 `tests/test_store_read_json_shape.py`).
 
+Five more Kiro Crew fixes are ported with their tests: kirodotdev/KiroCrew#54651, the
+PowerShell form of the test hint on Windows (#136, `profiles/github_repo/profile.py`);
+kirodotdev/KiroCrew#55236, non-finite, oversized and bool numbers read as unset (#139,
+`spine/archive.py`, `backend/runner.py`, `backend/progress.py`); kirodotdev/KiroCrew#55463,
+the bounded direct push with its credential prompts off (#140, `spine/driver_git.py`,
+`spine/driver_publish.py`); kirodotdev/KiroCrew#54738, a slot title cut on a code point
+(#137, `ui/src/lib/agentSession.ts`); and kirodotdev/KiroCrew#56985, racing session saves
+and the maximize winner (#142, `backend/store.py`, `spine/keeper.py`). #108 is this
+repository's own: the settings routes are `/settings`, because Kiro Crew answers an app's
+`/config` itself.
+
 Paths with a line number below refer to the snapshot commit. A **gap** is something the
 built-in gets from Kiro Crew that an external app has no public way to get yet;
 closing one is a Kiro Crew change (a generic, app-agnostic App Kit seam), not a
