@@ -64,6 +64,8 @@ declare module '@kirocrew/app-sdk' {
   export type DateOptions = Omit<Intl.DateTimeFormatOptions, 'localeMatcher'>
 
   export function useAppApi(): AppApi
+  /** Navigate the dashboard to one of its routes (host-controlled). */
+  export function useNavigate(): (path: string) => void
   export function useChatLauncher(): { openChat: (opts?: ChatLaunchOptions) => void }
   export function useImeGuard(): ImeGuard
   export function useLanguageGeneration(): number

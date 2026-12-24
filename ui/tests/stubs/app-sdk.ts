@@ -24,9 +24,17 @@ export function stubLocale(next: string): void {
 
 export const stubOpenChat = vi.fn<(opts?: ChatLaunchOptions) => void>()
 
+/** What `useNavigate()` hands the page; a test reads the paths it was asked for. */
+export const stubNavigate = vi.fn<(path: string) => void>()
+
+export function useNavigate(): (path: string) => void {
+  return stubNavigate
+}
+
 export function resetStubSdk(): void {
   locale = 'en'
   stubOpenChat.mockReset()
+  stubNavigate.mockReset()
 }
 
 export function activeLocale(): string {

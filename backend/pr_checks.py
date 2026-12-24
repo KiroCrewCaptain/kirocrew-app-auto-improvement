@@ -209,6 +209,11 @@ NO_SOURCE = (
     "no ctx.source: this Kiro Crew reads no pull request for the app "
     "(permissions.pullRequests must be declared)"
 )
+#: Why a watcher does not start while the owner has not approved the permission.
+PULL_REQUESTS_WAIT_MESSAGE = (
+    "Pull request status and watchers are off until you approve the new permission: open the "
+    "app's page in Apps and click \"Approve new permissions\"."
+)
 #: The one refusal the owner can lift from the app's page, and how.
 _REFUSAL_FIX = {"not_approved": ": approve the app's pull request permission on its page"}
 

@@ -26,6 +26,7 @@ import { Badge, Btn, Card, CardTitle, ErrorNotice, Input } from '@kirocrew/app-s
 import { API, ApiError, getJson, refusalBody, sendJson } from './api'
 import { Select as SimpleSelect } from './hostSdk'
 import { fmtDateFields, i18nT, tSlot } from './i18n'
+import { PermissionNotice, markRunsWaiting, usePermissionsWaiting } from './PermissionNotice'
 
 interface CloneResult {
   ok: boolean
@@ -62,6 +63,8 @@ interface RunStatus {
   drafted?: number
   activity?: ActivityItem[]
   error?: string
+  /** Why a start was refused, for a refusal the page words itself. */
+  code?: string
 }
 
 /** Render one activity item as a single readable line. Exported for tests. */
@@ -199,10 +202,16 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
   // Stop was accepted: the run finishes its current candidate, then ends.
   const stopping = run?.status === 'stopping'
 
+  const runsWait = usePermissionsWaiting().runs
   const startRun = useMutation({
     mutationFn: () => postJson<RunStatus>('/run', {}),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['auto-improvement-run'] }),
+    onSuccess: (r) => {
+      // The page had not read yet that the permission waits: the notice says so instead.
+      if (r?.code === 'permission_waiting') markRunsWaiting(qc)
+      qc.invalidateQueries({ queryKey: ['auto-improvement-run'] })
+    },
   })
+  const startRefusal = startRun.data?.code === 'permission_waiting' ? undefined : startRun.data?.error
   const stopRun = useMutation({
     mutationFn: () => postJson<RunStatus>('/run/stop', {}),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['auto-improvement-run'] }),
@@ -329,7 +338,7 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
               {i18nT(stopping ? 'autoImprovement.stoppingBtn' : 'autoImprovement.stopBtn')}
             </Btn>
           ) : (
-            <Btn primary onClick={() => startRun.mutate()} disabled={startRun.isPending}>
+            <Btn primary onClick={() => startRun.mutate()} disabled={startRun.isPending || runsWait}>
               <Play className="lucide-inline" size={14} /> {i18nT('autoImprovement.runBtn')}
             </Btn>
           )}
@@ -344,8 +353,13 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
                 })
               : run?.status === 'error'
                 ? null
-                : i18nT('autoImprovement.idleStatus')}
+                : runsWait
+                  ? null
+                  : i18nT('autoImprovement.idleStatus')}
           </span>
+          {runsWait && !running ? (
+            <PermissionNotice text={i18nT('autoImprovement.runsWaiting')} />
+          ) : null}
         </div>
       ) : null}
       {/* No hand-off: the repository URL typed above is unsaved, and "Ask the
@@ -358,7 +372,7 @@ export default function SetupPanel({ config }: { config?: Record<string, unknown
           {code, error} and leaves the run idle, so the reason is the only sign
           the click did anything. */}
       {configured ? (
-        <ErrorNotice message={startRun.data?.error || startRun.error?.message} />
+        <ErrorNotice message={startRefusal || startRun.error?.message} />
       ) : null}
 
       {/* Live activity feed while a run is going */}

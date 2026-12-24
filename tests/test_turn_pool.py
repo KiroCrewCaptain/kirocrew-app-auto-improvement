@@ -514,6 +514,26 @@ def test_a_permission_not_yet_approved_refuses_each_team_turn(
     assert result.ok is False and result.error == refused
 
 
+def test_the_gateways_refusal_of_a_waiting_permission_reads_as_what_to_approve(
+    gateway_loop: asyncio.AbstractEventLoop, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The gateway's own words for an unapproved permission, from its own grant check."""
+    from kiro_crew.apps.agent_turn_sdk import AgentTurnRefused
+    from kiro_crew.apps.agent_turn_unattended import hold_task_grant
+    from kiro_crew.apps.flag_grant import NOT_APPROVED, FlagGrant
+
+    monkeypatch.setattr(FlagGrant, "refusal", lambda _self, _app: NOT_APPROVED)
+    _scope, reason = hold_task_grant("auto-improvement", "auto-improvement-discovery-1", 60.0)
+
+    async def answer(kwargs: dict) -> Any:
+        raise AgentTurnRefused(f"agent turn for app 'auto-improvement' refused: {reason}")
+
+    _use(monkeypatch, _Turns(answer))
+    result = _runner(gateway_loop).run("x", cwd=str(tmp_path))
+    assert result.ok is False and result.error == turn_pool.UNATTENDED_WAITS_MESSAGE
+    assert turn_pool.is_standing_refusal(result.error)
+
+
 @pytest.mark.parametrize("turn", list(TURNS))
 def test_a_team_turn_on_an_agent_the_gateway_did_not_register_is_refused(
     gateway_loop: asyncio.AbstractEventLoop,

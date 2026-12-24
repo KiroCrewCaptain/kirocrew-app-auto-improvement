@@ -1,5 +1,5 @@
 import * as sdk from "@kirocrew/app-sdk";
-import { activeLocale, useAppApi, useChatLauncher, useImeGuard, useLanguageGeneration } from "@kirocrew/app-sdk";
+import { activeLocale, useAppApi, useChatLauncher, useImeGuard, useLanguageGeneration, useNavigate } from "@kirocrew/app-sdk";
 import { Fragment, createElement, useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Brain, Check, ChevronDown, ChevronRight, ExternalLink, FolderGit2, GitBranch, GitCommitVertical, GitPullRequest, Loader2, MessageSquare, Minus, Play, RefreshCw, Ruler, Square, X } from "lucide-react";
@@ -195,6 +195,8 @@ var CATALOGS = {
 			"noPrs": "এখনও কোনো পুল রিকোয়েস্ট তৈরি হয়নি।",
 			"prStat": "পুল রিকোয়েস্ট",
 			"prTitlePrefix": "পিআর",
+			"permissionReview": "অনুমতি পর্যালোচনা করুন",
+			"pullRequestsWaiting": "আপনি নতুন অনুমতি অনুমোদন না করা পর্যন্ত পুল রিকোয়েস্টের অবস্থা বন্ধ থাকবে।",
 			"pushDisabled": "পুশ নিষ্ক্রিয়",
 			"queuedOnly": "স্থানীয়ভাবে সারিবদ্ধ, খোলা হয়নি",
 			"refreshPr": "পুল রিকোয়েস্টের অবস্থা রিফ্রেশ করুন",
@@ -209,6 +211,7 @@ var CATALOGS = {
 			"runBtn": "রান শুরু করুন",
 			"runError": "রান একটি ত্রুটি নিয়ে থেমে গেছে।",
 			"runningStatus": "চলছে — চক্র {{cycle}}, {{kept}} রাখা হয়েছে, {{drafted}} পুল রিকোয়েস্ট তৈরি।",
+			"runsWaiting": "আপনি নতুন অনুমতি অনুমোদন না করা পর্যন্ত রান বন্ধ থাকবে।",
 			"setupHeading": "রিপোজিটরি",
 			"showDiff": "পরিবর্তন দেখুন",
 			"showPrBody": "পুল রিকোয়েস্টের বিবরণ দেখুন",
@@ -306,6 +309,8 @@ var CATALOGS = {
 			"noPrs": "Noch keine Pull Requests erstellt.",
 			"prStat": "Pull Requests",
 			"prTitlePrefix": "PR",
+			"permissionReview": "Berechtigung prüfen",
+			"pullRequestsWaiting": "Der Pull-Request-Status ist aus, bis Sie die neue Berechtigung genehmigen.",
 			"pushDisabled": "Push deaktiviert",
 			"queuedOnly": "lokal eingereiht, nicht eröffnet",
 			"refreshPr": "Pull-Request-Status aktualisieren",
@@ -320,6 +325,7 @@ var CATALOGS = {
 			"runBtn": "Lauf starten",
 			"runError": "Der Lauf wurde mit einem Fehler beendet.",
 			"runningStatus": "Läuft — Zyklus {{cycle}}, {{kept}} behalten, {{drafted}} Pull Requests erstellt.",
+			"runsWaiting": "Läufe sind aus, bis Sie die neue Berechtigung genehmigen.",
 			"setupHeading": "Repository",
 			"showDiff": "Änderung anzeigen",
 			"showPrBody": "Pull-Request-Beschreibung anzeigen",
@@ -417,6 +423,8 @@ var CATALOGS = {
 			"noPrs": "No pull requests drafted yet.",
 			"prStat": "Pull requests",
 			"prTitlePrefix": "PR",
+			"permissionReview": "Review the permission",
+			"pullRequestsWaiting": "Pull request status is off until you approve the new permission.",
 			"pushDisabled": "push disabled",
 			"queuedOnly": "queued locally, not opened",
 			"refreshPr": "Refresh pull request status",
@@ -431,6 +439,7 @@ var CATALOGS = {
 			"runBtn": "Start run",
 			"runError": "The run stopped with an error.",
 			"runningStatus": "Running — cycle {{cycle}}, {{kept}} kept, {{drafted}} pull requests drafted.",
+			"runsWaiting": "Runs are off until you approve the new permission.",
 			"setupHeading": "Repository",
 			"showDiff": "Show the change",
 			"showPrBody": "Show the pull request description",
@@ -528,6 +537,8 @@ var CATALOGS = {
 			"noPrs": "Todavía no se ha preparado ninguna solicitud.",
 			"prStat": "Solicitudes",
 			"prTitlePrefix": "Solicitud",
+			"permissionReview": "Revisar el permiso",
+			"pullRequestsWaiting": "El estado de las solicitudes está desactivado hasta que apruebe el nuevo permiso.",
 			"pushDisabled": "envío deshabilitado",
 			"queuedOnly": "en cola localmente, sin abrir",
 			"refreshPr": "Actualizar el estado de la solicitud",
@@ -542,6 +553,7 @@ var CATALOGS = {
 			"runBtn": "Iniciar ejecución",
 			"runError": "La ejecución se detuvo con un error.",
 			"runningStatus": "En ejecución — ciclo {{cycle}}, {{kept}} conservadas, {{drafted}} solicitudes preparadas.",
+			"runsWaiting": "Las ejecuciones están desactivadas hasta que apruebe el nuevo permiso.",
 			"setupHeading": "Repositorio",
 			"showDiff": "Ver el cambio",
 			"showPrBody": "Ver la descripción de la solicitud",
@@ -639,6 +651,8 @@ var CATALOGS = {
 			"noPrs": "Aucune pull request préparée pour l'instant.",
 			"prStat": "Pull requests",
 			"prTitlePrefix": "PR",
+			"permissionReview": "Vérifier l'autorisation",
+			"pullRequestsWaiting": "L'état des pull requests est désactivé jusqu'à ce que vous approuviez la nouvelle autorisation.",
 			"pushDisabled": "envoi désactivé",
 			"queuedOnly": "en file locale, non ouverte",
 			"refreshPr": "Actualiser l'état de la pull request",
@@ -653,6 +667,7 @@ var CATALOGS = {
 			"runBtn": "Démarrer",
 			"runError": "L'exécution s'est arrêtée sur une erreur.",
 			"runningStatus": "En cours — cycle {{cycle}}, {{kept}} conservés, {{drafted}} pull requests préparées.",
+			"runsWaiting": "Les exécutions sont désactivées jusqu'à ce que vous approuviez la nouvelle autorisation.",
 			"setupHeading": "Dépôt",
 			"showDiff": "Afficher la modification",
 			"showPrBody": "Afficher la description de la pull request",
@@ -750,6 +765,8 @@ var CATALOGS = {
 			"noPrs": "अभी कोई पुल रिक्वेस्ट तैयार नहीं की गई।",
 			"prStat": "पुल रिक्वेस्ट",
 			"prTitlePrefix": "पीआर",
+			"permissionReview": "अनुमति की समीक्षा करें",
+			"pullRequestsWaiting": "जब तक आप नई अनुमति स्वीकार नहीं करते, पुल रिक्वेस्ट की स्थिति बंद रहेगी।",
 			"pushDisabled": "पुश अक्षम",
 			"queuedOnly": "स्थानीय रूप से कतारबद्ध, खोला नहीं गया",
 			"refreshPr": "पुल रिक्वेस्ट स्थिति ताज़ा करें",
@@ -764,6 +781,7 @@ var CATALOGS = {
 			"runBtn": "रन शुरू करें",
 			"runError": "रन एक त्रुटि के साथ रुक गया।",
 			"runningStatus": "चल रहा है — चक्र {{cycle}}, {{kept}} रखे गए, {{drafted}} पुल रिक्वेस्ट तैयार।",
+			"runsWaiting": "जब तक आप नई अनुमति स्वीकार नहीं करते, रन बंद रहेंगे।",
 			"setupHeading": "रिपॉज़िटरी",
 			"showDiff": "बदलाव देखें",
 			"showPrBody": "पुल रिक्वेस्ट विवरण देखें",
@@ -861,6 +879,8 @@ var CATALOGS = {
 			"noPrs": "Nessuna pull request ancora preparata.",
 			"prStat": "Pull request",
 			"prTitlePrefix": "PR",
+			"permissionReview": "Rivedi l'autorizzazione",
+			"pullRequestsWaiting": "Lo stato delle pull request è disattivato finché non approvi la nuova autorizzazione.",
 			"pushDisabled": "push disabilitato",
 			"queuedOnly": "in coda locale, non aperta",
 			"refreshPr": "Aggiorna lo stato della pull request",
@@ -875,6 +895,7 @@ var CATALOGS = {
 			"runBtn": "Avvia esecuzione",
 			"runError": "L'esecuzione si è interrotta con un errore.",
 			"runningStatus": "In esecuzione — ciclo {{cycle}}, {{kept}} mantenute, {{drafted}} pull request preparate.",
+			"runsWaiting": "Le esecuzioni sono disattivate finché non approvi la nuova autorizzazione.",
 			"setupHeading": "Repository",
 			"showDiff": "Mostra la modifica",
 			"showPrBody": "Mostra la descrizione della pull request",
@@ -972,6 +993,8 @@ var CATALOGS = {
 			"noPrs": "まだプルリクエストの下書きはありません。",
 			"prStat": "プルリクエスト",
 			"prTitlePrefix": "PR",
+			"permissionReview": "権限を確認",
+			"pullRequestsWaiting": "新しい権限を承認するまで、プルリクエストの状態の表示はオフです。",
 			"pushDisabled": "プッシュ無効",
 			"queuedOnly": "ローカルに保留中、未作成",
 			"refreshPr": "プルリクエストの状態を更新",
@@ -986,6 +1009,7 @@ var CATALOGS = {
 			"runBtn": "実行を開始",
 			"runError": "実行はエラーで停止しました。",
 			"runningStatus": "実行中 — サイクル {{cycle}}、保持 {{kept}} 件、プルリクエスト下書き {{drafted}} 件。",
+			"runsWaiting": "新しい権限を承認するまで、実行はオフです。",
 			"setupHeading": "リポジトリ",
 			"showDiff": "変更を表示",
 			"showPrBody": "プルリクエストの説明を表示",
@@ -1083,6 +1107,8 @@ var CATALOGS = {
 			"noPrs": "아직 작성된 풀 리퀘스트 초안이 없습니다.",
 			"prStat": "풀 리퀘스트",
 			"prTitlePrefix": "PR",
+			"permissionReview": "권한 검토",
+			"pullRequestsWaiting": "새 권한을 승인할 때까지 풀 리퀘스트 상태가 꺼져 있습니다.",
 			"pushDisabled": "푸시 비활성화",
 			"queuedOnly": "로컬에 대기 중, 생성되지 않음",
 			"refreshPr": "풀 리퀘스트 상태 새로 고침",
@@ -1097,6 +1123,7 @@ var CATALOGS = {
 			"runBtn": "실행 시작",
 			"runError": "실행이 오류로 중단되었습니다.",
 			"runningStatus": "실행 중 — 주기 {{cycle}}, {{kept}}건 유지, 풀 리퀘스트 초안 {{drafted}}건.",
+			"runsWaiting": "새 권한을 승인할 때까지 실행이 꺼져 있습니다.",
 			"setupHeading": "저장소",
 			"showDiff": "변경 보기",
 			"showPrBody": "풀 리퀘스트 설명 보기",
@@ -1194,6 +1221,8 @@ var CATALOGS = {
 			"noPrs": "Nenhuma pull request preparada ainda.",
 			"prStat": "Pull requests",
 			"prTitlePrefix": "PR",
+			"permissionReview": "Revisar a permissão",
+			"pullRequestsWaiting": "O estado das pull requests fica desativado até você aprovar a nova permissão.",
 			"pushDisabled": "envio desativado",
 			"queuedOnly": "em fila local, não aberta",
 			"refreshPr": "Atualizar o estado da pull request",
@@ -1208,6 +1237,7 @@ var CATALOGS = {
 			"runBtn": "Iniciar execução",
 			"runError": "A execução parou com um erro.",
 			"runningStatus": "Em execução — ciclo {{cycle}}, {{kept}} mantidas, {{drafted}} pull requests preparadas.",
+			"runsWaiting": "As execuções ficam desativadas até você aprovar a nova permissão.",
 			"setupHeading": "Repositório",
 			"showDiff": "Ver a alteração",
 			"showPrBody": "Ver a descrição da pull request",
@@ -1305,6 +1335,8 @@ var CATALOGS = {
 			"noPrs": "Пул-реквесты пока не созданы.",
 			"prStat": "Пул-реквесты",
 			"prTitlePrefix": "ПР",
+			"permissionReview": "Проверить разрешение",
+			"pullRequestsWaiting": "Состояние пул-реквестов не показывается, пока вы не одобрите новое разрешение.",
 			"pushDisabled": "отправка отключена",
 			"queuedOnly": "в локальной очереди, не открыт",
 			"refreshPr": "Обновить состояние пул-реквеста",
@@ -1319,6 +1351,7 @@ var CATALOGS = {
 			"runBtn": "Запустить",
 			"runError": "Прогон остановился с ошибкой.",
 			"runningStatus": "Выполняется — цикл {{cycle}}, оставлено {{kept}}, подготовлено пул-реквестов: {{drafted}}.",
+			"runsWaiting": "Запуски отключены, пока вы не одобрите новое разрешение.",
 			"setupHeading": "Репозиторий",
 			"showDiff": "Показать изменение",
 			"showPrBody": "Показать описание пул-реквеста",
@@ -1416,6 +1449,8 @@ var CATALOGS = {
 			"noPrs": "尚未起草任何拉取请求。",
 			"prStat": "拉取请求",
 			"prTitlePrefix": "拉取请求",
+			"permissionReview": "查看权限",
+			"pullRequestsWaiting": "在你批准新权限之前，拉取请求状态处于关闭状态。",
 			"pushDisabled": "推送已禁用",
 			"queuedOnly": "仅在本地排队，尚未创建",
 			"refreshPr": "刷新拉取请求状态",
@@ -1430,6 +1465,7 @@ var CATALOGS = {
 			"runBtn": "开始运行",
 			"runError": "运行因错误而停止。",
 			"runningStatus": "正在运行 — 第 {{cycle}} 轮，已保留 {{kept}} 项，已起草 {{drafted}} 个拉取请求。",
+			"runsWaiting": "在你批准新权限之前，运行处于关闭状态。",
 			"setupHeading": "仓库",
 			"showDiff": "显示改动",
 			"showPrBody": "显示拉取请求描述",
@@ -1797,6 +1833,40 @@ function FindingDetail({ fp }) {
 		]
 	});
 }
+// src/PermissionNotice.tsx
+/** The dashboard page that shows the permission and its approve button. */
+var APPROVE_PATH = "/apps/detail/auto-improvement";
+var ROW_KEY = ["auto-improvement-permissions"];
+function usePermissionsWaiting() {
+	const { data } = useQuery({
+		queryKey: ROW_KEY,
+		queryFn: () => getJson(API),
+		refetchInterval: 3e4,
+		refetchOnMount: "always"
+	});
+	return {
+		runs: data?.unattendedGrant?.staged === true,
+		pullRequests: data?.pullRequestsGrant?.staged === true
+	};
+}
+/** Record what a refused start said, until the row is read again. */
+function markRunsWaiting(qc) {
+	qc.setQueryData(ROW_KEY, (row) => ({
+		...row,
+		unattendedGrant: { staged: true }
+	}));
+}
+function PermissionNotice({ text }) {
+	const navigate = useNavigate();
+	return /* @__PURE__ */ jsxs("div", {
+		role: "status",
+		className: "flex flex-wrap items-center gap-2 text-[13px] text-warn",
+		children: [/* @__PURE__ */ jsx("span", { children: text }), /* @__PURE__ */ jsx(Btn, {
+			onClick: () => navigate(APPROVE_PATH),
+			children: i18nT("autoImprovement.permissionReview")
+		})]
+	});
+}
 // src/NativeSelect.tsx
 /**
 * The fallback for `Select` on a host that does not export one: a plain native
@@ -1932,10 +2002,15 @@ function SetupPanel({ config }) {
 	});
 	const running = isActive(run?.status);
 	const stopping = run?.status === "stopping";
+	const runsWait = usePermissionsWaiting().runs;
 	const startRun = useMutation({
 		mutationFn: () => postJson("/run", {}),
-		onSuccess: () => qc.invalidateQueries({ queryKey: ["auto-improvement-run"] })
+		onSuccess: (r) => {
+			if (r?.code === "permission_waiting") markRunsWaiting(qc);
+			qc.invalidateQueries({ queryKey: ["auto-improvement-run"] });
+		}
 	});
+	const startRefusal = startRun.data?.code === "permission_waiting" ? void 0 : startRun.data?.error;
 	const stopRun = useMutation({
 		mutationFn: () => postJson("/run/stop", {}),
 		onSuccess: () => qc.invalidateQueries({ queryKey: ["auto-improvement-run"] })
@@ -2033,45 +2108,49 @@ function SetupPanel({ config }) {
 		configured ? /* @__PURE__ */ jsx(ErrorNotice, { message: saveConfig.data?.error || saveConfig.error?.message }) : null,
 		configured ? /* @__PURE__ */ jsxs("div", {
 			className: "mt-4 flex items-center gap-3 border-t border-border pt-3",
-			children: [running ? /* @__PURE__ */ jsxs(Btn, {
-				danger: true,
-				onClick: () => {
-					if (!stopping && !stopRun.isPending) stopRun.mutate();
-				},
-				"aria-disabled": stopping || stopRun.isPending || void 0,
-				className: "aria-disabled:opacity-60 aria-disabled:cursor-default",
-				children: [
-					/* @__PURE__ */ jsx(Square, {
-						className: "lucide-inline",
-						size: 14
-					}),
-					" ",
-					i18nT(stopping ? "autoImprovement.stoppingBtn" : "autoImprovement.stopBtn")
-				]
-			}) : /* @__PURE__ */ jsxs(Btn, {
-				primary: true,
-				onClick: () => startRun.mutate(),
-				disabled: startRun.isPending,
-				children: [
-					/* @__PURE__ */ jsx(Play, {
-						className: "lucide-inline",
-						size: 14
-					}),
-					" ",
-					i18nT("autoImprovement.runBtn")
-				]
-			}), /* @__PURE__ */ jsx("span", {
-				className: "text-[13px] text-muted",
-				role: "status",
-				children: stopping ? i18nT("autoImprovement.stoppingStatus") : running ? i18nT("autoImprovement.runningStatus", {
-					cycle: run?.cycle ?? 0,
-					kept: run?.kept ?? 0,
-					drafted: run?.drafted ?? 0
-				}) : run?.status === "error" ? null : i18nT("autoImprovement.idleStatus")
-			})]
+			children: [
+				running ? /* @__PURE__ */ jsxs(Btn, {
+					danger: true,
+					onClick: () => {
+						if (!stopping && !stopRun.isPending) stopRun.mutate();
+					},
+					"aria-disabled": stopping || stopRun.isPending || void 0,
+					className: "aria-disabled:opacity-60 aria-disabled:cursor-default",
+					children: [
+						/* @__PURE__ */ jsx(Square, {
+							className: "lucide-inline",
+							size: 14
+						}),
+						" ",
+						i18nT(stopping ? "autoImprovement.stoppingBtn" : "autoImprovement.stopBtn")
+					]
+				}) : /* @__PURE__ */ jsxs(Btn, {
+					primary: true,
+					onClick: () => startRun.mutate(),
+					disabled: startRun.isPending || runsWait,
+					children: [
+						/* @__PURE__ */ jsx(Play, {
+							className: "lucide-inline",
+							size: 14
+						}),
+						" ",
+						i18nT("autoImprovement.runBtn")
+					]
+				}),
+				/* @__PURE__ */ jsx("span", {
+					className: "text-[13px] text-muted",
+					role: "status",
+					children: stopping ? i18nT("autoImprovement.stoppingStatus") : running ? i18nT("autoImprovement.runningStatus", {
+						cycle: run?.cycle ?? 0,
+						kept: run?.kept ?? 0,
+						drafted: run?.drafted ?? 0
+					}) : run?.status === "error" ? null : runsWait ? null : i18nT("autoImprovement.idleStatus")
+				}),
+				runsWait && !running ? /* @__PURE__ */ jsx(PermissionNotice, { text: i18nT("autoImprovement.runsWaiting") }) : null
+			]
 		}) : null,
 		configured && run?.status === "error" ? /* @__PURE__ */ jsx(ErrorNotice, { message: run?.error || i18nT("autoImprovement.runError") }) : null,
-		configured ? /* @__PURE__ */ jsx(ErrorNotice, { message: startRun.data?.error || startRun.error?.message }) : null,
+		configured ? /* @__PURE__ */ jsx(ErrorNotice, { message: startRefusal || startRun.error?.message }) : null,
 		running && run?.activity && run.activity.length > 0 ? /* @__PURE__ */ jsx("div", {
 			className: "mt-3 max-h-40 overflow-auto rounded border border-border bg-card p-2 font-mono text-[11px] text-muted",
 			children: run.activity.slice(-30).map((item, i) => /* @__PURE__ */ jsx("div", {
@@ -2951,6 +3030,7 @@ function AutoImprovementPage() {
 		queryFn: () => getJson(`${API}/findings`),
 		refetchInterval: 3e4
 	});
+	const waiting = usePermissionsWaiting();
 	const qc = useQueryClient();
 	const findings = findingsResp?.findings ?? [];
 	const repo = String(config?.target_display || config?.target_url || "repository");
@@ -3004,6 +3084,8 @@ function AutoImprovementPage() {
 					children: i18nT("autoImprovement.title")
 				})]
 			}),
+			waiting.runs ? /* @__PURE__ */ jsx(PermissionNotice, { text: i18nT("autoImprovement.runsWaiting") }) : null,
+			waiting.pullRequests ? /* @__PURE__ */ jsx(PermissionNotice, { text: i18nT("autoImprovement.pullRequestsWaiting") }) : null,
 			/* @__PURE__ */ jsx("p", {
 				className: "text-[13px] text-muted",
 				children: i18nT("autoImprovement.intro")

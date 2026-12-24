@@ -500,6 +500,10 @@ until that path gets the same sink.
     it refuses the rest without asking and writes the SEL rows. It needs
     `permissions.agentTurns` and `permissions.unattended`, both held on the update that
     adds them, so discovery is refused until the owner approves them on the app's page.
+    No context seam says that one waits without using it, so `backend/permission_wait.py`
+    and the page (`ui/src/PermissionNotice.tsx`) read the app's own row, `GET
+    /api/apps/auto-improvement` (`unattendedGrant`, `pullRequestsGrant`): a run or a watcher
+    start is refused before anything runs, and the page says what is off.
     The engine is the gateway's to judge, by its positive identity
     (`agent_turn_unattended.unasked_tools_refusal`, keyed on `ACP_BACKEND_KAS` and
     `ACP_BACKEND_KIRO`): KAS asks before every read and search, so discovery runs there;
