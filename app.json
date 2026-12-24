@@ -1,6 +1,6 @@
 {
   "name": "auto-improvement",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "displayName": "Auto-Improvement",
   "description": "Measures a GitHub or GitLab repository before it changes it. Designs a calibrated performance metric (the ruler), proves the metric is trustworthy against a known win, then runs keep-or-revert improvement cycles: every candidate fix is written in an isolated worktree, gated against an edit allowlist and the repo's own tests, and kept only when the measured win clears the noise band. By default, survivors are drafted as GitHub pull requests or GitLab merge requests you review and publish yourself.",
   "author": "zedmor",
@@ -244,6 +244,19 @@
         "Готовит pull request’ы GitHub и merge request’ы GitLab — только черновики, ничего не публикуется и не сливается за тебя",
         "Работает на клоне без права push, поэтому ничто не покидает песочницу без проверки",
         "Одна возобновляемая сессия чата на каждый pull request или merge request, находку и запуск"
+      ]
+    },
+    "tr": {
+      "displayName": "Otomatik İyileştirme",
+      "description": "Bir GitHub veya GitLab deposunu değiştirmeden önce ölçer. Kalibre edilmiş bir performans ölçütü (cetvel) tasarlar, ölçütün güvenilir olduğunu bilinen bir kazanıma karşı kanıtlar, ardından koru ya da geri al esaslı iyileştirme döngüleri çalıştırır: her aday düzeltme yalıtılmış bir çalışma ağacında yazılır, bir düzenleme izin listesine ve deponun kendi testlerine göre denetlenir ve yalnızca ölçülen kazanım gürültü bandını aştığında korunur. Varsayılan olarak, ayakta kalan değişiklikler kendiniz inceleyip yayımlayacağınız GitHub çekme istekleri veya GitLab birleştirme istekleri olarak taslak hâlinde hazırlanır.",
+      "pageLabel": "Oto İyileştirme",
+      "highlights": [
+        "Önce kendi ölçütünü kanıtlar — güvenilmez bir cetvelle çalıştırma başlamaz",
+        "Her aday A/B ile, hata düzeltmelerinde ise RED/GREEN ile ölçülür; asla yalnızca “doğru görünüyor” denmez",
+        "Bir değişikliği yalnızca kazanım ölçülen gürültü bandını aştığında korur",
+        "GitHub çekme istekleri veya GitLab birleştirme istekleri taslağı hazırlar — yalnızca taslak, sizin yerinize asla yayımlanmaz veya birleştirilmez",
+        "Gönderme (push) devre dışı bırakılmış bir klon üzerinde çalışır, böylece hiçbir şey incelenmeden korumalı alanın dışına çıkmaz",
+        "Her çekme veya birleştirme isteği, bulgu ve çalıştırma için sürdürülebilir tek bir sohbet oturumu"
       ]
     },
     "zh-CN": {

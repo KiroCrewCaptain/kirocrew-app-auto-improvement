@@ -96,7 +96,7 @@ button stays in the tab order while a clone runs (`aria-disabled`, not `disabled
 second press in the same tick starts no second clone, and a request that fails outright
 is announced in an alert as well as a refusal the backend explains.
 kirodotdev/KiroCrew#33344: the current-repository line is one message with a `<repo/>`
-slot (`autoImprovement.currentRepoLine`, translated in all 12 locales), so each language
+slot (`autoImprovement.currentRepoLine`, translated in all 13 locales), so each language
 places the repository name where its word order puts it.
 
 kirodotdev/KiroCrew#36083 is ported with its tests: the tests' sandbox mask leaves out
@@ -529,8 +529,11 @@ markup, class strings and behaviour. `npm run build` in `ui/` writes the committ
 through the host's scoped client (`useAppApi().raw`, handed to `setTransport` by the
 root), so a path outside `permissions.api` is refused in the browser; the backend's
 `error` sentence is read back out of the client's refusal. Strings are `t()` over
-`ui/i18n/<locale>.json` for all 12 dashboard locales, under the dashboard's own key
+`ui/i18n/<locale>.json` for all 13 dashboard locales, under the dashboard's own key
 paths, plural forms by `Intl.PluralRules`.
+
+The Turkish catalog is the dashboard's own (kirodotdev/KiroCrew#49856). The
+strings the dashboard does not have or words differently are translated here.
 
 | Built-in | Here |
 |---|---|
@@ -539,7 +542,7 @@ paths, plural forms by `Intl.PluralRules`.
 | `components/SimpleSelect` | `Select` from `@kirocrew/app-sdk/ui` (a native `<select>` on an older host, `ui/src/hostSdk.ts`) |
 | `hooks/useImeGuard` | `useImeGuard` from `@kirocrew/app-sdk` |
 | `components/ErrorNotice` (the clone failure, kirodotdev/KiroCrew#33128) | `ErrorNotice` from `@kirocrew/app-sdk/ui` |
-| `components/ConfirmDialog` `useConfirm` (Commit to the branch, this repository's #135, for kirodotdev/KiroCrew#15976) | `ui/src/host/ConfirmDialog.tsx`, restated over the SDK's `Modal` and `Btn` as the Meetings app restates it, with `components.confirmDialog.cancel` in all 12 catalogs. The commit asks in-app instead of through `window.confirm`, takes the finding and the repository, URL, clone and branch when the question opens, and ignores a Commit press on another finding while the question is open. It sends nothing when any of the four in the page's cached configuration has changed by the time the request goes out. A refused commit shows as an inline `ErrorNotice`. Tests: `ui/tests/AutoImprovementPage.coverage.test.tsx`, `ui/tests/autoImprovementFindingsTruncation.test.tsx`, `ui/tests/confirmAction.ts` (new) |
+| `components/ConfirmDialog` `useConfirm` (Commit to the branch, this repository's #135, for kirodotdev/KiroCrew#15976) | `ui/src/host/ConfirmDialog.tsx`, restated over the SDK's `Modal` and `Btn` as the Meetings app restates it, with `components.confirmDialog.cancel` in all 13 catalogs. The commit asks in-app instead of through `window.confirm`, takes the finding and the repository, URL, clone and branch when the question opens, and ignores a Commit press on another finding while the question is open. It sends nothing when any of the four in the page's cached configuration has changed by the time the request goes out. A refused commit shows as an inline `ErrorNotice`. Tests: `ui/tests/AutoImprovementPage.coverage.test.tsx`, `ui/tests/autoImprovementFindingsTruncation.test.tsx`, `ui/tests/confirmAction.ts` (new) |
 | `Trans` from `react-i18next` (`autoImprovement.currentRepoLine`, kirodotdev/KiroCrew#33344) | `tSlot` in `ui/src/i18n.ts`: the catalog text split on the `<repo/>` tag, with the repository name a component child, never a translated value |
 | `i18n/t.i18nT`, `i18n/format.fmtDateFields` | `ui/src/i18n.ts` over the app's own catalogs (`fmtDateFields` reads the host's active locale) |
 | `store/chatSlice` `createSlot`, `deleteSlot`, `switchSlot`, `requestSlotFolderOpen` and `api.chatFolders` / `createChatFolder` / `chatSlotDetail` (`lib/agentSession.ts:24-30`) | `ui/src/host/chat.ts`: the same `POST /api/chat/slots`, `DELETE /api/chat/slots/<key>`, `GET /api/chat/slots/<key>?limit=1`, `GET`/`POST /api/chat/folders` over the scoped client; the session is opened with `useChatLauncher().openChat({slotKey})`; no folder expand (gap 10) |

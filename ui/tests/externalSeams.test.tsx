@@ -176,9 +176,9 @@ describe('the bundled catalogs', () => {
     expect(fmtDateFields('not a date', { hour: 'numeric' })).toBe('')
   })
 
-  it('ships the twelve dashboard locales', () => {
+  it('ships the thirteen dashboard locales', () => {
     const files = readdirSync(join(__dirname, '..', 'i18n')).map((f) => f.replace(/\.json$/, '')).sort()
-    expect(files).toEqual(['bn', 'de', 'en', 'es', 'fr', 'hi', 'it', 'ja', 'ko', 'pt', 'ru', 'zh-CN'])
+    expect(files).toEqual(['bn', 'de', 'en', 'es', 'fr', 'hi', 'it', 'ja', 'ko', 'pt', 'ru', 'tr', 'zh-CN'])
   })
 })
 
