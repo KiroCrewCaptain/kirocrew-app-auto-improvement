@@ -372,6 +372,7 @@ SDK_NAMES: tuple[str, ...] = (
     "read_json_or",
     "reap_stale_tmp_packs",
     "redact_log_line",
+    "rename_with_retry",
     "replace_with_retry",
     "rmtree_force",
     "run_sandboxed",

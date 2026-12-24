@@ -324,6 +324,7 @@ class TestUnexportedWorkSurvivesARestart:
     """
 
     FP = "abc123"
+    cwds: list[str]
 
     @pytest.fixture()
     def root(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -342,9 +343,11 @@ class TestUnexportedWorkSurvivesARestart:
         self, root: Path, monkeypatch: pytest.MonkeyPatch, work: str, max_nudges: int = 1
     ) -> W.WatcherState:
         """Run one watcher to its end in a registry as empty as a new process's."""
+        cwds = self.cwds = []
 
         class Runner:
             def run(self, _prompt: str, *, cwd: str, **_kwargs: object) -> SimpleNamespace:
+                cwds.append(cwd)
                 (Path(cwd) / work).write_text("the only copy\n", encoding="utf-8")
                 return SimpleNamespace(ok=True, text="done")
 
@@ -401,30 +404,83 @@ class TestUnexportedWorkSurvivesARestart:
         assert len(list(root.rglob("fix.py"))) == 1
         assert list(root.rglob("second.py")) == []
 
-    def test_the_next_pass_goes_on_in_the_renamed_clone(
+    def test_every_pass_of_a_watcher_works_at_the_same_path(
         self, root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """A virtualenv the agent built in the clone names that path."""
         st = self._watch(root, monkeypatch, "fix.py", max_nudges=2)
         assert st.nudges == 2
-        assert list(root.iterdir()) == [Path(st.clone)]
+        assert len(set(self.cwds)) == 1
+        assert list(root.iterdir()) == [Path(st.clone)]  # renamed at the end, no marker left
 
-    def test_a_refused_rename_keeps_the_clone_and_is_retried(
+    @pytest.fixture()
+    def held(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """A kept clone whose every rename was refused, left behind by an ended process."""
+
+        def _refuse(*_args: object, **_kwargs: object) -> None:
+            raise PermissionError("in use")
+
+        monkeypatch.setattr(W, "rename_with_retry", _refuse)
+        clone = Path(self._watch(root, monkeypatch, "fix.py").clone)
+        self._restart(root, monkeypatch)
+        return clone
+
+    def test_the_sweep_spares_a_clone_that_could_not_be_renamed(
+        self, root: Path, held: Path
+    ) -> None:
+        assert W.sweep_orphan_clones() == 0
+        assert (held / "fix.py").is_file()
+
+    def test_a_new_watcher_refuses_to_clear_a_clone_that_still_cannot_be_renamed(
+        self, root: Path, held: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        st = self._watch(root, monkeypatch, "second.py")
+        assert (held / "fix.py").is_file()
+        assert st.status == W.STATUS_ERROR
+        assert "holds unexported work" in st.last_note
+        assert list(root.rglob("second.py")) == []
+
+    def test_a_new_watcher_renames_it_once_the_file_is_closed(
+        self, root: Path, held: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(W, "rename_with_retry", os.rename)
+        monkeypatch.setattr(W.PRWatcherRegistry, "_export_is_durable", lambda *_a: True)
+        self._watch(root, monkeypatch, "second.py")
+        (kept,) = root.iterdir()  # the new clone and the marker are gone
+        assert kept.name.startswith(f"{held.name}.") and kept.name.endswith(".kept")
+        assert (kept / "fix.py").is_file()
+
+    def test_a_pass_that_raises_leaves_the_marker_when_the_rename_is_refused(
         self, root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Windows refuses to rename a directory while a file in it is open."""
-        rename = os.rename
-        refusals = [PermissionError("in use")]
+        def _pass(_reg: object, st: W.WatcherState, *_args: object) -> bool:
+            st.unexported_work = True
+            raise RuntimeError("late failure")
 
-        def _rename(src: str, dst: str) -> None:
-            if refusals:
-                raise refusals.pop()
-            rename(src, dst)
+        def _refuse(*_args: object) -> None:
+            raise PermissionError("in use")
 
-        monkeypatch.setattr(W.os, "rename", _rename)
+        monkeypatch.setattr(W.PRWatcherRegistry, "_run_agent_pass", _pass)
+        monkeypatch.setattr(W, "rename_with_retry", _refuse)
         st = self._watch(root, monkeypatch, "fix.py")
         self._restart(root, monkeypatch)
         assert W.sweep_orphan_clones() == 0
+        assert Path(st.clone).is_dir()
+
+    def test_a_marker_that_cannot_be_written_is_logged(
+        self,
+        root: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def _refuse(*_args: object, **_kwargs: object) -> None:
+            raise PermissionError("in use")
+
+        monkeypatch.setattr(W, "rename_with_retry", _refuse)
+        monkeypatch.setattr(W.Path, "touch", _refuse)
+        st = self._watch(root, monkeypatch, "fix.py")
         assert (Path(st.clone) / "fix.py").is_file()
+        assert "no keep marker for" in caplog.text
 
 
 class TestAutoPublishGate:

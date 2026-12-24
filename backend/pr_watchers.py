@@ -53,6 +53,7 @@ from __future__ import annotations
 from . import _host
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
@@ -81,6 +82,7 @@ from .pr_watcher_steps import WATCHER_LABEL, WATCHER_TOOLS, PassPrep, WatcherSte
 from .redaction import redact
 from .vendor_subprocess_utf8 import UTF8_TEXT
 
+rename_with_retry = _host.need_sdk("rename_with_retry")
 rmtree_force = _host.need_sdk("rmtree_force")
 
 logger = logging.getLogger(__name__)
@@ -358,6 +360,39 @@ def assert_origin_neutralized(clone: str) -> tuple[bool, list[str]]:
     return not offenders, offenders
 
 
+def _keep_marker(clone: str) -> Path:
+    """The file beside ``clone`` that says it holds unexported work."""
+    return Path(f"{clone}.keep")
+
+
+def _mark_kept(clone: str) -> None:
+    """Leave the keep marker, which the orphan sweep and a new watcher honour after a restart."""
+    try:
+        _keep_marker(clone).touch(mode=0o600)
+    except OSError:
+        logger.error("no keep marker for %s: a restart can delete it", clone, exc_info=True)
+    else:
+        logger.warning("watchers: unexported work kept in %s", clone)
+
+
+def _rename_aside(clone: str, now: float) -> tuple[str, str]:
+    """Rename a marked clone nobody works in to ``<clone>.<unix time>.kept``.
+
+    Returns ``(new path, "")`` or ``("", reason)``. The new name does not match
+    ``_CLONE_DIR_RE``, so only a person removes it. A refused rename (Windows, while a file
+    is open) leaves the clone and its marker where they are.
+    """
+    kept = f"{clone}.{int(now)}.kept"
+    try:
+        rename_with_retry(clone, kept)
+    except OSError as exc:
+        return "", f"could not set the clone aside: {exc}"
+    with contextlib.suppress(OSError):  # a left-over marker goes at the next clone setup
+        _keep_marker(clone).unlink(missing_ok=True)
+    logger.warning("watchers: unexported work kept in %s", kept)
+    return kept, ""
+
+
 def setup_isolated_clone(
     shared_clone: str, dest: str, *, branch: str = "", base_ref: str = ""
 ) -> tuple[str, str]:
@@ -378,7 +413,13 @@ def setup_isolated_clone(
         return "", f"destination is a symlink (refused): {dest}"
     try:
         if os.path.exists(dest):
-            rmtree_force(dest)
+            if _keep_marker(dest).exists():
+                kept, err = _rename_aside(dest, time.time())
+                if not kept:
+                    return "", f"{dest} holds unexported work; {err}"
+            else:
+                rmtree_force(dest)
+        _keep_marker(dest).unlink(missing_ok=True)
         os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
         # --local hardlinks the object store: no network, near-instant, cheap on disk.
         # Absolute operands and the destination's parent as cwd: ``clone`` has no ``-C``
@@ -469,8 +510,8 @@ class WatcherState:
     #: True once a pass produced commits that never reached the durable PR queue. The
     #: isolated clone's origin is dead by design, so in that state the directory is the
     #: ONLY copy of the work and must survive teardown (and the orphan sweep). This flag
-    #: dies with the process; :meth:`PRWatcherRegistry._set_clone_aside` renames the
-    #: directory so the work also survives a gateway restart.
+    #: dies with the process; :func:`_mark_kept` leaves a file beside the directory so
+    #: the work also survives a gateway restart.
     unexported_work: bool = False
     #: True only when a disable (``stop_all``) stood this watcher down — never when the
     #: operator stopped it per PR via ``stop(fp)`` or when the thread exited on its own.
@@ -765,7 +806,7 @@ class PRWatcherRegistry:
                 # A stopped watcher that still holds UNEXPORTED work is also returned,
                 # never evicted: replacing it with a fresh ``WatcherState``
                 # (``unexported_work=False``) would let ``sweep_orphan_clones`` — or a
-                # fresh ``_ensure_clone`` — delete a kept clone ``_set_clone_aside`` could
+                # fresh ``_ensure_clone`` — delete a kept clone ``_rename_aside`` could
                 # not rename, the only copy of that pass's commits. The origin is dead, so that
                 # loss is unrecoverable. Keeping the entry preserves the clone. Nothing
                 # resets ``unexported_work`` to False (the only write is ``= True``), so
@@ -1219,7 +1260,13 @@ class PRWatcherRegistry:
                     # Work exists that never reached the durable queue. Deleting the clone
                     # here is unrecoverable — the origin is dead by design — so keep it and
                     # say so. The orphan sweeper skips a retained clone for the same reason.
-                    self._set_clone_aside(st)
+                    kept, err = _rename_aside(st.clone, self._clock())
+                    if kept:
+                        with self._lock:
+                            st.clone = kept
+                    else:
+                        _mark_kept(st.clone)  # the pass may have raised before it did
+                        self._log(st, "error", err)
                     self._log(
                         st,
                         "error",
@@ -1228,28 +1275,6 @@ class PRWatcherRegistry:
                     )
                 else:
                     self._cleanup_clone(st, st.clone)
-
-    def _set_clone_aside(self, st: WatcherState) -> None:
-        """Rename a clone holding unexported work to a name nothing here deletes.
-
-        ``unexported_work`` is lost with the process, and after a restart both the orphan
-        sweep and a new watcher's clone setup remove whatever sits at :meth:`_clone_dir`.
-        The new name does not match ``_CLONE_DIR_RE``, so only a person removes it. When the
-        rename fails (Windows refuses it while a file is open), the clone stays where it is,
-        kept by the flag, and the next pass or teardown retries.
-        """
-        clone = st.clone
-        if not self._isolate_clone or not _CLONE_DIR_RE.fullmatch(os.path.basename(clone)):
-            return  # the shared clone, or already set aside
-        kept = f"{clone}.{int(self._clock())}.kept"
-        try:
-            os.rename(clone, kept)
-        except OSError as exc:
-            self._log(st, "error", f"could not set the clone aside: {exc}")
-            return
-        with self._lock:
-            st.clone = kept
-        logger.warning("watcher %s: unexported work kept in %s", st.fp, kept)
 
     def _ensure_clone(
         self, st: WatcherState, shared: str, status: dict[str, Any]
@@ -1352,9 +1377,10 @@ class PRWatcherRegistry:
             if not isolated_ok:
                 return  # refused an unisolated tree — terminal, already recorded
             trusted = self._run_agent_pass(st, clone, status, runner, attempt)
-            if st.unexported_work:
+            if st.unexported_work and self._isolate_clone:
                 # Before the wait: a restart can end this thread at any point from here on.
-                self._set_clone_aside(st)
+                # No rename yet: a virtualenv the agent built here would stop working.
+                _mark_kept(clone)
             if not trusted:
                 return  # a terminal pass (a breach or a standing refusal), already recorded
             if self._wait(st, stop_ev):
@@ -1904,6 +1930,8 @@ def sweep_orphan_clones(*, clones_root: str | None = None) -> int:
                 continue
             if not _CLONE_DIR_RE.fullmatch(child.name):
                 continue
+            if _keep_marker(str(child)).exists():
+                continue  # unexported work from an earlier process, see _mark_kept
             if os.path.realpath(child) in keep:
                 continue
             # The default root is a folder of the data directory an agent may write, so a
