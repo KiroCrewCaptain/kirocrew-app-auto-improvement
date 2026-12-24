@@ -123,6 +123,34 @@ def test_author_bug_fix_harvests_a_bounded_exit(tmp_path, fake_git, error):
     assert "core.fsmonitor=false" in fake_git["argv"]
 
 
+@pytest.mark.parametrize("author", ["author_bug_fix", "author_perf_fix"])
+@pytest.mark.parametrize("stop_reason", ["timeout", "stale_recover"])
+def test_an_edit_on_disk_is_harvested_after_a_turn_the_backend_cut_off(
+    tmp_path, fake_git, author, stop_reason
+):
+    """The error is the gateway's own, so a change of its text there fails here."""
+    from kiro_crew.llm_helpers_parts.turn_stream import unfinished_turn_error
+
+    error = unfinished_turn_error(SimpleNamespace(stop_reason=stop_reason), "partial")
+    assert error is not None
+    runner = _FakeAgentRunner(AgentResult(ok=False, error=str(error)))
+    fake_git["stdout"] = " M src/pkg/core.py\n"
+    assert getattr(R, author)(runner, candidate=_candidate(), worktree=tmp_path) is True
+    fake_git["stdout"] = ""
+    assert getattr(R, author)(runner, candidate=_candidate(), worktree=tmp_path) is False
+
+
+@pytest.mark.parametrize("author", ["author_bug_fix", "author_perf_fix"])
+@pytest.mark.parametrize(
+    "error", ["ACP prompt timed out", "provider died: the backend did not finish the turn", ""]
+)
+def test_no_other_error_keeps_the_edit(tmp_path, fake_git, author, error):
+    fake_git["stdout"] = " M src/pkg/core.py\n"
+    runner = _FakeAgentRunner(AgentResult(ok=False, error=error))
+    assert getattr(R, author)(runner, candidate=_candidate(), worktree=tmp_path) is False
+    assert fake_git["argv"] is None
+
+
 def test_author_bug_fix_treats_a_clean_tree_as_no_defect_found(tmp_path, fake_git):
     fake_git["stdout"] = "   \n"
     runner = _FakeAgentRunner(AgentResult(ok=True, text="NO DEFECT FOUND — already handled"))
