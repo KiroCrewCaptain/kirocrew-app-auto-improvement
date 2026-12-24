@@ -16,7 +16,11 @@ network is involved.
 from __future__ import annotations
 
 import hashlib
+import os
+import subprocess
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -312,6 +316,115 @@ class TestOrphanCloneSweep:
                 reg._watchers.pop(fp, None)
                 reg._threads.pop(fp, None)
             live.join(timeout=3.0)
+
+
+class TestUnexportedWorkSurvivesARestart:
+    """A kept clone is the only copy of a pass's commits, and a gateway restart empties the
+    registry that said so. ``git`` is a stub; clone setup, teardown and the sweep are real.
+    """
+
+    FP = "abc123"
+
+    @pytest.fixture()
+    def root(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        def _git(*args: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if args[0] == "clone":
+                Path(args[-1]).mkdir()
+            return subprocess.CompletedProcess(["git", *args], 0, "", "")
+
+        (tmp_path / "shared").mkdir()
+        monkeypatch.setattr(W, "_git", _git)
+        monkeypatch.setattr(W.PRWatcherRegistry, "_fetch_status", lambda *_a: _red())
+        monkeypatch.setattr(W.PRWatcherRegistry, "_export_is_durable", lambda *_a: False)
+        return tmp_path / "clones"
+
+    def _watch(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch, work: str, max_nudges: int = 1
+    ) -> W.WatcherState:
+        """Run one watcher to its end in a registry as empty as a new process's."""
+
+        class Runner:
+            def run(self, _prompt: str, *, cwd: str, **_kwargs: object) -> SimpleNamespace:
+                (Path(cwd) / work).write_text("the only copy\n", encoding="utf-8")
+                return SimpleNamespace(ok=True, text="done")
+
+        reg = W.PRWatcherRegistry(
+            runner_factory=Runner, clones_root=str(root), clock=lambda: 1_700_000_000.0
+        )
+        monkeypatch.setattr(W, "_REGISTRY", reg)
+        st = W.WatcherState(
+            fp=self.FP,
+            pr="https://github.com/o/r/pull/1",
+            clone=str(root.parent / "shared"),
+            interval_s=0.0,
+            max_nudges=max_nudges,
+        )
+        reg._watchers[self.FP] = st
+        reg._run_watcher(st, threading.Event(), None)  # type: ignore[arg-type]
+        return st
+
+    @staticmethod
+    def _restart(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(W, "_REGISTRY", W.PRWatcherRegistry(clones_root=str(root)))
+
+    def test_the_sweep_after_a_restart_spares_it(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        st = self._watch(root, monkeypatch, "fix.py")
+        self._restart(root, monkeypatch)
+        assert W.sweep_orphan_clones() == 0
+        assert [p.parent for p in root.rglob("fix.py")] == [Path(st.clone)]
+
+    def test_a_restart_between_two_passes_spares_it(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The restart ends the thread in its wait, so teardown never runs."""
+        found: list[int] = []
+
+        def _killed_in_wait(*_args: object) -> bool:
+            self._restart(root, monkeypatch)
+            W.sweep_orphan_clones()
+            found.append(len(list(root.rglob("fix.py"))))
+            return True
+
+        monkeypatch.setattr(W.PRWatcherRegistry, "_wait", _killed_in_wait)
+        self._watch(root, monkeypatch, "fix.py", max_nudges=2)
+        assert found == [1]
+
+    def test_a_new_watcher_for_the_same_pr_spares_it(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A new watcher starts from a fresh clone and clears that clone's path first."""
+        self._watch(root, monkeypatch, "fix.py")
+        monkeypatch.setattr(W.PRWatcherRegistry, "_export_is_durable", lambda *_a: True)
+        self._watch(root, monkeypatch, "second.py")
+        assert len(list(root.rglob("fix.py"))) == 1
+        assert list(root.rglob("second.py")) == []
+
+    def test_the_next_pass_goes_on_in_the_renamed_clone(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        st = self._watch(root, monkeypatch, "fix.py", max_nudges=2)
+        assert st.nudges == 2
+        assert list(root.iterdir()) == [Path(st.clone)]
+
+    def test_a_refused_rename_keeps_the_clone_and_is_retried(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows refuses to rename a directory while a file in it is open."""
+        rename = os.rename
+        refusals = [PermissionError("in use")]
+
+        def _rename(src: str, dst: str) -> None:
+            if refusals:
+                raise refusals.pop()
+            rename(src, dst)
+
+        monkeypatch.setattr(W.os, "rename", _rename)
+        st = self._watch(root, monkeypatch, "fix.py")
+        self._restart(root, monkeypatch)
+        assert W.sweep_orphan_clones() == 0
+        assert (Path(st.clone) / "fix.py").is_file()
 
 
 class TestAutoPublishGate:
