@@ -468,7 +468,9 @@ class WatcherState:
     clone: str = ""
     #: True once a pass produced commits that never reached the durable PR queue. The
     #: isolated clone's origin is dead by design, so in that state the directory is the
-    #: ONLY copy of the work and must survive teardown (and the orphan sweep).
+    #: ONLY copy of the work and must survive teardown (and the orphan sweep). This flag
+    #: dies with the process; :meth:`PRWatcherRegistry._set_clone_aside` renames the
+    #: directory so the work also survives a gateway restart.
     unexported_work: bool = False
     #: True only when a disable (``stop_all``) stood this watcher down — never when the
     #: operator stopped it per PR via ``stop(fp)`` or when the thread exited on its own.
@@ -763,8 +765,8 @@ class PRWatcherRegistry:
                 # A stopped watcher that still holds UNEXPORTED work is also returned,
                 # never evicted: replacing it with a fresh ``WatcherState``
                 # (``unexported_work=False``) would let ``sweep_orphan_clones`` — or a
-                # fresh ``_ensure_clone`` — delete the kept clone that holds the only
-                # copy of that pass's commits. The clone's origin is dead, so that
+                # fresh ``_ensure_clone`` — delete a kept clone ``_set_clone_aside`` could
+                # not rename, the only copy of that pass's commits. The origin is dead, so that
                 # loss is unrecoverable. Keeping the entry preserves the clone. Nothing
                 # resets ``unexported_work`` to False (the only write is ``= True``), so
                 # a disable that lands mid-pass with unexported work keeps that watcher
@@ -1217,6 +1219,7 @@ class PRWatcherRegistry:
                     # Work exists that never reached the durable queue. Deleting the clone
                     # here is unrecoverable — the origin is dead by design — so keep it and
                     # say so. The orphan sweeper skips a retained clone for the same reason.
+                    self._set_clone_aside(st)
                     self._log(
                         st,
                         "error",
@@ -1225,6 +1228,28 @@ class PRWatcherRegistry:
                     )
                 else:
                     self._cleanup_clone(st, st.clone)
+
+    def _set_clone_aside(self, st: WatcherState) -> None:
+        """Rename a clone holding unexported work to a name nothing here deletes.
+
+        ``unexported_work`` is lost with the process, and after a restart both the orphan
+        sweep and a new watcher's clone setup remove whatever sits at :meth:`_clone_dir`.
+        The new name does not match ``_CLONE_DIR_RE``, so only a person removes it. When the
+        rename fails (Windows refuses it while a file is open), the clone stays where it is,
+        kept by the flag, and the next pass or teardown retries.
+        """
+        clone = st.clone
+        if not self._isolate_clone or not _CLONE_DIR_RE.fullmatch(os.path.basename(clone)):
+            return  # the shared clone, or already set aside
+        kept = f"{clone}.{int(self._clock())}.kept"
+        try:
+            os.rename(clone, kept)
+        except OSError as exc:
+            self._log(st, "error", f"could not set the clone aside: {exc}")
+            return
+        with self._lock:
+            st.clone = kept
+        logger.warning("watcher %s: unexported work kept in %s", st.fp, kept)
 
     def _ensure_clone(
         self, st: WatcherState, shared: str, status: dict[str, Any]
@@ -1326,7 +1351,11 @@ class PRWatcherRegistry:
             clone, isolated_ok = self._ensure_clone(st, shared, status)
             if not isolated_ok:
                 return  # refused an unisolated tree — terminal, already recorded
-            if not self._run_agent_pass(st, clone, status, runner, attempt):
+            trusted = self._run_agent_pass(st, clone, status, runner, attempt)
+            if st.unexported_work:
+                # Before the wait: a restart can end this thread at any point from here on.
+                self._set_clone_aside(st)
+            if not trusted:
                 return  # a terminal pass (a breach or a standing refusal), already recorded
             if self._wait(st, stop_ev):
                 return
