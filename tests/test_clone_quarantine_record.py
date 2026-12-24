@@ -35,6 +35,7 @@ from kiro_crew.config.paths import config_dir
 from kiro_crew.platform_compat import rmtree_force
 from auto_improvement.backend import _host, clone_setup, deps, runner, store
 from test_clone_setup_idempotent import _seeded_bare, _setup, _spec
+from test_clone_setup_idempotent import _seeded_template_factory  # noqa: F401
 
 MARKERS = clone_setup._QUARANTINED_KEY
 RETIRED = clone_setup._LEGACY_RETIRED_KEY
