@@ -35,6 +35,7 @@ import { API, ApiError, getJson, refusalBody, sendJson } from './api'
 import { useConfirm } from './host/ConfirmDialog'
 import { i18nT } from './i18n'
 import FindingDetail from './FindingDetail'
+import { PermissionNotice, usePermissionsWaiting } from './PermissionNotice'
 import SetupPanel from './SetupPanel'
 import { useAgentSession, truncate } from './lib/agentSession'
 import { findingPrompt, prPrompt, rulerPrompt } from './lib/prompts'
@@ -326,6 +327,8 @@ export default function AutoImprovementPage() {
     refetchInterval: 30_000,
   })
 
+  const waiting = usePermissionsWaiting()
+
   const qc = useQueryClient()
   const findings = findingsResp?.findings ?? []
   const repo = String(config?.target_display || config?.target_url || 'repository')
@@ -401,6 +404,10 @@ export default function AutoImprovementPage() {
         <Brain className="lucide-inline" size={20} />
         <h1 className="text-[17px] font-semibold">{i18nT('autoImprovement.title')}</h1>
       </header>
+      {waiting.runs ? <PermissionNotice text={i18nT('autoImprovement.runsWaiting')} /> : null}
+      {waiting.pullRequests ? (
+        <PermissionNotice text={i18nT('autoImprovement.pullRequestsWaiting')} />
+      ) : null}
       <p className="text-[13px] text-muted">{i18nT('autoImprovement.intro')}</p>
 
       <SetupPanel config={config} />

@@ -31,6 +31,7 @@ from . import commit as commit_mod
 from . import (
     deps,
     ledger_admin,
+    permission_wait,
     pr_checks,
     pr_watchers,
     profile_normalize,
@@ -1087,6 +1088,27 @@ def ledger_admin_record(fp: str, pr_ref: str) -> None:
     ledger_admin.record_filed(fp, pr_ref)
 
 
+async def _refuse_while_waiting(*needs: str) -> web.Response | None:
+    """A 409 naming the first of *needs* that waits for the owner's approval, else ``None``.
+
+    Asked before anything starts: the gateway would refuse every turn (``unattended``) or
+    every pull request read (``pullRequests``) of it.
+    """
+    from ..spine.turn_pool import UNATTENDED_WAITS_MESSAGE  # off the boot path, as the runner
+
+    messages = {
+        permission_wait.UNATTENDED: UNATTENDED_WAITS_MESSAGE,
+        permission_wait.PULL_REQUESTS: pr_checks.PULL_REQUESTS_WAIT_MESSAGE,
+    }
+    waiting = await permission_wait.waiting()
+    for need in needs:
+        if need in waiting:
+            return web.json_response(
+                {"code": "permission_waiting", "error": messages[need]}, status=409
+            )
+    return None
+
+
 # ── per-PR watcher sessions ──────────────────────────────────────────────────
 
 
@@ -1104,6 +1126,8 @@ async def _handle_watchers(request: web.Request) -> web.StreamResponse:
     an agent with an auto-approved shell against untrusted pull-request text, so doing it as a
     side effect of a READ gave the operator no consent moment. Orphan-clone reclamation still
     runs either way — that only deletes scratch directories.
+
+    While a permission a watcher needs waits for the owner, the sweep starts none.
     """
     owner_denied = await _require_owner(request, "watchers_list")
     if owner_denied is not None:
@@ -1132,19 +1156,24 @@ async def _handle_watchers(request: web.Request) -> web.StreamResponse:
                 if str(f.get("status") or "") in pr_watchers.RECONCILABLE_STATUSES
             }
             urls = {u for u in urls if pr_watchers.is_watchable_pr(u)}
-            fetched = await asyncio.gather(
-                *(pr_checks.fetch_pr_status(u) for u in urls), return_exceptions=True
-            )
-            statuses = {
-                u: (s if isinstance(s, dict) else {})
-                for u, s in zip(urls, fetched)  # a failed fetch → {} → not actionable
-            }
-            reconcile = await asyncio.to_thread(
-                registry.reconcile_failing_prs,
-                findings=findings,
-                status_for=lambda url: statuses.get(url, {}),
-                force=True,  # the rate-limit gate was already taken above
-            )
+            if urls and await permission_wait.waiting():
+                # A watcher needs both permissions, and one that starts without them ends on
+                # a refusal the next sweep would not start it again after.
+                reconcile = {"skipped": "permission_waiting"}
+            else:
+                fetched = await asyncio.gather(
+                    *(pr_checks.fetch_pr_status(u) for u in urls), return_exceptions=True
+                )
+                statuses = {
+                    u: (s if isinstance(s, dict) else {})
+                    for u, s in zip(urls, fetched)  # a failed fetch → {} → not actionable
+                }
+                reconcile = await asyncio.to_thread(
+                    registry.reconcile_failing_prs,
+                    findings=findings,
+                    status_for=lambda url: statuses.get(url, {}),
+                    force=True,  # the rate-limit gate was already taken above
+                )
             reconcile["orphanClonesRemoved"] = await asyncio.to_thread(
                 pr_watchers.sweep_orphan_clones
             )
@@ -1199,6 +1228,10 @@ async def _handle_watcher_start(request: web.Request) -> web.StreamResponse:
             },
             status=409,
         )
+
+    refusal = await _refuse_while_waiting(permission_wait.UNATTENDED, permission_wait.PULL_REQUESTS)
+    if refusal is not None:
+        return refusal
 
     config = await asyncio.to_thread(store.read_json, store.config_path(), {})
     config = config or {}
@@ -1545,6 +1578,10 @@ async def _handle_run_start(request: web.Request) -> web.StreamResponse:
     owner_denied = await _require_owner(request, "run_start")
     if owner_denied is not None:
         return owner_denied
+
+    refusal = await _refuse_while_waiting(permission_wait.UNATTENDED)
+    if refusal is not None:
+        return refusal
 
     admitted_at, refusal = await _admit_run_start()
     if refusal is not None:

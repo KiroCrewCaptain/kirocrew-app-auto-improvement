@@ -38,8 +38,9 @@ cannot run the test it writes, the suite or a linter: the app runs each of them 
 turn, in its own sandboxed steps, and their verdict is what counts.
 
 The turns need the app's **agent turns** and **unattended tasks** permissions; an update
-that adds them waits for you, so approve them on the app's page, or every turn is refused
-and a run finds nothing. They run on **KAS**, Kiro Crew's default engine. On Kiro CLI they
+that adds them waits for you to approve them on the app's page. Until you approve
+**unattended tasks**, the page says that runs are off, with a button to the page where you
+approve it, and a run or a watcher does not start. They run on **KAS**, Kiro Crew's default engine. On Kiro CLI they
 are refused, because Kiro CLI reads files without asking, and on any other engine they are
 refused as not supported yet: set `agent.acp_backend` to `kas`, or remove the setting.
 Each turn runs on the agent spec Kiro Crew registered from the app; an agent Kiro Crew
@@ -365,6 +366,9 @@ and edit files in that copy, and Kiro Crew refuses everything else without askin
 discovery, it is an unattended agent turn: it needs the **agent turns** and **unattended
 tasks** permissions and runs on KAS only. A watcher refused for its engine stops after
 its first pass and says why.
+
+While **unattended tasks** or **pull requests** waits for your approval, no watcher starts.
+A start you ask for says so.
 
 ---
 

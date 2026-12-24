@@ -4,7 +4,7 @@ import { act, screen, fireEvent, waitFor } from '@testing-library/react'
 
 import { renderWithProviders } from './helpers'
 import { CATALOGS, i18nT } from '../src/i18n'
-import { stubLocale } from './stubs/app-sdk'
+import { stubLocale, stubNavigate } from './stubs/app-sdk'
 import SetupPanel, { activityLine } from '../src/SetupPanel'
 
 const BASE = '/api/apps/auto-improvement'
@@ -149,6 +149,28 @@ describe('SetupPanel run control', () => {
     renderWithProviders(<SetupPanel config={CONFIGURED} />)
     fireEvent.click(await screen.findByRole('button', { name: RUN }))
     await waitFor(() => expect(calls).toContainEqual({ method: 'POST', path: '/run', body: {} }))
+  })
+
+  it('says at the run button that runs are off while the permission waits, with one click to approve it', async () => {
+    const calls = installApi((c) => (c.path === '' ? { unattendedGrant: { approved: false, staged: true } } : undefined))
+    renderWithProviders(<SetupPanel config={CONFIGURED} />)
+    expect(await screen.findByText(i18nT('autoImprovement.runsWaiting'))).toBeInTheDocument()
+    const run = screen.getByRole('button', { name: RUN })
+    expect(run).toBeDisabled()
+    fireEvent.click(run)
+    fireEvent.click(screen.getByRole('button', { name: i18nT('autoImprovement.permissionReview') }))
+    expect(stubNavigate).toHaveBeenCalledWith('/apps/detail/auto-improvement')
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([])
+  })
+
+  it('shows the notice, not the raw refusal, when the backend refuses a start the page allowed', async () => {
+    installApi((c) => (c.path === '/run' && c.method === 'POST'
+      ? new Response(JSON.stringify({ code: 'permission_waiting', error: 'raw refusal' }), { status: 409 })
+      : undefined))
+    renderWithProviders(<SetupPanel config={CONFIGURED} />)
+    fireEvent.click(await screen.findByRole('button', { name: RUN }))
+    expect(await screen.findByText(i18nT('autoImprovement.runsWaiting'))).toBeInTheDocument()
+    expect(screen.queryByText('raw refusal')).toBeNull()
   })
 
   it('shows live counts and only the last 30 activity lines, then stops the run', async () => {

@@ -90,6 +90,14 @@ NO_TURNS_MESSAGE = (
     "permissions.unattended approved on the app's page, is needed)"
 )
 
+#: The gateway's refusal of an unattended task while the owner has not approved the
+#: permission, and what a person reads instead.
+_NOT_APPROVED_REFUSAL = "unattended grant is refused (not_approved)"
+UNATTENDED_WAITS_MESSAGE = (
+    "Runs and pull request watchers are off until you approve the new permission: open the "
+    "app's page in Apps and click \"Approve new permissions\"."
+)
+
 #: The gateway's refusal of an agent it cannot resolve to this app's own spec.
 _NOT_OWN_REFUSAL = "is not one of this app's own agents"
 #: Why that happens after an upgrade: the PR watcher of an earlier version copied the
@@ -115,8 +123,14 @@ def engine_refusal_message(reason: str) -> str:
 
 def is_standing_refusal(error: str) -> bool:
     """Whether a run's *error* is a refusal no later attempt clears by itself: the engine,
-    a gateway that gives no turns, or an agent the gateway cannot tell is the app's."""
-    standing = (ENGINE_UNSUPPORTED_MESSAGE, KIRO_CLI_UNSUPPORTED_MESSAGE, NO_TURNS_MESSAGE)
+    a gateway that gives no turns, a permission the owner has not approved, or an agent the
+    gateway cannot tell is the app's."""
+    standing = (
+        ENGINE_UNSUPPORTED_MESSAGE,
+        KIRO_CLI_UNSUPPORTED_MESSAGE,
+        NO_TURNS_MESSAGE,
+        UNATTENDED_WAITS_MESSAGE,
+    )
     return error in standing or error.endswith(LEGACY_COPY_HINT)
 
 
@@ -266,6 +280,8 @@ class PoolTurnRunner:
             reason = str(exc) or type(exc).__name__
             logger.info("%s: pooled task refused or failed: %s", self.label, reason)
             message = engine_refusal_message(reason)
+            if not message and _NOT_APPROVED_REFUSAL in reason:
+                message = UNATTENDED_WAITS_MESSAGE
             if not message and _NOT_OWN_REFUSAL in reason:
                 message = f"{reason}. {LEGACY_COPY_HINT}"
             return _done(ok=False, error=message or reason)
