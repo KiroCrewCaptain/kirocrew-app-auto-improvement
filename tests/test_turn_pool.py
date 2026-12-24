@@ -381,6 +381,25 @@ def test_the_tasks_own_timeout_still_reads_as_a_timeout(
     assert result.ok is False and result.error == "timeout after 5.0s"
 
 
+@pytest.mark.parametrize("stop_reason", ["timeout", "stale_recover"])
+def test_a_turn_the_backend_cut_off_reads_as_a_bounded_exit(
+    gateway_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    stop_reason: str,
+) -> None:
+    from types import SimpleNamespace
+
+    from kiro_crew.llm_helpers_parts.turn_stream import unfinished_turn_error
+
+    from auto_improvement.spine.agent_runner_authoring import _is_bounded_exit
+
+    error = unfinished_turn_error(SimpleNamespace(stop_reason=stop_reason), "partial")
+    _finishing(monkeypatch, _FinishesInTheGap(error=error))
+    result = _runner(gateway_loop).run("x", cwd=str(tmp_path))
+    assert result.ok is False and _is_bounded_exit(result.error)
+
+
 def test_without_the_pool_nothing_runs(
     gateway_loop: asyncio.AbstractEventLoop, tmp_path: Path
 ) -> None:
