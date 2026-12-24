@@ -29,8 +29,6 @@ from . import deps, progress, runner
 from .redaction import redact
 from .vendor_json_line import parse_json_object_line, recover_line_id
 
-sel = _host.need("sel", "sel")
-
 #: JSON-RPC 2.0 error codes used here.
 _PARSE_ERROR = -32700
 _METHOD_NOT_FOUND = -32601
@@ -43,6 +41,15 @@ _PROTOCOL_VERSION = "2024-11-05"
 #: Cap on a single tool result. An agent asking for a finding must not be able to
 #: pull an unbounded diff into its context and blow the window.
 _MAX_RESULT_CHARS = 60_000
+
+#: This server's key under ``mcpServers`` in ``app.json``. The tool row names its
+#: downstream service ``<app>:<server>``, as the gateway's own MCP rows do.
+_SERVER_NAME = "auto-improvement"
+
+#: The tool a row names for a ``tools/call`` whose name is empty or blank. The SDK's
+#: tool row refuses an empty tool, and a call with no name is still a probe worth a
+#: row. No tool in :data:`TOOLS` can carry it.
+_UNNAMED_TOOL = "(unnamed)"
 
 
 def _redact_result(text: str) -> str:
@@ -90,10 +97,20 @@ def _audit(
 
     Every dispatch is audited, including the rejected ones — a run of calls to names
     that are not tools is what probing looks like, and dropping those would leave the
-    interesting case unlogged.
+    interesting case unlogged. A call with an empty or blank name is recorded under
+    :data:`_UNNAMED_TOOL`.
 
-    ``critical=True`` is the "audit-or-deny" contract: the event is written synchronously
-    and a filesystem failure is re-raised so the caller refuses the call rather than
+    The row is the backend SDK's tool row, ``audit_log().record_tool_invocation``
+    (App Kit level 92): caller ``app:auto-improvement``, source ``mcp``, downstream
+    ``auto-improvement:auto-improvement``, the tool as the operation. The SDK writes it
+    only under the name the gateway gave this app, ``KIROCREW_APP_NAME``, and that name
+    counts only while ``KIROCREW_APP_DATA_DIR``, when set, is this process's own data
+    folder for the app. A server the gateway did not start that way, or one whose data
+    home is not the gateway's, writes no row.
+
+    ``critical=True`` is the "audit-or-deny" contract: the row is written synchronously,
+    and one that cannot be written (no name from the gateway, no SDK at the app's level,
+    an unwritable log) raises, so the caller refuses the call rather than
     serving it untraced. The pre-dispatch ``invoked`` event uses it (see ``tools/call``);
     the OUTCOME events deliberately do not, because by the time those fire the handler has
     already run — raising there would turn an audit-sink problem into a failed call without
@@ -108,17 +125,20 @@ def _audit(
     reads were too harmless to gate; that weighed impact instead of the repo's own rule, and
     the review that kept pressing on it was right.
 
-    A non-critical audit failure degrades to a stderr note — stderr, not stdout, because
-    stdout is the JSON-RPC channel and a stray line there would corrupt the protocol.
+    A non-critical row gets a stderr note only when its writer cannot be built: no
+    backend SDK at the app's level, no name from the gateway (a data home that is not
+    the gateway's included), or a platform the SDK cannot compose. The note goes to
+    stderr, not stdout, because stdout is the JSON-RPC channel and a stray line there
+    would corrupt the protocol. A writer that was built takes a non-critical row and
+    never raises; a row it cannot write is dropped there, with no note.
     """
     try:
-        sel().log_tool_invocation(
-            session_key="auto-improvement-mcp",
-            agent="auto-improvement",
-            source="auto_improvement_mcp",
-            tool_name=tool_name,
+        writer = _host.require_sdk("audit_log")()
+        writer.record_tool_invocation(
+            tool_name if tool_name.strip() else _UNNAMED_TOOL,
+            outcome,
+            server=_SERVER_NAME,
             tool_kind="read",
-            outcome=outcome,
             request_id=str(request_id or ""),
             error=error,
             critical=critical,
@@ -309,18 +329,19 @@ def handle(request: dict[str, Any]) -> dict[str, Any] | None:
         # non-dict to `{}` and handing whatever survives to the handler meant a malformed
         # call could reach a tool and come back as `result` rather than INVALID_PARAMS —
         # and an unknown key was silently ignored instead of refused. The shared validator
-        # is fail-closed for exactly this boundary (untrusted `tools/call`), so use it
-        # rather than a local check that would drift from the schema in `_schema()`.
+        # (the backend SDK's `check_mcp_tool_arguments`, App Kit level 92, the gateway's own
+        # check) is fail-closed for exactly this boundary (untrusted `tools/call`), so use
+        # it rather than a local check that would drift from the schema in `_schema()`.
         # Resolved at call time, so a gateway without the check still starts the server and
         # answers `initialize` and `tools/list`; a `tools/call` it cannot check is refused
-        # here, never let through. `_host` reports a missing check as `HostCapabilityMissing`,
-        # an `ImportError`: the module does not import, it lacks the name, or (through
-        # `require_sdk`) the SDK is below the app's level. An `ImportError` raised by the
-        # check itself means it did not run either.
+        # here, never let through. `_host.require_sdk` reports a missing check as
+        # `HostCapabilityMissing`, an `ImportError`: the SDK does not import, it lacks the
+        # name, or it is below the app's level. An `ImportError` raised by the check itself
+        # (the gateway's own validator does not import) means it did not run either.
         try:
-            validate_mcp_tool_arguments = _host.require("validation", "validate_mcp_tool_arguments")
+            check_mcp_tool_arguments = _host.require_sdk("check_mcp_tool_arguments")
 
-            validate_mcp_tool_arguments(args, _input_schema(name))
+            check_mcp_tool_arguments(args, _input_schema(name))
         except ImportError:
             _audit(
                 safe_name, outcome="denied", request_id=req_id, error="argument_check_unavailable"

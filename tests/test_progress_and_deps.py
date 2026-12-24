@@ -183,6 +183,7 @@ class TestDeps:
         assert deps.install_deps()["ok"] is True
 
 
+@pytest.mark.usefixtures("started_by_the_gateway")
 class TestMcpServer:
     def test_initialize_and_tools_list(self) -> None:
         init = mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
@@ -283,14 +284,14 @@ class TestMcpServer:
 
         The note still goes to STDERR because stdout is the JSON-RPC channel.
         """
+        from kiro_crew.apps import audit_sdk
 
         def _boom() -> None:
             raise OSError("audit sink is unwritable")
 
-        # Patch the name in the CONSUMING module: `sel` is imported at module scope there,
-        # so patching `kiro_crew.sel` would leave the already-bound reference in place and
-        # this test would silently stop exercising the broken-sink path.
-        monkeypatch.setattr(mcp_server, "sel", _boom)
+        # Patch the log the backend SDK's tool row writes through, so the SDK's own
+        # audit-or-deny path is the one that refuses.
+        monkeypatch.setattr(audit_sdk, "sel", _boom)
         out = mcp_server.handle(
             {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_status"}}
         )
@@ -364,6 +365,7 @@ class TestWorkspaceScoping:
         assert "repos" not in str(store.sessions_dir())
 
 
+@pytest.mark.usefixtures("started_by_the_gateway")
 class TestMcpResultsAreRedacted:
     f"""MCP tool results are agent-authored run evidence handed to an LLM.
 
@@ -438,14 +440,16 @@ class TestMcpResultsAreRedacted:
         assert "withheld" in out
 
 
+@pytest.mark.usefixtures("started_by_the_gateway")
 class TestMcpArgumentsAreValidated:
     """`tools/call` arguments came straight from the wire: a non-dict was coerced to `{}`
     and whatever survived went to the handler, so a malformed call could return `result`
     instead of `INVALID_PARAMS` and an unknown key was silently ignored.
 
-    Uses the SHARED `validation.validate_mcp_tool_arguments` rather than a local check —
-    it is fail-closed for exactly this boundary (untrusted `tools/call`), and a local copy
-    would drift from the schema `tools/list` advertises. Raised by review of this branch.
+    Uses the gateway's own check, the backend SDK's `check_mcp_tool_arguments`, rather
+    than a local one: it is fail-closed for exactly this boundary (untrusted
+    `tools/call`), and a local copy would drift from the schema `tools/list` advertises.
+    Raised by review of this branch.
     """
 
     @staticmethod

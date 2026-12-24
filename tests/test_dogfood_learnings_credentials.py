@@ -878,6 +878,7 @@ class TestANestedProcessCannotAuthenticateToGitHub:
         )
 
 
+@pytest.mark.usefixtures("started_by_the_gateway")
 class TestMcpErrorsAreRedacted:
     """MCP tool RESULTS were redacted; the ERROR paths beside them were not.
 
