@@ -365,14 +365,20 @@ def _keep_marker(clone: str) -> Path:
     return Path(f"{clone}.keep")
 
 
-def _mark_kept(clone: str) -> None:
-    """Leave the keep marker, which the orphan sweep and a new watcher honour after a restart."""
+def _mark_kept(clone: str) -> bool:
+    """Leave the keep marker, which the orphan sweep and a new watcher honour after a restart.
+
+    False when it cannot be written. A clone already set aside needs none.
+    """
+    if not _CLONE_DIR_RE.fullmatch(os.path.basename(clone)):
+        return True
     try:
         _keep_marker(clone).touch(mode=0o600)
     except OSError:
         logger.error("no keep marker for %s: a restart can delete it", clone, exc_info=True)
-    else:
-        logger.warning("watchers: unexported work kept in %s", clone)
+        return False
+    logger.warning("watchers: unexported work kept in %s", clone)
+    return True
 
 
 def _rename_aside(clone: str, now: float) -> tuple[str, str]:
@@ -382,6 +388,8 @@ def _rename_aside(clone: str, now: float) -> tuple[str, str]:
     ``_CLONE_DIR_RE``, so only a person removes it. A refused rename (Windows, while a file
     is open) leaves the clone and its marker where they are.
     """
+    if not _CLONE_DIR_RE.fullmatch(os.path.basename(clone)):
+        return clone, ""  # set aside before
     kept = f"{clone}.{int(now)}.kept"
     try:
         rename_with_retry(clone, kept)
@@ -1379,8 +1387,15 @@ class PRWatcherRegistry:
             trusted = self._run_agent_pass(st, clone, status, runner, attempt)
             if st.unexported_work and self._isolate_clone:
                 # Before the wait: a restart can end this thread at any point from here on.
-                # No rename yet: a virtualenv the agent built here would stop working.
-                _mark_kept(clone)
+                # No rename yet: a virtualenv the agent built here would stop working. Without
+                # a marker the rename is what keeps the work: it needs no free inode.
+                if not _mark_kept(clone):
+                    kept, err = _rename_aside(clone, self._clock())
+                    if kept:
+                        with self._lock:
+                            st.clone = kept
+                    else:
+                        self._log(st, "error", err)
             if not trusted:
                 return  # a terminal pass (a breach or a standing refusal), already recorded
             if self._wait(st, stop_ev):

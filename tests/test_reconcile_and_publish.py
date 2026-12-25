@@ -467,6 +467,31 @@ class TestUnexportedWorkSurvivesARestart:
         assert W.sweep_orphan_clones() == 0
         assert Path(st.clone).is_dir()
 
+    def test_a_clone_whose_marker_is_refused_is_renamed_before_the_wait(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A disk with no free inodes takes no marker but still renames. The watcher goes on
+        in the renamed clone, and the gateway restarts during its second wait."""
+        found: list[int] = []
+
+        def _refuse(*_args: object, **_kwargs: object) -> None:
+            raise OSError(28, "No space left on device")
+
+        def _wait(*_args: object) -> bool:
+            if len(self.cwds) < 2:
+                return False
+            self._restart(root, monkeypatch)
+            assert W.sweep_orphan_clones() == 0
+            found.append(len(list(root.rglob("fix.py"))))
+            return True
+
+        monkeypatch.setattr(W.Path, "touch", _refuse)
+        monkeypatch.setattr(W.PRWatcherRegistry, "_wait", _wait)
+        st = self._watch(root, monkeypatch, "fix.py", max_nudges=3)
+        assert found == [1]
+        assert self.cwds[1] == st.clone
+        assert list(root.iterdir()) == [Path(st.clone)]
+
     def test_a_marker_that_cannot_be_written_is_logged(
         self,
         root: Path,
