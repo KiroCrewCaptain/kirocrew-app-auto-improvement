@@ -23,6 +23,12 @@ from auto_improvement.tests.synthetic_credentials_helpers import synth
 _GLPAT = "glpat-" + synth(20, seed=7)
 
 
+def _stored_consents(values: dict) -> None:
+    from auto_improvement.backend import consents, store
+
+    store.write_json_atomic(consents.path(), values)
+
+
 class TestActivityFeedIsRedacted:
     """The live activity feed is an egress path the drift guard could not see: it walks
     redactor call sites, and `runner.py` had none.
@@ -463,9 +469,7 @@ class TestTheWatcherRefusesToRunWithoutEgressAcknowledgement:
         import threading
 
         W, registry = self._registry()
-        monkeypatch.setattr(
-            W.store, "read_json", lambda *_a, **_k: {"watcherAcceptEgressRisk": False}
-        )
+        _stored_consents({"watcherAcceptEgressRisk": False})
         st = W.WatcherState(fp="fp2", pr="https://github.com/o/r/pull/2")
         with pytest.raises(RuntimeError, match="watcher runner refused"):
             registry._make_runner(st, threading.Event())
@@ -477,9 +481,7 @@ class TestTheWatcherRefusesToRunWithoutEgressAcknowledgement:
 
         W, registry = self._registry()
         for sneaky in (1, "true", "yes"):
-            monkeypatch.setattr(
-                W.store, "read_json", lambda *_a, _v=sneaky, **_k: {"watcherAcceptEgressRisk": _v}
-            )
+            _stored_consents({"watcherAcceptEgressRisk": sneaky})
             st = W.WatcherState(fp="fp3", pr="https://github.com/o/r/pull/3")
             with pytest.raises(RuntimeError, match="watcher runner refused"):
                 registry._make_runner(st, threading.Event())
@@ -557,9 +559,7 @@ class TestTheLoopRunnerRefusesWithoutCredentialConfinement:
         config.agent.sandbox = mode
         monkeypatch.setattr(KiroCrewConfig, "load", classmethod(lambda cls: config))
         monkeypatch.setattr(sandbox, "_governance_sandbox_floor", lambda: floor)
-        monkeypatch.setattr(
-            R.store, "read_json", lambda *_a, **_k: {"acceptUnsandboxedAgentRisk": accept_risk}
-        )
+        _stored_consents({"acceptUnsandboxedAgentRisk": accept_risk})
         reason = R._credentials_are_unconfined()
         if confined or accept_risk:
             assert reason == ""
@@ -574,11 +574,7 @@ class TestTheLoopRunnerRefusesWithoutCredentialConfinement:
         from auto_improvement.backend import runner as R
 
         for sneaky in (1, "true", "yes", None):
-            monkeypatch.setattr(
-                R.store,
-                "read_json",
-                lambda *_a, _v=sneaky, **_k: {"acceptUnsandboxedAgentRisk": _v},
-            )
+            _stored_consents({"acceptUnsandboxedAgentRisk": sneaky})
             assert R._unsandboxed_agent_accepted() is False, f"{sneaky!r} opted in"
 
     def test_an_unreadable_config_fails_closed(self, monkeypatch) -> None:

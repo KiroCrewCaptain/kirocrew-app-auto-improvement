@@ -88,6 +88,9 @@
     "unattended": true,
     "pullRequests": true
   },
+  "credentialMasks": [
+    "owner/"
+  ],
   "dependencies": {
     "commands": [
       "git"

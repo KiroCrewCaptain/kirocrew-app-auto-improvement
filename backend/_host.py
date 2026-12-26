@@ -94,6 +94,9 @@ APP_NAME = "auto-improvement"
 #: stand-in, so each operation that needs one refuses, and :func:`capability_issues` says so.
 REQUIRED_SDK_LEVEL = 98
 
+#: The level from which ``ctx.require_owner`` takes ``host_only``. The app runs below it.
+HOST_ONLY_SDK_LEVEL = 115
+
 #: The App Kit level of structural route records and ``ctx.require_owner``.
 OWNER_GATE_LEVEL = 1
 
@@ -359,6 +362,7 @@ SDK_NAMES: tuple[str, ...] = (
     "current_process_identity",
     "effective_sandbox_mode",
     "ensure_owner_only_dir",
+    "file_lock",
     "first_linked_ancestor",
     "git_hook_disable_args_unsandboxed",
     "gitlab_ambient_token_allowed",
@@ -367,6 +371,7 @@ SDK_NAMES: tuple[str, ...] = (
     "is_link_or_junction",
     "isolated_python_argv",
     "nested_repo_driver_reason_unsandboxed",
+    "open_lock_file",
     "owner_only_opener_for",
     "pid_identity_alive",
     "read_json_or",
@@ -475,15 +480,23 @@ def owner_denied_response() -> Any:
     )
 
 
-async def require_owner(ctx: Any, request: Any, operation: str) -> Any | None:
+async def require_owner(
+    ctx: Any, request: Any, operation: str, *, host_only: bool = False
+) -> Any | None:
     """``None`` when the caller is the dashboard owner, else the refusal to return.
 
     *operation* is bare (``"run_start"``): the host prefixes the app's own name
     when it audits a denial. A gateway without the seam refuses everyone.
+
+    *host_only* asks for the machine's owner alone. A gateway below
+    :data:`HOST_ONLY_SDK_LEVEL` does not know the argument and gets the plain call. That is
+    on purpose: a refusal there would take the setting from its owner too.
     """
     gate = getattr(ctx, "require_owner", None)
     if not callable(gate):
         return owner_denied_response()
+    if host_only and sdk_level(ctx) >= HOST_ONLY_SDK_LEVEL:
+        return await gate(request, operation, host_only=True)
     return await gate(request, operation)
 
 

@@ -394,7 +394,9 @@ class TestRedactActivity:
 
 class TestCredentialConfinement:
     def _config(self, payload: dict[str, Any]) -> None:
-        store.write_json_atomic(store.config_path(), payload)
+        from auto_improvement.backend import consents
+
+        store.write_json_atomic(consents.path(), payload)
 
     def test_opt_in_requires_the_literal_true(self) -> None:
         assert R._unsandboxed_agent_accepted() is False

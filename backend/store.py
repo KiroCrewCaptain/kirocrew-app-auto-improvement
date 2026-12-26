@@ -36,6 +36,8 @@ import os
 import re
 import tempfile
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -315,6 +317,18 @@ def config_path() -> Path:
     # At the data root: config names the ACTIVE repo+branch, so it cannot itself
     # live inside the per-repo subtree that name selects.
     return data_dir() / "config.json"
+
+
+@contextmanager
+def config_lock() -> Iterator[None]:
+    """Hold the lock file every writer of ``config.json`` takes, Kiro Crew's own included.
+
+    Blocking, and not re-entrant.
+    """
+    open_lock_file = _host.require_sdk("open_lock_file")
+    file_lock = _host.require_sdk("file_lock")
+    with open_lock_file(data_dir() / "config.json.lock") as fd, file_lock(fd, exclusive=True):
+        yield
 
 
 def ledger_path() -> Path:

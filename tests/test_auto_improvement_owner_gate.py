@@ -22,7 +22,7 @@ from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 from test_ai_backend_routes_coverage import FakeLifecycle
 
-from auto_improvement.backend import _host, routes, store
+from auto_improvement.backend import _host, consents, routes, store
 
 OWNER = "owner-subject"
 
@@ -216,3 +216,96 @@ async def test_the_allowed_row_goes_to_the_context_the_gate_asked(
     request = _request("POST", user=OWNER, app_claim="")
     assert await routes._require_owner(request, "commit") is None
     assert seen == [(ctx, OWNER, "commit", "owner_route")]
+
+
+# The two standing risk consents: from App Kit level 115 the machine owner's alone.
+
+_CONSENTS = ("acceptUnsandboxedAgentRisk", "watcherAcceptEgressRisk")
+
+
+def _host_at(monkeypatch: pytest.MonkeyPatch, level: int) -> None:
+    """Give the bound context a gate that knows the machine owner and a teammate, at App Kit *level*.
+
+    The pinned Kiro Crew is older than ``host_only``, so the gate is a stand-in. It takes
+    that argument only from level 115.
+    """
+
+    async def plain(request: web.Request, _operation: str) -> Any:
+        return None if request["user"] in (OWNER, "teammate") else _host.owner_denied_response()
+
+    async def gate(request: web.Request, operation: str, *, host_only: bool = False) -> Any:
+        if host_only and request["user"] != OWNER:
+            return _host.owner_denied_response()
+        return await plain(request, operation)
+
+    monkeypatch.setattr(_host.bound(), "sdk_level", level)
+    monkeypatch.setattr(_host.bound(), "require_owner", gate if level >= 115 else plain)
+
+
+async def _put(monkeypatch: pytest.MonkeyPatch, user: str, patch: dict[str, Any]) -> int:
+    async def _json_body(_request: web.Request) -> dict:
+        return dict(patch)
+
+    monkeypatch.setattr(routes, "_json_body", _json_body)
+    return (await routes._handle_put_config(_request("PUT", user=user, app_claim=""))).status
+
+
+def _saved() -> dict[str, Any]:
+    """What the page is told is stored."""
+    return routes._config_as_used()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("consent", _CONSENTS)
+async def test_only_the_machine_owner_turns_a_risk_consent_on_or_off(
+    monkeypatch: pytest.MonkeyPatch, consent: str
+) -> None:
+    _host_at(monkeypatch, 115)
+    assert await _put(monkeypatch, "teammate", {consent: True, "maxCycles": 4}) == 403
+    assert _saved() == {}
+    assert await _put(monkeypatch, OWNER, {consent: True}) == 200
+    assert _saved() == {consent: True}
+    for off in (False, None, 1, "true"):  # only the JSON ``true`` is on
+        assert await _put(monkeypatch, "teammate", {consent: off, "maxCycles": 4}) == 403
+        assert _saved() == {consent: True}
+    assert await _put(monkeypatch, OWNER, {consent: False}) == 200
+    assert _saved() == {consent: False}
+
+
+@pytest.mark.asyncio
+async def test_a_teammate_saves_the_other_settings_and_an_unchanged_consent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _host_at(monkeypatch, 115)
+    assert await _put(monkeypatch, OWNER, {_CONSENTS[0]: True}) == 200
+    patch = {_CONSENTS[0]: True, _CONSENTS[1]: False, "maxCycles": 4}
+    assert await _put(monkeypatch, "teammate", patch) == 200
+    assert _saved() == {_CONSENTS[0]: True, "maxCycles": 4}
+
+
+@pytest.mark.asyncio
+async def test_an_unchanged_consent_does_not_undo_a_change_made_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _host_at(monkeypatch, 115)
+    consents.write({_CONSENTS[0]: True})
+    real = routes._changed_consents
+
+    def _owner_turns_it_off_next(patch: dict[str, Any]) -> dict[str, bool]:
+        changed = real(patch)
+        consents.write({_CONSENTS[0]: False})
+        return changed
+
+    monkeypatch.setattr(routes, "_changed_consents", _owner_turns_it_off_next)
+    assert await _put(monkeypatch, "teammate", {_CONSENTS[0]: True}) == 200
+    assert _saved() == {_CONSENTS[0]: False}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("consent", _CONSENTS)
+async def test_below_level_115_a_consent_change_asks_the_plain_question(
+    monkeypatch: pytest.MonkeyPatch, consent: str
+) -> None:
+    _host_at(monkeypatch, 114)
+    assert await _put(monkeypatch, "teammate", {consent: True}) == 200
+    assert _saved() == {consent: True}

@@ -29,6 +29,7 @@ from . import (
 )
 from . import commit as commit_mod
 from . import (
+    consents,
     deps,
     ledger_admin,
     permission_wait,
@@ -318,11 +319,21 @@ def _config_as_used() -> dict[str, Any]:
     config = store.read_json(store.config_path(), {}) or {}
     if config.get("clone"):
         config["clone"] = store.recorded_clone(config)
-    return config
+    return consents.overlay(config)
 
 
 async def _handle_get_config(_request: web.Request) -> web.StreamResponse:
     return web.json_response(await asyncio.to_thread(_config_as_used))
+
+
+def _changed_consents(patch: dict[str, Any]) -> dict[str, bool]:
+    """The risk consents *patch* would turn on or off. Each is on only as the JSON ``true``."""
+    stored = consents.load()
+    return {
+        key: patch[key] is True
+        for key in consents.KEYS
+        if key in patch and (patch[key] is True) != stored.get(key, False)
+    }
 
 
 async def _handle_put_config(request: web.Request) -> web.StreamResponse:
@@ -341,6 +352,19 @@ async def _handle_put_config(request: web.Request) -> web.StreamResponse:
     if busy := await _refuse_while_running("changing config would move the run's workspace."):
         return busy
 
+    changed = await asyncio.to_thread(_changed_consents, patch)
+    if changed:
+        # A standing consent to a security risk is the machine owner's alone. The gate above
+        # recorded the allowed row, so this asks the host directly.
+        owner_denied = await _host.require_owner(
+            _host.bound(), request, "put_config", host_only=True
+        )
+        if owner_denied is not None:
+            return owner_denied
+    # A consent sent unchanged is not written: the wait for the lock below can be long, and
+    # the owner may change it meanwhile.
+    writable = _CONFIG_WRITABLE.difference(consents.KEYS)
+
     # Under the clone lock with an in-lock RE-CHECK, exactly like `_handle_setup_clone`. The
     # guard above only proves no run was live when the request arrived; a run that starts while
     # this write is in flight would have its workspace moved underneath it, because
@@ -351,10 +375,14 @@ async def _handle_put_config(request: web.Request) -> web.StreamResponse:
         with commit_mod.clone_lock():
             if _run_is_active():
                 return None
-            current = store.read_json_for_update(store.config_path(), {})
-            current.update({k: v for k, v in patch.items() if k in _CONFIG_WRITABLE})
-            store.write_json_atomic(store.config_path(), current)
-            return current
+            consents.settle()
+            with store.config_lock():
+                current = store.read_json_for_update(store.config_path(), {})
+                current.update({k: v for k, v in patch.items() if k in writable})
+                if changed:
+                    consents.write(changed)
+                store.write_json_atomic(store.config_path(), current)
+            return consents.overlay(current)
 
     try:
         config = await asyncio.to_thread(_apply)
@@ -470,7 +498,9 @@ async def _handle_setup_clone(request: web.Request) -> web.StreamResponse:
             result, err = _clone()
             if err or not result.get("push_disabled"):
                 return result, err, None
-            return result, "", _persist(result)
+            with store.config_lock():
+                current = _persist(result)
+            return result, "", consents.overlay(current)
 
     try:
         result, err, config = await asyncio.to_thread(_clone_and_persist)

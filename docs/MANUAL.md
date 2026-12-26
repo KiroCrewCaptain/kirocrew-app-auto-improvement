@@ -250,7 +250,10 @@ at least one check actually run**, no unresolved comments.
 The UI sets the repository, branch and a few run controls; most keys in this table are
 set through `PUT /api/apps/auto-improvement/settings`, which merges the keys you send
 into the stored settings. Not `/config`: Kiro Crew answers that path itself and replaces
-the whole file with the request body. Some keys are deliberately **not**
+the whole file with the request body. From Kiro Crew 0.19.0 on, only the owner of the
+machine can change `watcherAcceptEgressRisk` and `acceptUnsandboxedAgentRisk`. These two are
+not in `config.json`: they are in `owner/risk_consents.json`, which agents cannot read or
+change, and an app version older than that file reads them as not set. Some keys are deliberately **not**
 settable through the settings API — `clone` and
 `target_url` decide which repository the agent is turned loose on, so they move only
 through Connect. Rejected keys are echoed back rather than silently dropped.

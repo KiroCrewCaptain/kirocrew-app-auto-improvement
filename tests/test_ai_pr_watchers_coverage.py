@@ -32,7 +32,7 @@ from typing import Any
 import pytest
 
 from symlink_capability import requires_symlinks
-from auto_improvement.backend import pr_checks
+from auto_improvement.backend import consents, pr_checks
 from auto_improvement.backend import pr_watchers as W
 from auto_improvement.backend import store
 from kiro_crew.testing.wait import wait_until
@@ -1606,7 +1606,7 @@ class TestRunWatcher:
 
 class TestMakeRunner:
     def _accept_egress(self) -> None:
-        store.write_json_atomic(store.config_path(), {"watcherAcceptEgressRisk": True})
+        store.write_json_atomic(consents.path(), {"watcherAcceptEgressRisk": True})
 
     def test_an_injected_factory_short_circuits_the_gate(self) -> None:
         runner = StubRunner()
@@ -1625,7 +1625,7 @@ class TestMakeRunner:
     @pytest.mark.parametrize("value", [False, "true", 1, None])
     def test_only_the_explicit_boolean_opts_in(self, value: Any) -> None:
         """Compared with ``is True``, so a stray string or 1 does not acknowledge the risk."""
-        store.write_json_atomic(store.config_path(), {"watcherAcceptEgressRisk": value})
+        store.write_json_atomic(consents.path(), {"watcherAcceptEgressRisk": value})
         assert W._watcher_egress_accepted() is False
 
     def test_the_flag_reads_true_only_for_the_boolean(self) -> None:

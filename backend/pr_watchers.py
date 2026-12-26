@@ -77,7 +77,7 @@ from ..spine.git_safety import (
     payload_env,
     require_pinned,
 )
-from . import clone_setup, pr_checks, store
+from . import clone_setup, consents, pr_checks, store
 from .pr_watcher_steps import WATCHER_LABEL, WATCHER_TOOLS, PassPrep, WatcherSteps, one_line
 from .redaction import redact
 from .vendor_subprocess_utf8 import UTF8_TEXT
@@ -1831,8 +1831,7 @@ def _watcher_egress_accepted() -> bool:
     ``is True`` (not truthiness) so only the explicit boolean opts in — a stray string or 1
     does not. Same shape as :func:`auto_publish_enabled`. See :meth:`_make_runner`.
     """
-    config = store.read_json(store.config_path(), {}) or {}
-    return bool(config.get("watcherAcceptEgressRisk") is True)
+    return consents.accepted(consents.WATCHER_EGRESS)
 
 
 def publish_if_authorized(pr: str, status: dict[str, Any]) -> tuple[bool, str]:
