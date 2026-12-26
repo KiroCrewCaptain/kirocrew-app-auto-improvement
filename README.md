@@ -170,6 +170,12 @@ starts but finds nothing, and its activity feed says why.
   that folder; delete it yourself if you like, and the next run downloads it again.
   Nothing is pushed or published without a draft
   pull request you review, or your confirmation for **Commit to the branch**.
+- **Who can accept the risks:** from Kiro Crew 0.19.0 on, only the owner of the
+  machine can turn `acceptUnsandboxedAgentRisk` and `watcherAcceptEgressRisk` on or
+  off ([the manual](docs/MANUAL.md#7-settings-that-matter) says what they do). They are
+  kept in a file of their own that agents cannot read or change. Where Kiro Crew runs
+  agents without a sandbox, for example on Windows, their file tools are refused but a
+  command they run is not. After a downgrade the app reads them as not set.
 - **Turn it off:** **Apps → Library**, open the **⋯** menu on Auto-Improvement,
   choose **Disable**. A run in progress is stopped. Your data is kept.
 - **Remove it:** the same menu, **Uninstall**. **Keep app data** is ticked by

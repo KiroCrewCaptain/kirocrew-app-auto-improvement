@@ -50,7 +50,7 @@ from typing import Any
 
 
 from ..spine.candidate_admission import parse_command
-from . import clone_setup, deps, store
+from . import clone_setup, consents, deps, store
 from .redaction import redact
 
 current_process_identity = _host.need_sdk("current_process_identity")
@@ -252,8 +252,7 @@ def _unsandboxed_agent_accepted() -> bool:
     Fail-closed and compared with ``is True`` (not truthiness) so a stray string or ``1``
     does not opt in — same contract as ``pr_watchers._watcher_egress_accepted``.
     """
-    config = store.read_json(store.config_path(), {}) or {}
-    return bool(config.get("acceptUnsandboxedAgentRisk") is True)
+    return consents.accepted(consents.UNSANDBOXED_AGENT)
 
 
 def _refuse_without_gate_pytest() -> None:
