@@ -392,6 +392,7 @@ class ProviderPRRecipe:
             proc = self._git(
                 "push",
                 "--force-with-lease",
+                "--",
                 url,
                 f"HEAD:refs/heads/{branch}",
                 timeout=_PUSH_TIMEOUT_S,

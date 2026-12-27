@@ -419,6 +419,11 @@ def setup_isolated_clone(
         return "", f"shared clone is not a directory: {shared_clone or '(unset)'}"
     if os.path.islink(dest):
         return "", f"destination is a symlink (refused): {dest}"
+    if branch.startswith("-"):
+        # `git checkout <branch>` would read it as an option (`--detach` leaves HEAD
+        # detached). No branch name starts with a dash, so refuse it before any clone. No
+        # `--` instead: after it `checkout` reads the operand as a path.
+        return "", f"pull request head branch starts with a dash (refused): {branch!r}"
     try:
         if os.path.exists(dest):
             if _keep_marker(dest).exists():

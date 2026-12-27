@@ -1597,9 +1597,12 @@ def _is_allowed_remote(url: str) -> bool:
       local: scp-like ``user@host:path``, ``file:`` without ``//``, a ``file://`` url with
       a host other than ``localhost``, or on Windows a UNC path.
     * The ``DISABLED_NO_PUSH`` sentinel is refused — it is a marker, not a destination.
+    * A value that starts with ``-`` is refused: git reads it as an option, and
+      ``--upload-pack=<program>`` makes ``git fetch`` run that program. No URL or path
+      git reads as a repository starts with a dash (``./-x`` names such a directory).
     """
     raw = (url or "").strip()
-    if not raw or raw == DISABLED_NO_PUSH:
+    if not raw or raw == DISABLED_NO_PUSH or raw.startswith("-"):
         return False
 
     def _multi_segment(path: str) -> bool:

@@ -1045,7 +1045,7 @@ def test_direct_push_reads_the_fetch_url_off_the_clone_when_the_profile_has_none
     # be repointed, so nothing in the clone can change what is published after the check.
     # `COMMITTED_HEAD` is what the shared `git` fixture scripts `rev-list -1` to return.
     assert pushes == [
-        f"push https://example.invalid/from-clone.git {COMMITTED_HEAD}:refs/heads/auto_improvement/feature"
+        f"push -- https://example.invalid/from-clone.git {COMMITTED_HEAD}:refs/heads/auto_improvement/feature"
     ]
 
 
