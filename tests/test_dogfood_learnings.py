@@ -258,7 +258,7 @@ class TestPushRetriesOnRace:
         assert out is not None
         assert out.returncode == 0
         assert len(pushes) == 2, "should push, rebase, push again"
-        assert ["fetch", "--porcelain", "https://x/y.git", "b"] in gits, (
+        assert ["fetch", "--porcelain", "--", "https://x/y.git", "b"] in gits, (
             "the fetch must ask for --porcelain: that is where the tip's object id comes from, "
             "instead of the mutable FETCH_HEAD ref"
         )

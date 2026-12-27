@@ -239,7 +239,7 @@ at least one check actually run**, no unresolved comments.
 | `editAllowlist` | *(whole repo)* | **The blast-radius control.** Glob-confine edits to a subtree. Also focuses discovery *and* the gate's suite on that region — the single most useful setting on a large repo. |
 | `directCommit` | off | Autocommit instead of draft PRs (§6). |
 | `proposerWide` / `proposerDeep` | 1 / 1 | Candidates authored per cycle. Each is a real agent call. |
-| `scopeDiffBase` | unset | Restrict attention to what a branch changed. |
+| `scopeDiffBase` | unset | Restrict attention to what a branch changed. A value that starts with `-` names no ref, so nothing is in scope. |
 | `canaryAdvisory` | off | A failed canary halts a perf run. On downgrades it to a warning — accepting perf numbers from an unproven ruler. |
 | `autoPublish` | off | Mark a fully green draft ready for review (§6). |
 | `watcherAutoStart` | off | Let the app start watchers for filed PRs whose checks went red (§8). |

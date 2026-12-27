@@ -83,6 +83,7 @@ def _push_object(clone: Path, fetch_url: str, rev: str, dest: str) -> subprocess
         *_GIT_SAFE_CONFIG,
         *hook_off_args(clone),
         "push",
+        "--",
         fetch_url,
         f"{rev}:refs/heads/{dest}",
     ]
@@ -406,7 +407,7 @@ def _push_with_rebase(
         # published range.
         try:
             fetched = _git(
-                ["fetch", "--porcelain", fetch_url, dest],
+                ["fetch", "--porcelain", "--", fetch_url, dest],
                 self.clone,
                 timeout=_PUSH_TIMEOUT_S,
                 env=_no_prompt_env(),

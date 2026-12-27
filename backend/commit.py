@@ -144,7 +144,9 @@ def materialize_queued_diff(
         # ``tmp_pack_*`` behind in this clone. Reap it in a ``finally`` so both
         # the failure return and the raised ``TimeoutExpired`` are covered.
         try:
-            fetch = _git(clone, "fetch", "--quiet", remote_url, f"+refs/heads/{branch}:{_BASE_REF}")
+            fetch = _git(
+                clone, "fetch", "--quiet", "--", remote_url, f"+refs/heads/{branch}:{_BASE_REF}"
+            )
         finally:
             reap_stale_tmp_packs(clone)
         if fetch.returncode != 0:
@@ -387,7 +389,7 @@ def _commit_finding_locked(fp: str) -> dict[str, object]:
             "ok": False,
             "error": "no pushable remote — the change stays queued, nothing was committed",
         }
-    push = _git(clone, "push", url, f"HEAD:refs/heads/{branch}", timeout=_PUSH_TIMEOUT_S)
+    push = _git(clone, "push", "--", url, f"HEAD:refs/heads/{branch}", timeout=_PUSH_TIMEOUT_S)
     if push.returncode != 0:
         _git(clone, "reset", "--hard", base_ref_local)
         return {

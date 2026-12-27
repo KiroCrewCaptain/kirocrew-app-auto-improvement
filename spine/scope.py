@@ -50,6 +50,11 @@ def scoped_relpaths(clone: Path, base_ref: str, *, runner=subprocess.run) -> set
     ref = (base_ref or "").strip()
     if not ref:
         return None
+    if ref.startswith("-"):
+        # git would read `-…...HEAD` as an option (`--output=<file>` writes a file). No ref
+        # starts with a dash, so this names nothing: scoped to nothing, git never runs. No
+        # `--` instead: after it `diff` reads the operand as a path, not a revision.
+        return set()
     try:
         proc = runner(
             [
