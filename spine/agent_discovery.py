@@ -184,6 +184,10 @@ def changed_py_files(clone: Path, base_ref: str) -> list[str]:
     dependencies which are using new functionality")."""
     if not base_ref:
         return []
+    if base_ref.lstrip().startswith("-"):
+        # git would read `-…...HEAD` as an option (`--output=<file>` writes a file). No ref
+        # starts with a dash, so nothing changed against it, and git never runs.
+        return []
     out = _git(["diff", "--name-only", "-z", f"{base_ref}...HEAD"], clone, timeout=120.0)
     files = [name for name in _names(out) if name.endswith(".py")]
     # Drop test files from the FOCUS list — discovery targets product code (a bug in a test

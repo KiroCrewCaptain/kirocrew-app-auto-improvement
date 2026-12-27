@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from auto_improvement.backend import pr_watchers
+from auto_improvement.spine.agent_discovery import changed_py_files
 from auto_improvement.spine.scope import scoped_relpaths
 
 
@@ -60,6 +61,28 @@ def test_ordinary_scope_bases_still_scope_the_diff(tmp_path: Path) -> None:
     assert scoped_relpaths(repo, "HEAD~1") == {"c.txt"}
     assert scoped_relpaths(repo, "") is None
     assert scoped_relpaths(repo, "  ") is None
+
+
+def test_a_dash_led_scope_base_gives_discovery_no_focus_and_writes_no_file(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    before = set(p.name for p in repo.iterdir())
+    assert changed_py_files(repo, "--output=out_a") == []
+    assert changed_py_files(repo, " --output=out_b") == []
+    assert set(p.name for p in repo.iterdir()) == before
+
+
+def test_ordinary_scope_bases_still_give_discovery_its_focus(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "d.py").write_text("x = 1\n", encoding="utf-8")
+    _git("add", "-A", cwd=repo)
+    _git("commit", "-q", "-m", "d", cwd=repo)
+    sha = _git("rev-parse", "main", cwd=repo).stdout.strip()
+    assert changed_py_files(repo, "origin/main") == ["d.py"]
+    assert changed_py_files(repo, sha) == ["d.py"]
+    assert changed_py_files(repo, "HEAD~1") == ["d.py"]
+    assert changed_py_files(repo, "") == []
 
 
 def test_a_dash_led_head_branch_fails_setup_with_a_reason(tmp_path: Path) -> None:
