@@ -131,6 +131,14 @@ class GitHubPRRecipe(ProviderPRRecipe):
         ]
         if self.base_branch:
             cmd += ["--base", self.base_branch]
+        # The clone's own origin is neutralized, so gh cannot find the repository from
+        # git. Name the one the branch was just pushed to, as HOST/OWNER/REPO, so no
+        # userinfo in the URL reaches the argv. A local destination names none.
+        from ...backend.clone_setup import _remote_slug
+
+        repo = _remote_slug(self._resolve_fetch_url() or "")
+        if repo:
+            cmd += ["--repo", f"github.com/{repo}"]
         return cmd
 
     def _extract_ref(self, stdout: str) -> str | None:
