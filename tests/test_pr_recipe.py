@@ -316,7 +316,7 @@ class TestDraftOnlyPolicy:
             return subprocess.CompletedProcess(cmd, 0, "https://github.com/o/r/pull/99\n", "")
 
         monkeypatch.setattr(pr.subprocess, "run", fake_run)
-        recipe = _recipe(tmp_path)
+        recipe = _recipe(tmp_path, fetch_url="https://github.com/o/r.git")
         out = recipe.draft(summary="perf: faster", description="body", diff="d", fingerprint="cafe")
         assert out == "https://github.com/o/r/pull/99"
         # The PR must target the configured base and carry the queue body file.
@@ -324,6 +324,47 @@ class TestDraftOnlyPolicy:
         assert "--body-file" in seen["cmd"]
         assert "--draft" in seen["cmd"]
         assert "--head" in seen["cmd"]
+
+
+class TestDraftNamesItsRepository:
+    """Both of the clone's origin URLs are ``DISABLED_NO_PUSH``, so ``gh`` cannot read
+    the repository from git. The draft names the one the branch was pushed to.
+    """
+
+    @pytest.mark.parametrize(
+        "destination",
+        [
+            "https://github.com/o/r.git",
+            "https://github.com/o/r",
+            "https://www.github.com/o/r.git",
+            "https://u:p@github.com/o/r.git",
+            "git@github.com:o/r.git",
+            "ssh://git@github.com/o/r.git",
+        ],
+    )
+    def test_the_repository_is_named_by_the_push_destination(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, destination: str
+    ) -> None:
+        monkeypatch.setattr(pr.shutil, "which", lambda _n: "/usr/bin/gh")
+        monkeypatch.setattr(
+            pr.GitHubPRRecipe, "_push_fix_branch", lambda self, *, branch: (True, branch)
+        )
+        seen: dict[str, list[str]] = {}
+
+        def fake_run(cmd, **kw):  # noqa: ANN001
+            seen["cmd"] = list(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr(pr.subprocess, "run", fake_run)
+        recipe = _recipe(tmp_path, fetch_url=destination)
+        recipe.draft(summary="perf: x", description="b", diff="d", fingerprint="cc")
+        cmd = seen["cmd"]
+        assert cmd[cmd.index("--repo") + 1] == "github.com/o/r"
+
+    def test_a_local_destination_names_no_repository(self, tmp_path: Path) -> None:
+        recipe = _recipe(tmp_path, fetch_url=str(tmp_path / "up.git"))
+        cmd = recipe._create_cmd(summary="fix: x", body_path=tmp_path / "b.md", branch="br")
+        assert "--repo" not in cmd
 
 
 class TestStripLeadingH1:
