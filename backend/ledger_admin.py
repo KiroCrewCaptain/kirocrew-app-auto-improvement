@@ -26,7 +26,8 @@ WHY the file is only ever appended to, under a lock: a run may be appending
 concurrently with this request. A read-modify-write would race that append and lose
 an event; an append cannot. The lock serializes read → decide → append here so two
 requests cannot both conclude "no prior event" for one fingerprint. Readers tolerate
-a torn final line (a crash mid-append), so one bad tail never hides earlier entries.
+a torn line (an append cut short or crashed mid-write), and the next append starts on
+a new line, so one bad line never hides the entries around it.
 
 The on-disk field carrying the pull-request reference is named ``cr``.
 Both spellings are READ; the ledger event written here keeps ``cr`` because
@@ -55,6 +56,7 @@ from typing import Any
 # without this module pulling the spine engine (the driver / agent runner / PR pipeline).
 # Aliased to the historical name so the four `with _LEDGER_LOCK:` sites read unchanged.
 from ..spine.ledger_lock import LEDGER_WRITE_LOCK as _LEDGER_LOCK
+from ..spine.ledger_lock import ends_mid_line
 from . import store
 
 ensure_directory = _host.need_sdk("ensure_owner_only_dir")
@@ -249,15 +251,18 @@ def _purged_event(prior: dict[str, Any], note: str) -> dict[str, Any]:
 def _append_event(row: dict[str, Any]) -> None:
     """Append one event to the ledger, flushed to disk before returning.
 
-    A plain append under ``"a"`` is atomic enough for a single line on a local
-    filesystem, and it cannot lose a concurrent writer's event the way a rewrite
-    would. The explicit fsync is because the caller may go on to delete files on the
-    strength of this event having been recorded.
+    An append cannot lose a concurrent writer's event the way a rewrite would. It can
+    be cut short by a full disk, leaving part of a line behind, so the event starts on
+    a new line when the file does not end on one (:func:`ends_mid_line`); every caller
+    holds ``_LEDGER_LOCK``. The explicit fsync is because the caller may go on to
+    delete files on the strength of this event having been recorded.
     """
     path = store.ledger_path()
     ensure_directory(path.parent)
-    with open(path, "a", encoding="utf-8", opener=owner_only_opener_for(path)) as handle:
-        handle.write(json.dumps(row) + "\n")
+    opener = owner_only_opener_for(path)
+    lead = "\n" if ends_mid_line(path, opener) else ""
+    with open(path, "a", encoding="utf-8", opener=opener) as handle:
+        handle.write(lead + json.dumps(row) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
 

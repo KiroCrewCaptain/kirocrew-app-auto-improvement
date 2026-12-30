@@ -447,6 +447,17 @@ class TestLedgerResilience:
         assert records == {"f1": "failed_gate"}
         assert la.forget("f1")["ok"] is True
 
+    def test_a_forget_after_a_cut_append_survives_a_reload(self, data_home: Path) -> None:
+        """A full disk can cut an append short, leaving part of a line at the end of the
+        file. An event appended onto that part joins it, and every reader drops the
+        joined line: the purge would be lost and the locus would stay deduped."""
+        _write_ledger(data_home, [_row("f1", "failed_gate")])
+        with open(store.ledger_path(), "a", encoding="utf-8") as handle:
+            handle.write('{"fp": "f2", "kind": "bug", "status": "se')
+        assert la.forget("f1")["ok"] is True
+        assert {r["fp"]: r["status"] for r in la.latest_records()} == {"f1": "purged"}
+        assert spine_ledger.Ledger(store.ledger_path()).known("f1") is False
+
     def test_a_corrupt_line_in_the_middle_is_skipped(self, data_home: Path) -> None:
         path = data_home / "ledger.jsonl"
         path.write_text(

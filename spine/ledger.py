@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 
-from .ledger_lock import LEDGER_WRITE_LOCK
+from .ledger_lock import LEDGER_WRITE_LOCK, ends_mid_line
 
 ensure_directory = _host.need_sdk("ensure_owner_only_dir")
 owner_only_opener_for = _host.need_sdk("owner_only_opener_for")
@@ -258,7 +258,7 @@ class Ledger:
                     continue
                 self._seen[entry.fp] = entry
             except Exception:  # noqa: BLE001
-                continue  # tolerate a torn final line (crash mid-append)
+                continue  # tolerate a torn line (an append cut short or crashed mid-write)
 
     def known(self, fp: str, *, now: float | None = None) -> bool:
         """True if this fingerprint is currently deduped (skip re-discovery).
@@ -311,10 +311,10 @@ class Ledger:
         # `_seen` map for readers on this instance.
         with LEDGER_WRITE_LOCK, self._lock:
             self._seen[entry.fp] = entry
-            with open(
-                self.path, "a", encoding="utf-8", opener=owner_only_opener_for(self.path)
-            ) as f:
-                f.write(json.dumps(asdict(entry)) + "\n")
+            opener = owner_only_opener_for(self.path)
+            lead = "\n" if ends_mid_line(self.path, opener) else ""
+            with open(self.path, "a", encoding="utf-8", opener=opener) as f:
+                f.write(lead + json.dumps(asdict(entry)) + "\n")
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}
