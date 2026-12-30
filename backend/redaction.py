@@ -9,8 +9,8 @@ threads and the stdio MCP server use it as the backend does.
 It raises when the pass cannot run: below the App Kit level this app needs, or
 ``PlatformCompositionError`` on a host whose policy could not be composed. Every
 caller keeps its own fail-closed answer for that, so unscanned text never leaves.
-The operational log lines in ``spine/`` and ``profiles/`` take the SDK's
-``redact_log_line`` instead: the gateway's own pass for its log lines, by
+The operational log lines in ``backend/``, ``spine/`` and ``profiles/`` take the
+SDK's ``redact_log_line`` instead: the gateway's own pass for its log lines, by
 reference, which runs the credential pass whatever the owner's redaction setting
 says and withholds a line it cannot scan rather than raise.
 """
