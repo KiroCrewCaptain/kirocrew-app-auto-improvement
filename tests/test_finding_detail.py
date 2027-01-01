@@ -507,10 +507,30 @@ class TestCommitButton:
 
         monkeypatch.setattr(runner, "get_supervisor", lambda: _Idle())
         monkeypatch.setattr(commit_mod, "commit_finding", lambda fp: {"ok": True, "fp": fp})
+        store.write_json_atomic(
+            store.config_path(),
+            {
+                "clone": str(store.scratch_path() / "x"),
+                "target_display": "o/r",
+                "target_url": "https://github.com/o/r",
+                "branch": "origin/work",
+            },
+        )
 
         client = await _client()
         try:
-            res = await client.post(f"{PREFIX}/findings/xyz/commit")
+            # What the page does: confirm what GET /settings shows, then send it back.
+            shown = await (await client.get(f"{PREFIX}/settings")).json()
+            assert shown["clone"]
+            res = await client.post(
+                f"{PREFIX}/findings/xyz/commit",
+                json={
+                    "repo": shown["target_display"],
+                    "url": shown["target_url"],
+                    "clone": shown["clone"],
+                    "branch": shown["branch"],
+                },
+            )
             assert res.status == 200, "an idle-state commit was wrongly blocked"
             assert (await res.json())["fp"] == "xyz"
         finally:

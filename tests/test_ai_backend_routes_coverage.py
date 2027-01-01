@@ -1827,6 +1827,18 @@ class TestCalibrate:
         ]
 
 
+_TARGET = {
+    "repo": "o/r",
+    "url": "https://github.com/o/r",
+    "clone": "/scratch/clone",
+    "branch": "origin/work",
+}
+
+
+def _confirmed_commit() -> web.Request:
+    return _request("POST", body=dict(_TARGET), match_info={"fp": FP})
+
+
 @pytest.mark.asyncio
 class TestCommit:
     async def test_an_invalid_fingerprint_is_a_400(self) -> None:
@@ -1868,7 +1880,8 @@ class TestCommit:
             "record_committed",
             lambda fp, *, branch, sha: recorded.append((fp, branch, sha)),
         )
-        response = await routes._handle_commit(_request("POST", match_info={"fp": FP}))
+        self._store_target(monkeypatch)
+        response = await routes._handle_commit(_confirmed_commit())
         assert response.status == 200
         assert recorded == [(FP, "work", "deadbee")]
 
@@ -1879,11 +1892,61 @@ class TestCommit:
             commit_mod, "commit_finding", lambda _fp: {"ok": False, "error": "fatal: SECRET"}
         )
         monkeypatch.setattr(routes, "redact", lambda text: text.replace("SECRET", "***"))
-        response = await routes._handle_commit(_request("POST", match_info={"fp": FP}))
+        self._store_target(monkeypatch)
+        response = await routes._handle_commit(_confirmed_commit())
         assert response.status == 400
         payload = _json_of(response)
         assert payload["code"] == "request_failed"
         assert payload["error"] == "fatal: ***"
+
+    @pytest.mark.parametrize(
+        "sent",
+        [
+            _BAD_JSON,  # no body at all, as a page from before this check sends
+            {},
+            {**_TARGET, "branch": "other"},
+            {**_TARGET, "repo": "o/other"},
+            {**_TARGET, "url": "https://github.com/o/other"},
+            {**_TARGET, "clone": "/elsewhere"},
+        ],
+    )
+    async def test_a_target_the_operator_did_not_confirm_is_a_409(
+        self, monkeypatch: pytest.MonkeyPatch, sent: Any
+    ) -> None:
+        """The same fingerprint queued on two branches: only the confirmed one may be pushed."""
+        self._store_target(monkeypatch)
+        called: list[str] = []
+        monkeypatch.setattr(
+            commit_mod, "commit_finding", lambda fp: called.append(fp) or {"ok": True}
+        )
+        response = await routes._handle_commit(
+            _request("POST", body=sent, match_info={"fp": FP})
+        )
+        assert response.status == 409
+        assert _json_of(response)["code"] == "target_changed"
+        assert called == []
+
+    async def test_a_branch_saved_after_the_click_is_a_409(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stored = self._store_target(monkeypatch)
+        request = _confirmed_commit()
+        stored["branch"] = "origin/release"
+        monkeypatch.setattr(commit_mod, "commit_finding", lambda fp: pytest.fail("committed"))
+        response = await routes._handle_commit(request)
+        assert response.status == 409
+        assert _json_of(response)["code"] == "target_changed"
+
+    @staticmethod
+    def _store_target(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+        stored = {
+            "target_display": _TARGET["repo"],
+            "target_url": _TARGET["url"],
+            "clone": _TARGET["clone"],
+            "branch": _TARGET["branch"],
+        }
+        monkeypatch.setattr(routes, "_config_as_used", lambda: dict(stored))
+        return stored
 
 
 # ── progress / deps / events / health ────────────────────────────────────────

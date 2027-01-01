@@ -364,6 +364,8 @@ export default function AutoImprovementPage() {
         body = await sendJson<{ ok?: boolean; error?: string }>(
           'POST',
           `${API}/findings/${encodeURIComponent(target.fp)}/commit`,
+          // The server refuses unless its own config still names this target.
+          { repo: target.repo, url: target.url, clone: target.clone, branch: target.branch },
         )
       } catch (err) {
         const refused = refusalBody(err) as { error?: string }
