@@ -98,18 +98,18 @@ class _PytestCheck(NamedTuple):
 
 
 def _which(binary: str) -> str:
-    """*binary* on PATH, or ``""``.
+    """*binary*'s full path on PATH, or ``""``.
 
-    On Windows a bare-name ``shutil.which`` searches the current directory
-    first, so there only PATH's absolute entries are asked, by full path.
+    Only PATH's absolute entries are asked, by full path: a bare-name
+    ``shutil.which`` searches the current directory first on Windows, and a
+    relative PATH entry names a folder inside it on every system. ``Path`` and not
+    ``os.path.isabs``, which takes a Windows path with no drive for absolute.
     """
-    if os.name == "nt":
-        for entry in os.environ.get("PATH", "").split(os.pathsep):
-            found = shutil.which(os.path.join(entry, binary)) if os.path.isabs(entry) else None
-            if found:
-                return found
-        return ""
-    return shutil.which(binary) or ""
+    for entry in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        found = shutil.which(os.path.join(entry, binary)) if Path(entry).is_absolute() else None
+        if found:
+            return found
+    return ""
 
 
 def _forge_cli_authenticated(
@@ -119,11 +119,14 @@ def _forge_cli_authenticated(
 
     Presence on PATH is not enough: an unauthenticated CLI fails only when a
     pull/merge request is drafted, which is the worst moment to find out. A
-    *host* asks about that host's login alone (``--hostname``).
+    *host* asks about that host's login alone (``--hostname``). The program started
+    is the one :func:`_which` found, by its full path: a bare name is looked up
+    again at the start, by other rules.
     """
-    if not _which(binary):
+    path = _which(binary)
+    if not path:
         return False, f"{binary} is not on PATH"
-    argv = [binary, "auth", "status"] + (["--hostname", host] if host else [])
+    argv = [path, "auth", "status"] + (["--hostname", host] if host else [])
     try:
         proc = subprocess.run(
             argv,
