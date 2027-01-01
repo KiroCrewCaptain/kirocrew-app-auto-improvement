@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+from pathlib import Path
 from typing import Any, Callable
 
 import pytest
@@ -462,7 +463,7 @@ class TestDepsProviderSwitch:
         state = {"gh": True, "glab": True}
 
         def _run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-            code = 0 if state.get(cmd[0], True) else 1
+            code = 0 if state.get(Path(cmd[0]).name, True) else 1
             return subprocess.CompletedProcess(args=cmd, returncode=code, stdout="", stderr="")
 
         monkeypatch.setattr(deps.subprocess, "run", _run)

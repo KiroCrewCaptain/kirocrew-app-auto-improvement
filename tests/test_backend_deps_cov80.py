@@ -61,7 +61,7 @@ class TestWhich:
         assert deps._which("nope") == ""
 
     @pytest.mark.skipif(sys.platform == "win32", reason="emulates Windows lookup on POSIX")
-    def test_windows_skips_the_working_directory(
+    def test_a_lookup_that_tries_the_working_directory_first_is_not_used(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         """Windows' bare-name lookup tries the cwd first; only PATH's absolute entries count."""
@@ -82,11 +82,10 @@ class TestWhich:
         monkeypatch.chdir(cwd)
         monkeypatch.setenv("PATH", os.pathsep.join(["relative", str(on_path)]))
         monkeypatch.setattr(deps.shutil, "which", cwd_first)
-        monkeypatch.setattr(os, "name", "nt")
         assert deps._which("ruff") == str(on_path / "ruff")
         monkeypatch.setenv("PATH", "relative")
         assert deps._which("ruff") == ""
-        # Stub the pip launch: nothing installs, and no WindowsPath is built on POSIX.
+        # Stub the pip launch: nothing installs.
         monkeypatch.setattr(deps, "isolated_python_argv", lambda *a: ["py", *a])
         monkeypatch.setattr(deps.subprocess, "run", lambda *_a, **_k: _proc(0))
         assert deps.install_deps()["installed"] == ["ruff"]
@@ -109,7 +108,9 @@ class TestGlabAuthenticated:
 
         monkeypatch.setattr(deps.subprocess, "run", _run)
         assert deps._glab_authenticated("gitlab.corp.example") == (True, "authenticated")
-        assert seen["cmd"] == ["glab", "auth", "status", "--hostname", "gitlab.corp.example"]
+        assert seen["cmd"] == [
+            _stub_bin("glab"), "auth", "status", "--hostname", "gitlab.corp.example"
+        ]
         assert seen["env"]["GITLAB_HOST"] == "gitlab.corp.example"
         assert "GITLAB_TOKEN" not in seen["env"]
 
@@ -144,8 +145,43 @@ class TestGlabAuthenticated:
 
         monkeypatch.setattr(deps.subprocess, "run", _run)
         report = deps.check_deps()
-        assert not [cmd for cmd in ran if cmd and cmd[0] == "glab"]
+        assert not [cmd for cmd in ran if cmd and Path(cmd[0]).name == "glab"]
         assert {d["id"]: d for d in report["deps"]}["glab"]["ok"] is True
+
+
+class TestForgeCliStartsByFullPath:
+    """The login check starts the PATH copy by full path, never one in the working folder."""
+
+    @pytest.mark.parametrize("binary", ["gh", "glab"])
+    def test_a_copy_in_the_working_folder_is_never_started(
+        self, binary: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        project, on_path = tmp_path / "project", tmp_path / "bin"
+        name = f"{binary}.exe" if sys.platform == "win32" else binary
+        for folder in (project, on_path):
+            folder.mkdir()
+            (folder / name).write_bytes(b"")
+            (folder / name).chmod(0o755)
+        monkeypatch.chdir(project)
+        # "." and "" both name the working folder. So does its path with no drive, which
+        # Windows resolves on the current one.
+        relative = [".", ""]
+        if sys.platform == "win32":
+            relative.append(os.path.splitdrive(project)[1])
+        monkeypatch.setenv("PATH", os.pathsep.join([*relative, str(on_path)]))
+        started: list[str] = []
+
+        def _run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            started.append(cmd[0])
+            return _proc(0)
+
+        monkeypatch.setattr(deps.subprocess, "run", _run)
+        assert deps._forge_cli_authenticated(binary) == (True, "authenticated")
+        assert [os.path.normcase(p) for p in started] == [os.path.normcase(on_path / name)]
+
+        monkeypatch.setenv("PATH", ".")
+        assert deps._forge_cli_authenticated(binary) == (False, f"{binary} is not on PATH")
+        assert len(started) == 1
 
 
 class TestGhAuthenticated:
@@ -173,7 +209,7 @@ class TestGhAuthenticated:
 
         monkeypatch.setattr(deps.subprocess, "run", _run)
         assert deps._gh_authenticated() == (True, "authenticated")
-        assert seen["cmd"] == ["gh", "auth", "status"]
+        assert seen["cmd"] == [_stub_bin("gh"), "auth", "status"]
         assert seen["timeout"] == deps._PROBE_TIMEOUT_S
 
     def test_present_but_logged_out_points_at_gh_auth_login(
