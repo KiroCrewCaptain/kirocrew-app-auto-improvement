@@ -473,12 +473,71 @@ class TestDataDirectory:
         for path in (shipped_data_home, shipped_data_home.parent):
             assert stat.S_IMODE(path.stat().st_mode) == 0o700, path
 
-    def test_without_a_context_it_is_the_gateways_app_data_dir(
-        self, shipped_data_home: Path
+    def test_without_a_context_it_is_the_folder_the_gateway_names(
+        self, shipped_data_home: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The stdio MCP server has no context; the same directory comes from the host."""
+        """The stdio MCP server has no context; the gateway names the same directory.
+
+        The variable's value is the one the gateway hands this app's own manifest entry,
+        and it is the directory the gateway's own ``app_data_dir`` gives the app.
+        """
+        from kiro_crew.apps.bridges_mcp import with_app_mcp_env
+        from kiro_crew.apps.manager import app_data_dir
+
+        declared = json.loads((APP_ROOT / "app.json").read_text(encoding="utf-8"))
+        entry = with_app_mcp_env(store.APP_NAME, declared["mcpServers"][store.APP_NAME])
+        named = entry["env"][_host.DATA_DIR_ENV]
+        assert Path(named) == app_data_dir(store.APP_NAME) == shipped_data_home
         _host.unbind()
+        monkeypatch.setenv(_host.DATA_DIR_ENV, named)
         assert store.data_dir() == shipped_data_home
+
+    def test_without_a_context_a_missing_folder_is_made_again(
+        self, shipped_data_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Made again where the gateway named it; owner-only where POSIX mode bits apply."""
+        assert shipped_data_home.resolve().is_relative_to(tmp_path.resolve())
+        shutil.rmtree(shipped_data_home.parent)
+        _host.unbind()
+        monkeypatch.setenv(_host.DATA_DIR_ENV, str(shipped_data_home))
+        assert store.data_dir() == shipped_data_home
+        assert shipped_data_home.is_dir()
+        if os.name == "posix":
+            for path in (shipped_data_home, shipped_data_home.parent):
+                assert stat.S_IMODE(path.stat().st_mode) == 0o700, path
+
+    @pytest.mark.parametrize("value", [None, "", "relative/data"])
+    def test_with_neither_it_refuses_and_creates_nothing(
+        self,
+        value: str | None,
+        shipped_data_home: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        shutil.rmtree(shipped_data_home.parent)
+        workdir = tmp_path / "cwd"
+        workdir.mkdir()
+        monkeypatch.chdir(workdir)
+        _host.unbind()
+        if value is None:
+            monkeypatch.delenv(_host.DATA_DIR_ENV, raising=False)
+        else:
+            monkeypatch.setenv(_host.DATA_DIR_ENV, value)
+        assert _host.server_data_dir() is None
+        with pytest.raises(store.DataDirUnavailable) as refused:
+            store.data_dir()
+        assert isinstance(refused.value, OSError)
+        assert _host.DATA_DIR_ENV in str(refused.value)
+        assert not shipped_data_home.parent.exists()
+        assert list(workdir.iterdir()) == []
+
+    def test_a_bound_context_wins_over_the_variable(
+        self, shipped_data_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        elsewhere = tmp_path / "elsewhere"
+        monkeypatch.setenv(_host.DATA_DIR_ENV, str(elsewhere))
+        assert store.data_dir() == shipped_data_home
+        assert not elsewhere.exists()
 
 
 class TestHooks:
