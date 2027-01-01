@@ -3159,7 +3159,12 @@ function AutoImprovementPage() {
 			if (latest?.target_display !== target.repo || latest?.target_url !== target.url || latest?.clone !== target.clone || latest?.branch !== target.branch) throw new Error(i18nT("autoImprovement.commitFailed"));
 			let body;
 			try {
-				body = await sendJson("POST", `${API}/findings/${encodeURIComponent(target.fp)}/commit`);
+				body = await sendJson("POST", `${API}/findings/${encodeURIComponent(target.fp)}/commit`, {
+					repo: target.repo,
+					url: target.url,
+					clone: target.clone,
+					branch: target.branch
+				});
 			} catch (err) {
 				const refused = refusalBody(err);
 				throw new Error(refused.error || (err instanceof ApiError ? `HTTP ${err.status}` : String(err)));

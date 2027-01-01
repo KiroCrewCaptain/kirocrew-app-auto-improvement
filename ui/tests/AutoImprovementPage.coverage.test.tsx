@@ -210,6 +210,10 @@ describe('AutoImprovementPage findings ledger', () => {
     expect(within(dialog).getByRole('heading')).toHaveTextContent(/^Commit to the branch$/)
     await confirmAction('Commit to the branch')
     await waitFor(() => expect(commitPaths()).toEqual(['f1/commit']))
+    // The server compares this with its own config, so it must be what the page showed.
+    expect(JSON.parse(String((commitPosts()[0][1] as RequestInit).body))).toEqual({
+      repo: 'zzq/fabric', url: 'https://github.com/zzq/fabric', branch: 'origin/main',
+    })
   })
 
   it('sends no commit when the branch changes during confirmation', async () => {

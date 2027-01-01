@@ -1449,6 +1449,15 @@ async def _handle_calibrate(request: web.Request) -> web.StreamResponse:
         return web.json_response({"code": "watcher_conflict", "error": str(exc)}, status=409)
 
 
+#: Commit body key -> the ``GET /settings`` key it must still equal.
+_COMMIT_TARGET_FIELDS = (
+    ("repo", "target_display"),
+    ("url", "target_url"),
+    ("clone", "clone"),
+    ("branch", "branch"),
+)
+
+
 async def _handle_commit(request: web.Request) -> web.StreamResponse:
     """Commit a queued change straight to the configured branch (the one-click
     autocommit button). Denylist-gated to a non-protected branch, same as the
@@ -1472,6 +1481,9 @@ async def _handle_commit(request: web.Request) -> web.StreamResponse:
     ):
         return busy
 
+    # The repository and branch the operator confirmed, as the page read them from `GET /settings`.
+    body = await _json_body(request)
+
     # RE-CHECK inside the lock, same reason as `PUT /settings`, `POST /setup-clone` and the draft
     # route: the pre-lock `_refuse_while_running` above only proves no run was live on arrival,
     # and a request that then blocks on `clone_lock` can have a run start while it waits — which
@@ -1479,11 +1491,21 @@ async def _handle_commit(request: web.Request) -> web.StreamResponse:
     # same sequence. `clone_lock` is a re-entrant RLock, so holding it here and letting
     # `commit_finding` re-enter it is safe and keeps the whole recheck-then-mutate atomic.
     _RUN_STARTED = object()
+    _TARGET_CHANGED = object()
 
     def _commit() -> dict[str, Any] | object:
         with commit_mod.clone_lock():
             if _run_is_active():
                 return _RUN_STARTED
+            # Under the lock every target write takes, so the config compared here is the one
+            # `commit_finding` reads. A page that sends no target is refused too once a
+            # repository is set: a push cannot be recalled.
+            current = _config_as_used()
+            if any(
+                (body.get(sent) or "") != (current.get(stored) or "")
+                for sent, stored in _COMMIT_TARGET_FIELDS
+            ):
+                return _TARGET_CHANGED
             return commit_mod.commit_finding(fp)
 
     result = await asyncio.to_thread(_commit)
@@ -1493,6 +1515,15 @@ async def _handle_commit(request: web.Request) -> web.StreamResponse:
                 "code": "run_in_progress",
                 "error": "a run started while this commit was waiting — committing would race the "
                 "loop's checkout/apply/push on this branch. Stop the run first.",
+            },
+            status=409,
+        )
+    if result is _TARGET_CHANGED:
+        return web.json_response(
+            {
+                "code": "target_changed",
+                "error": "nothing was committed: the repository or branch is not the one you "
+                "confirmed. Reload the page, check them and commit again.",
             },
             status=409,
         )
